@@ -1,0 +1,98 @@
+// The first program of the virtual machine (pid 1), a static one. HarmonyOS runs in here as it does on an Android phone: as programs of Droidmony's runtime (runtime/), on a Linux kernel. What Android and
+// Droidmony's app do on the phone is done by this program: it mounts the firmware (prepare.cc), takes the pictures and the sound (screen.cc), starts HarmonyOS, and passes on what the app on iOS says.
+//   disks, by the serial number the app gives them: guest (Droidmony's own files, image.sh), system, chip_prod, sys_prod, vendor, cust (the firmware's images), data (all that is written)
+//   ports: moe.n4tsu.droidmony.ctl (lines, see order()), moe.n4tsu.droidmony.snd (parts of sound: "PCM", stream, rate, channels | format<<8, bytes; then the samples)
+#include "host.h"
+#include <arpa/inet.h>
+#include <dirent.h>
+#include <linux/input-event-codes.h>
+#include <linux/reboot.h>
+#include <net/if.h>
+#include <net/route.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <sys/reboot.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/swap.h>
+#include <sys/syscall.h>
+#include <sys/sysinfo.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <array>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+int input[4]={-1,-1,-1,-1}; static Conf conf; static std::atomic<int> ctl{-1},snd{-1}; static std::mutex wm; static std::atomic<bool> stopping,halt;
+static uint64_t ms(){ timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return (uint64_t)t.tv_sec*1000+(uint64_t)t.tv_nsec/1000000; }
+void say(const char*f,...){ char b[1200]; va_list a; va_start(a,f); int n=vsnprintf(b,sizeof b-1,f,a); va_end(a); if(n>(int)sizeof b-2)n=sizeof b-2; b[n++]='\n'; int k=open("/dev/kmsg",O_WRONLY|O_CLOEXEC); if(k>=0){ (void)!write(k,b,(size_t)n); close(k); } else (void)!write(2,b,(size_t)n); }
+static void line(const std::string&s){ std::lock_guard<std::mutex> g(wm); int f=ctl; size_t k=0; while(f>=0&&k<s.size()){ pollfd q={f,POLLOUT,0}; if(poll(&q,1,2000)<=0||!(q.revents&POLLOUT))return; ssize_t n=write(f,s.data()+k,s.size()-k); if(n<=0)return; k+=(size_t)n; } }
+void app_event(const char*f,...){ char b[1200]; va_list a; va_start(a,f); int n=vsnprintf(b,sizeof b-1,f,a); va_end(a); if(n>(int)sizeof b-2)n=sizeof b-2; b[n++]='\n'; line(std::string(b,(size_t)n)); }
+void app_sound(const void*p,size_t n){ static std::mutex m; std::lock_guard<std::mutex> g(m); int f=snd; if(f<0)return; pollfd q={f,POLLOUT,0}; if(poll(&q,1,0)<=0||!(q.revents&POLLOUT))return; /* nobody takes it: rather a gap than a delay */ size_t k=0; while(k<n){ ssize_t w=write(f,(const char*)p+k,n-k); if(w<=0)return; k+=(size_t)w; } }
+
+// ---- programs ----
+static std::mutex rm; static std::condition_variable rc; static std::map<pid_t,int> ended;
+/** Everything that has lost its parent ends up here. */
+static void reaper(){ for(;;){ int st; pid_t p=waitpid(-1,&st,0); if(p<0){ usleep(50000); continue; } std::lock_guard<std::mutex> g(rm); ended[p]=WIFEXITED(st)?WEXITSTATUS(st):128+WTERMSIG(st); if(ended.size()>4096)ended.erase(ended.begin()); rc.notify_all(); } }
+static bool over(pid_t p,int wait,int*code=nullptr){ std::unique_lock<std::mutex> l(rm); bool k=rc.wait_for(l,std::chrono::milliseconds(wait),[&]{ return ended.count(p)>0; }); if(k&&code)*code=ended[p]; return k; }
+static pid_t start(const std::vector<std::string>&a,const char*log,int out=-1){ if(log){ mkdirs(RUN); out=open(log,O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC,0644); } std::vector<char*> v; for(auto&s:a)v.push_back((char*)s.c_str()); v.push_back(nullptr); std::lock_guard<std::mutex> g(rm); pid_t p=fork(); if(!p){ setsid(); int z=open("/dev/null",O_RDONLY); dup2(z,0); if(out>=0){ dup2(out,1); dup2(out,2); } syscall(SYS_close_range,3u,~0u,0u); signal(SIGPIPE,SIG_DFL); sigset_t none; sigemptyset(&none); sigprocmask(SIG_SETMASK,&none,nullptr); char*e[]={(char*)"PATH=/system/bin:/bin",nullptr}; execve(v[0],v.data(),e); dprintf(2,"%s: %s\n",v[0],strerror(errno)); _exit(127); } ended.erase(p); if(log&&out>=0)close(out); return p; }
+/** HarmonyOS' own developer shell has a number that lets bm, aa and the like do what they are asked (Logs.kt, token). */
+static std::string token(){ std::string s=read_file(ROOT "/data/service/el0/access_token/nativetoken.json"); size_t i=s.find("\"hdcd\""); if(i==s.npos)return ""; size_t e=s.find('}',i),b=s.rfind('{',i),k=s.find("\"tokenId\"",b); if(k==s.npos||k>e)return ""; k=s.find_first_of("0123456789",k+9); return k==s.npos?"":"T"+std::to_string(strtoull(s.c_str()+k,nullptr,10))+":"; }
+static std::string escape(const std::string&s){ std::string o; for(char c:s){ if(c=='\n')o+="\\n"; else if(c=='\\')o+="\\\\"; else if(c!='\r')o+=c; } return o; }
+/** A command for the logs and for tests; `in` HarmonyOS or, with busybox, beside it. */
+static void command(std::string id,std::string cmd,bool in){ int p[2]; if(pipe2(p,O_CLOEXEC))return; pid_t k=in?start({RT,token()+ROOT,"/system/bin/sh","sh","-c",cmd},nullptr,p[1]):start({"/g/busybox","sh","-c",cmd},nullptr,p[1]); close(p[1]); std::string o; char b[8192]; uint64_t end=ms()+120000; for(;;){ pollfd q={p[0],POLLIN,0}; uint64_t n=ms(); if(n>=end||poll(&q,1,(int)(end-n))<=0){ kill(-k,SIGKILL); break; } ssize_t r=read(p[0],b,sizeof b); if(r<=0)break; if(o.size()<4000000)o.append(b,(size_t)r); } close(p[0]); line("R "+id+" "+escape(o)+"\n"); }
+
+// ---- fingers and keys ----
+struct Ev{ int64_t s,us; uint16_t type,code; int32_t v; }; static std::mutex im;
+static void tell(int d,std::initializer_list<std::array<int,3>> l){ if(input[d]<0)return; std::vector<Ev> e; timespec t; clock_gettime(CLOCK_MONOTONIC,&t); for(auto&x:l)e.push_back({t.tv_sec,t.tv_nsec/1000,(uint16_t)x[0],(uint16_t)x[1],x[2]}); e.push_back({t.tv_sec,t.tv_nsec/1000,0,0,0}); (void)!write(input[d],e.data(),e.size()*sizeof(Ev)); }
+static unsigned down; static int track;
+static void finger(int s,bool up,int x,int y){ std::lock_guard<std::mutex> g(im); if(s<0||s>9||input[0]<0)return; unsigned bit=1u<<s,before=down; std::vector<Ev> e; timespec t; clock_gettime(CLOCK_MONOTONIC,&t); auto ev=[&](int ty,int c,int v){ e.push_back({t.tv_sec,t.tv_nsec/1000,(uint16_t)ty,(uint16_t)c,v}); };
+  if(up){ if(!(down&bit))return; ev(3,ABS_MT_SLOT,s); ev(3,ABS_MT_TRACKING_ID,-1); down&=~bit; } else { ev(3,ABS_MT_SLOT,s); if(!(down&bit))ev(3,ABS_MT_TRACKING_ID,++track&0xffff); down|=bit; ev(3,ABS_MT_POSITION_X,x); ev(3,ABS_MT_POSITION_Y,y); if((down&-down)==bit){ ev(3,ABS_X,x); ev(3,ABS_Y,y); } } if(!before!=!down)ev(1,BTN_TOUCH,down?1:0); ev(0,0,0); (void)!write(input[0],e.data(),e.size()*sizeof(Ev)); }
+static bool button(int c){ return (c>=113&&c<=116)||c==158; }
+static void key(int c,int v){ std::lock_guard<std::mutex> g(im); if(c<1||c>248)return; if(button(c)){ tell(1,{{1,c,v}}); return; } if(input[2]<0){ input[2]=input_device(2,"msh keyboard","PROP=0\nEV=100003\nKEY=1ffffffffffffff ffffffffffffffff ffffffffffffffff fffffffffffffffe\n"); usleep(1200000); /* HarmonyOS has to see it first */ } tell(2,{{1,c,v}}); }
+
+// ---- what the app says ----
+//   T SLOT X Y  U SLOT   a finger lies there, is lifted      K CODE 0|1     a key (the kernel's numbers)      P            the power button
+//   B LEVEL STATE        the battery                         Z ZONE         the time zone                    OFF          switch HarmonyOS off
+//   N MILLISECONDS       the time since 1970                 F              how many pictures -> frames N        H     switch the machine off at once
+//   C ID COMMAND         run it in HarmonyOS -> R ID OUTPUT  X ID COMMAND   the same beside HarmonyOS
+static void off(){ if(stopping.exchange(true))return; std::thread([]{ app_event("state stopping"); pid_t l=start({RT,ROOT,"/system/bin/hilog","hilog","-x"},RUN "/hilog.log"); over(l,8000); start({RT,ROOT,"/system/bin/reboot","reboot","shutdown"},RUN "/off.log"); sleep(60); halt=true; }).detach(); }
+static void order(const std::string&l){ int a=0,b=0,c=0; char k=l[0]; const char*r=l.c_str()+1; switch(k){ case 'T':if(sscanf(r,"%d %d %d",&a,&b,&c)==3)finger(a,false,b,c); return; case 'U':if(sscanf(r,"%d",&a)==1)finger(a,true,0,0); return; case 'K':if(sscanf(r,"%d %d",&a,&b)==2)key(a,b); return; case 'P':key(KEY_POWER,1); usleep(80000); key(KEY_POWER,0); return; case 'B':if(sscanf(r,"%d %d",&a,&b)==2)set_battery(a,b); return; case 'Z':if(l.size()>2)set_zone(l.substr(2)); return; case 'N':{ long long t=atoll(r); if(t>1600000000000ll){ timespec x{(time_t)(t/1000),(long)(t%1000)*1000000}; clock_settime(CLOCK_REALTIME,&x); } return; } case 'F':app_event("frames %llu",(unsigned long long)frames); return; case 'O':off(); return; case 'H':halt=true; return;
+    case 'C': case 'X':{ size_t i=l.find(' ',2); if(i!=l.npos)std::thread(command,l.substr(2,i-2),l.substr(i+1),k=='C').detach(); return; } } }
+static int port(const std::string&name){ for(auto&p:list_dir("/sys/class/virtio-ports")){ std::string n=read_file("/sys/class/virtio-ports/"+p+"/name"); if(n==name+"\n")return open(("/dev/"+p).c_str(),O_RDWR|O_CLOEXEC); } return -1; }
+static void listen_app(){ std::string s; char b[4096]; for(;;){ int f=ctl; ssize_t n=read(f,b,sizeof b); if(n<=0){ usleep(200000); continue; } s.append(b,(size_t)n); size_t i=0,e; while((e=s.find('\n',i))!=s.npos){ if(e>i)order(s.substr(i,e-i)); i=e+1; } s.erase(0,i); if(s.size()>1000000)s.clear(); } }
+
+// ---- the machine ----
+static bool mnt(const char*what,const std::string&at,const char*type,unsigned long fl=0,const char*o=nullptr){ mkdirs(at); if(!mount(what,at.c_str(),type,fl,o))return true; say("mount %s: %s",at.c_str(),strerror(errno)); return false; }
+static std::string disk(const std::string&serial){ for(auto&n:list_dir("/sys/block"))if(n.rfind("vd",0)==0&&read_file("/sys/block/"+n+"/serial")==serial)return "/dev/"+n; return ""; }
+static void put(const char*p,const char*s){ int f=open(p,O_WRONLY|O_CLOEXEC); if(f<0||write(f,s,strlen(s))<0)say("%s: %s",p,strerror(errno)); if(f>=0)close(f); }
+static void net(){ int s=socket(AF_INET,SOCK_DGRAM|SOCK_CLOEXEC,0); auto up=[&](const char*n,const char*ip,const char*mask){ ifreq r{}; strcpy(r.ifr_name,n); auto a=(sockaddr_in*)&r.ifr_addr; a->sin_family=AF_INET; if(ip){ inet_aton(ip,&a->sin_addr); if(ioctl(s,SIOCSIFADDR,&r))say("%s: %s",n,strerror(errno)); inet_aton(mask,&a->sin_addr); ioctl(s,SIOCSIFNETMASK,&r); } ioctl(s,SIOCGIFFLAGS,&r); r.ifr_flags|=IFF_UP|IFF_RUNNING; ioctl(s,SIOCSIFFLAGS,&r); };
+  up("lo",nullptr,nullptr); up("eth0",IP,"255.255.255.0"); rtentry r{}; auto g=(sockaddr_in*)&r.rt_gateway; g->sin_family=AF_INET; inet_aton(GW,&g->sin_addr); ((sockaddr_in*)&r.rt_dst)->sin_family=((sockaddr_in*)&r.rt_genmask)->sin_family=AF_INET; r.rt_flags=RTF_UP|RTF_GATEWAY; if(ioctl(s,SIOCADDRT,&r))say("route: %s",strerror(errno)); close(s); }
+/** Memory that is not used for the moment is kept compressed: iOS gives an app little. */
+static void swap(){ struct sysinfo i; sysinfo(&i); char b[40]; snprintf(b,40,"%llu",(unsigned long long)i.totalram*i.mem_unit*3/2); put("/sys/block/zram0/comp_algorithm","lz4"); put("/sys/block/zram0/disksize",b); int f=open("/dev/zram0",O_RDWR|O_CLOEXEC); if(f<0)return; union{ char c[4096]; uint32_t w[1024]; } h; memset(&h,0,sizeof h); h.w[256]=1; h.w[257]=(uint32_t)(strtoull(b,nullptr,10)/4096-1); memcpy(h.c+4086,"SWAPSPACE2",10); bool ok=write(f,&h,4096)==4096; fsync(f); close(f); if(!ok||swapon("/dev/zram0",0))say("swap: %s",strerror(errno)); put("/proc/sys/vm/swappiness","150"); put("/proc/sys/vm/page-cluster","0"); }
+static void end(const char*why){ say("%s",why); app_event("state off"); kill(-1,SIGTERM); usleep(300000); kill(-1,SIGKILL); usleep(200000); sync(); for(auto p:{"system","chip_prod","sys_prod","vendor","cust"})umount2((std::string(ROOT "/")+p).c_str(),MNT_DETACH); if(umount2("/drmy",0))mount(nullptr,"/drmy",nullptr,MS_REMOUNT|MS_RDONLY,nullptr); sync(); usleep(100000); reboot(LINUX_REBOOT_CMD_POWER_OFF); for(;;)pause(); }
+static void fail(const char*why){ app_event("error %s",why); sleep(1); end(why); }
+
+/** One run of HarmonyOS; true if it wants to be switched off. */
+static bool once(){ app_event("state preparing"); if(!prepare(conf))fail("the firmware could not be laid out"); app_event("state starting"); pid_t d=start({RT,"-d",ROOT},RUN "/d.log"); uint64_t magic=0; for(int i=0;i<200&&!magic;i++){ usleep(50000); std::string a; int f=open(RUN "/arena",O_RDONLY|O_CLOEXEC); if(f>=0){ if(read(f,&magic,8)!=8)magic=0; close(f); } if(over(d,0)){ say("%s",read_file(RUN "/d.log").c_str()); fail("the runtime's helper has ended"); } } usleep(300000); if(!magic||!screen_listen(magic))fail("the runtime does not start");
+  pid_t p=start({RT,"1" ROOT,"/system/bin/init","/bin/init","--second-stage","0"},RUN "/init.log"); say("HarmonyOS starts (%d)",p); bool drawn=false; int code=0; while(!over(p,500,&code)){ if(!drawn&&frames){ drawn=true; app_event("state running"); } if(halt){ code=43; break; } } say("HarmonyOS has ended: %d",code); if(code==127||!drawn)say("%s",read_file(RUN "/init.log").c_str());
+  kill(-1,SIGKILL); over(d,2000); down=0; screen_forget(); return code==43||stopping; }
+
+int main(int n,char**a){ if(n>1&&!strcmp(a[1],"--adjust"))return adjust_main(n,a); if(getpid()!=1){ fprintf(stderr,"this is the first program of a virtual machine\n"); return 2; }
+  umask(0); signal(SIGPIPE,SIG_IGN); mnt("proc","/proc","proc"); mnt("sys","/sys","sysfs"); mnt("dev","/dev","devtmpfs"); mkdir("/dev/pts",0755); mnt("devpts","/dev/pts","devpts",0,"mode=0620,ptmxmode=0666"); mkdir("/dev/shm",01777); mnt("shm","/dev/shm","tmpfs"); mnt("debugfs","/sys/kernel/debug","debugfs"); mnt("cgroup2","/sys/fs/cgroup","cgroup2"); if(!exists("/dev/fd"))(void)!symlink("/proc/self/fd","/dev/fd");
+  put("/proc/sys/kernel/printk_devkmsg","on\n"); std::thread(reaper).detach(); { std::string l=read_file("/proc/cmdline"),w; auto word=[&]{ if(w.rfind("drmy.",0)==0){ size_t q=w.find('='); std::string v,x=q==w.npos?"1":w.substr(q+1); for(size_t i=0;i<x.size();i++)if(x[i]=='%'&&i+2<x.size()){ v+=(char)strtol(x.substr(i+1,2).c_str(),nullptr,16); i+=2; } else v+=x[i]; conf.m[w.substr(5,q==w.npos?w.npos:q-5)]=v; } w.clear(); }; for(char c:l)if(isspace((unsigned char)c))word(); else w+=c; word(); }
+  for(int i=0;i<50&&ctl<0;i++){ ctl=port("moe.n4tsu.droidmony.ctl"); if(ctl<0)usleep(50000); } snd=port("moe.n4tsu.droidmony.snd"); app_event("hello 1");
+  // the fences of the pictures: a timeline that the processor moves (drivers/link.h)
+  { int f=open("/dev/sw_sync",O_CREAT|O_WRONLY|O_CLOEXEC,0666); if(f>=0)close(f); if(mount("/sys/kernel/debug/sync/sw_sync","/dev/sw_sync",nullptr,MS_BIND,nullptr))say("sw_sync: %s",strerror(errno)); chmod("/sys/kernel/debug/sync/sw_sync",0666); chmod("/dev/udmabuf",0666); chmod("/dev/dma_heap/system",0666); }
+  rlimit r{1048576,1048576}; setrlimit(RLIMIT_NOFILE,&r); r={RLIM_INFINITY,RLIM_INFINITY}; setrlimit(RLIMIT_MEMLOCK,&r); put("/proc/sys/vm/max_map_count","1048576"); put("/proc/sys/vm/overcommit_memory","1"); put("/proc/sys/fs/inotify/max_user_watches","524288"); put("/proc/sys/fs/inotify/max_user_instances","8192"); put("/sys/module/udmabuf/parameters/size_limit_mb","512"); swap(); net();
+  auto need=[&](const char*s,const char*at,const char*type,unsigned long fl,const char*o){ std::string d; for(int i=0;i<40&&(d=disk(s)).empty();i++)usleep(50000); return !d.empty()&&mnt(d.c_str(),at,type,fl,o); };
+  if(!need("guest","/g","erofs",MS_RDONLY,nullptr))fail("Droidmony's own files are missing"); for(auto p:{"system","chip_prod","sys_prod","vendor"})if(!need(p,(std::string("/fw/")+p).c_str(),"erofs",MS_RDONLY,nullptr))fail((std::string("the firmware's ")+p+" can not be read").c_str()); if(!disk("cust").empty())need("cust","/fw/cust","erofs",MS_RDONLY,nullptr); if(!need("data","/drmy","ext4",MS_NOATIME,"lazytime,commit=15"))fail("the data can not be read");
+  // the firmware's few absolute links lead from the kernel's root
+  mkdirs(ROOT); for(auto d:{"system","vendor","sys_prod","chip_prod","cust","data"})(void)!symlink((std::string(ROOT "/")+d).c_str(),(std::string("/")+d).c_str());
+  if(!screen_open(conf.num("w",720),conf.num("h",1560),conf.num("hz",60),conf.num("dpi",320)))fail("no screen"); std::thread(listen_app).detach();
+  for(int quick=0;;){ uint64_t t=ms(); if(once())end("HarmonyOS is switched off"); if(halt)end("switched off"); quick=ms()-t<60000?quick+1:0; if(quick==3)fail("HarmonyOS does not start"); } }

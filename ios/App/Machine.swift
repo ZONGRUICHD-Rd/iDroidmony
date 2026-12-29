@@ -1,0 +1,104 @@
+// The virtual machine: its files, how QEMU is started for it, and the line on which the app and the machine's first program (ios/guest/host.cc) talk.
+import Foundation
+import UIKit
+import os
+
+/// What the user can change. Kept in the app's preferences.
+struct Settings {
+    private static var d: UserDefaults { .standard }
+    static func number(_ k: String, _ or: Int) -> Int { d.object(forKey: k) == nil ? or : d.integer(forKey: k) }
+    static var width: Int { number("width", 720) }
+    static var fps: Int { number("fps", 30) }
+    static var cores: Int { let n = number("cores", 0); return n > 0 ? n : max(2, min(6, ProcessInfo.processInfo.activeProcessorCount)) }
+    static var memory: Int { number("memory", 0) } // MB, 0: as much as iOS gives
+    static var stored: Int { number("stored", 0) } // memory in a file: 0 if it has to be, 1 always, 2 never
+    static var noJit: Bool { d.bool(forKey: "noJit") }
+    static var keepAll: Bool { d.bool(forKey: "allApps") }
+    static func text(_ k: String) -> String { (d.string(forKey: k) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+enum Files {
+    static let fm = FileManager.default
+    static let home: URL = { var u = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("HarmonyOS"); try? fm.createDirectory(at: u, withIntermediateDirectories: true); var v = URLResourceValues(); v.isExcludedFromBackup = true; try? u.setResourceValues(v); return u }()
+    static let logs: URL = { let u = fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs"); try? fm.createDirectory(at: u, withIntermediateDirectories: true); return u }()
+    static func image(_ n: String) -> URL { home.appendingPathComponent(n + ".img") }
+    static var data: URL { image("data") }; static var about: URL { home.appendingPathComponent("firmware.txt") }; static var flag: URL { home.appendingPathComponent("running") }
+    static func has(_ u: URL) -> Bool { fm.fileExists(atPath: u.path) }
+    static var installed: Bool { has(about) && Firmware.needed.allSatisfy { has(image($0)) } }
+    static var free: Int64 { (try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0 }
+    /// Room that is really taken: the data's file is mostly holes.
+    static func taken(_ u: URL) -> Int64 { Int64((try? u.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0) }
+    static func resource(_ n: String) -> URL { Bundle.main.bundleURL.appendingPathComponent("guest/" + n) }
+    static func remove(_ u: URL) { try? fm.removeItem(at: u) }
+
+    /// The empty data disk: a file of 64 GB of which only the few places exist that ios/guest/sparse.py has listed.
+    static func makeData() throws {
+        var b = Data(); try Inflater().feed(Data(contentsOf: resource("data.sparse"))) { b.append($0) }; guard b.count > 16, b.u32(0) == 0x50534d44, b.u32(4) == 1 else { throw Trouble("data.sparse") }
+        let new = home.appendingPathComponent("data.new"); remove(new); fm.createFile(atPath: new.path, contents: nil); let f = try FileHandle(forWritingTo: new); try f.truncate(atOffset: b.u64(8)); var i = 16
+        while i + 16 <= b.count { let at = b.u64(i), n = Int(b.u64(i + 8)); try f.seek(toOffset: at); try f.write(contentsOf: b[i + 16 ..< i + 16 + n]); i += 16 + n }; try f.close(); remove(data); try fm.moveItem(at: new, to: data)
+    }
+}
+
+final class Machine: ObservableObject {
+    enum State: Equatable { case off, starting(String), running, stopping, ended, failed(String) }
+    @Published var state: State = .off
+    @Published var asleep = false
+    private(set) var width = 720, height = 1560; let screen = Screen(); private var ctl: Wire?, sound: Sound?, waiting: [String: (String) -> Void] = [:], n = 0; private let lock = NSLock()
+    private(set) var note = ""
+
+    func start(_ size: CGSize) {
+        guard state == .off else { return }; let w = min(size.width, size.height), h = max(size.width, size.height); width = Settings.width / 8 * 8; height = Int(CGFloat(width) * min(max(h / w, 1.6), 2.3)) / 8 * 8
+        state = .starting(t("Starting the virtual machine", "正在启动虚拟机")); UIDevice.current.isBatteryMonitoringEnabled = true
+        DispatchQueue.global(qos: .userInitiated).async { do { try self.launch() } catch { self.set(.failed(error.localizedDescription)) } }
+    }
+    private func set(_ s: State) { DispatchQueue.main.async { if case .failed = self.state { return }; self.state = s } }
+
+    /// How much memory the machine gets. iOS ends an app that takes more than it may; memory that lies in a file of the app does not count, but it wears the storage and is slower.
+    private func memory() -> (Int, Bool) { let may = Int(os_proc_available_memory() >> 20), room = may - 700, want = Settings.memory; if Settings.stored == 1 { return (want > 0 ? want : 4096, true) }
+        if want > 0 { return (want, Settings.stored == 0 && want > room) }; if room >= 2048 || Settings.stored == 2 { return (max(1536, min(4096, room / 256 * 256)), false) }; return (3072, true) }
+
+    private func launch() throws {
+        if !Files.has(Files.data) { try Files.makeData() }
+        let run = FileManager.default.temporaryDirectory.appendingPathComponent("vm"); Files.remove(run); try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
+        for l in ["qemu.log", "machine.log"] { let u = Files.logs.appendingPathComponent(l), o = Files.logs.appendingPathComponent("last-" + l); if Files.has(u) { Files.remove(o); try? FileManager.default.moveItem(at: u, to: o) } }
+        let kind: Engine.Kind = Engine.jit && !Settings.noJit ? .jit : .plain, (mb, stored) = memory(); note = "\(kind == .jit ? "JIT" : "TCTI") · \(Settings.cores) × CPU · \(mb) MB\(stored ? "*" : "")"
+        func q(_ s: String) -> String { s.replacingOccurrences(of: ",", with: ",,") }
+        var a = ["-L", Files.resource("qemu").path, "-nodefaults", "-no-user-config", "-name", "Droidmony", "-machine", "virt,gic-version=3" + (stored ? ",memory-backend=ram" : ""), "-cpu", "max,pauth=off,sve=off,sme=off", "-smp", "\(Settings.cores)", "-m", "\(mb)M",
+                 "-accel", "tcg,thread=multi,tb-size=\(kind == .jit ? 512 : 256)" + (kind == .jit ? ",split-wx=on" : "")]
+        if stored { a += ["-object", "memory-backend-file,id=ram,size=\(mb)M,mem-path=\(q(run.appendingPathComponent("ram").path)),share=on"] }
+        a += ["-kernel", Files.resource("kernel").path, "-initrd", Files.resource("initrd").path, "-append", words(), "-no-reboot", "-display", "none", "-vnc", "unix:v", "-serial", "file:" + Files.logs.appendingPathComponent("machine.log").path]
+        func disk(_ n: String, _ u: URL, _ ro: Bool) { a += ["-drive", "if=none,id=\(n),format=raw,file.locking=off,file=\(q(u.path))" + (ro ? ",readonly=on" : ",cache=writeback,discard=unmap"), "-device", "virtio-blk-pci,drive=\(n),serial=\(n)"] }
+        for p in Firmware.wanted where Files.has(Files.image(p)) { disk(p, Files.image(p), true) }; disk("guest", Files.resource("guest.erofs"), true); disk("data", Files.data, false)
+        a += ["-device", "virtio-gpu-pci,xres=\(width),yres=\(height)", "-netdev", "user,id=net", "-device", "virtio-net-pci,netdev=net,romfile=", "-device", "virtio-rng-pci", "-device", "virtio-serial-pci"]
+        for p in ["ctl", "snd"] { a += ["-chardev", "socket,id=\(p),path=\(p),server=on,wait=off", "-device", "virtserialport,chardev=\(p),name=moe.n4tsu.droidmony.\(p)"] }
+        Files.fm.createFile(atPath: Files.flag.path, contents: nil)
+        try Engine.run(kind, a, folder: run, log: Files.logs.appendingPathComponent("qemu.log")) { Files.remove(Files.flag); Files.remove(run); self.set(.ended) }
+        let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); try screen.connect(Wire("v")); tellTime(); Thread.detachNewThread { self.listen(c) }
+    }
+    private func words() -> String { // %XX for what a word of the kernel's command line cannot hold
+        var ok = CharacterSet.alphanumerics; ok.insert(charactersIn: "-_./:+"); func e(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: ok.intersection(CharacterSet(charactersIn: Unicode.Scalar(33)...Unicode.Scalar(126)))) ?? "" }
+        let (l, s) = Machine.battery(); var m = ["w": "\(width)", "h": "\(height)", "hz": "\(Settings.fps)", "dpi": "\(width * 160 / 360)", "zone": TimeZone.current.identifier, "battery": "\(l)", "charging": "\(s)", "apps": Settings.keepAll ? "all" : "few"]
+        for (k, v) in ["device.name": "name", "device.model": "model", "device.serial": "serial"] { m[k] = Settings.text(v) }
+        return "console=ttyAMA0 loglevel=6 panic=-1 " + m.filter { !$0.value.isEmpty }.map { "drmy.\($0.key)=\(e($0.value))" }.sorted().joined(separator: " ") }
+    /// Android's numbers for the battery's state: 1 charging, 2 discharging, 4 full.
+    static func battery() -> (Int, Int) { let d = UIDevice.current; let l = d.batteryLevel < 0 ? 100 : Int(d.batteryLevel * 100 + 0.5); return (l, d.batteryState == .full ? 4 : d.batteryState == .charging ? 1 : d.batteryState == .unknown ? 4 : 2) }
+
+    private func listen(_ c: Wire) { var b = Data(); while let d = c.some(65536) { b.append(d); while let i = b.firstIndex(of: 10) { heard(String(decoding: b[b.startIndex ..< i], as: UTF8.self)); b = Data(b[(i + 1)...]) } } }
+    private func heard(_ l: String) { let w = l.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false).map(String.init); switch w[0] {
+        case "hello": tellTime(); set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS")))
+        case "state": switch w.count > 1 ? w[1] : "" { case "preparing": set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS"))); case "starting": set(.starting(t("HarmonyOS is starting", "HarmonyOS正在启动"))); case "running": set(.running); case "stopping", "off": set(.stopping); default: break }
+        case "asleep": let z = w.count > 1 && w[1] == "1"; DispatchQueue.main.async { self.asleep = z }
+        case "error": set(.failed(w.dropFirst().joined(separator: " ")))
+        case "R": guard w.count == 3 else { return }; lock.lock(); let f = waiting.removeValue(forKey: w[1]); lock.unlock(); f?(w[2].replacingOccurrences(of: "\\\\", with: "\u{1}").replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\u{1}", with: "\\"))
+        default: break } }
+    func say(_ l: String) { ctl?.send(Data((l + "\n").utf8)) }
+    /// Runs a command: in HarmonyOS, or beside it with the tools of the virtual machine.
+    func run(_ c: String, inside: Bool, _ done: @escaping (String) -> Void) { lock.lock(); n += 1; let id = "\(n)"; waiting[id] = done; lock.unlock(); say("\(inside ? "C" : "X") \(id) " + c.replacingOccurrences(of: "\n", with: "; ")) }
+    func finger(_ s: Int, _ p: CGPoint?) { if let p { say("T \(s) \(max(0, min(width - 1, Int(p.x)))) \(max(0, min(height - 1, Int(p.y))))") } else { say("U \(s)") } }
+    func key(_ c: Int, _ on: Bool) { say("K \(c) \(on ? 1 : 0)") }
+    func press(_ c: Int) { key(c, true); DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { self.key(c, false) } }
+    /// The machine's clock stands still while iOS lets the app sleep.
+    func tellTime() { say("N \(Int64(Date().timeIntervalSince1970 * 1000))") }
+    func tellBattery() { let (l, s) = Machine.battery(); say("B \(l) \(s)") }
+    func off() { say("OFF") }; func pull() { say("H") }
+}

@@ -1,0 +1,135 @@
+# The app for iPhone and iPad (ios/): the virtual machine's parts on Linux, the app on macOS, unsigned. When ios/VERSION names a version that has notes (ios/notes) and no release yet, it becomes one, ios-vVERSION, with the IPA.
+name: iOS
+on:
+  push:
+    branches: ["main", "claude/**"]
+    paths: ["ios/**", "runtime/**", "drivers/**", "protocol/**", "chip/**", "overlay/**", "tools/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  guest:
+    name: The virtual machine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          sudo apt-get update -q > /dev/null
+          sudo apt-get install -yq --no-install-recommends clang lld llvm bison flex glslang-tools python3-venv patch bc libssl-dev libelf-dev cpio erofs-utils e2fsprogs qemu-user-static pkg-config > /dev/null
+          python3 -m venv "$RUNNER_TEMP/py"; "$RUNNER_TEMP/py/bin/pip" install -q -r drivers/mesa/requirements.txt; echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/chip/*.so
+          key: ios-chip-${{ hashFiles('chip/**') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/ios/Image
+          key: ios-kernel-${{ hashFiles('ios/guest/kernel.*') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/ios/vulkan.tu.so
+            build/gles
+          key: ios-mesa-${{ hashFiles('drivers/mesa/**', 'tools/sysroot.sh', 'ios/guest/lavapipe.*', 'ios/guest/sysroot.sh', 'ios/guest/still.sh', 'ios/guest/drm.c') }}
+      - name: Headers and libraries
+        run: |
+          [ -e build/sysroot/include ] || sh tools/sysroot.sh
+          sh ios/guest/sysroot.sh
+      - name: Runtime, drivers, the first program
+        run: |
+          sh runtime/build.sh; sh drivers/build.sh; sh ios/guest/host.sh
+      - name: Security chip
+        run: "[ -e build/chip/libpin_auth_interface_service_3.0.z.so ] || { sh chip/build.sh; sudo chown -R \"$USER\" build/chip; }"
+      - name: Kernel
+        run: "[ -e build/ios/Image ] || sh ios/guest/kernel.sh"
+      - name: Mesa
+        run: |
+          [ ! -e build/ios/vulkan.tu.so ] || exit 0
+          C=$(sed -n 's/.*COMMIT=\([0-9a-f]\{40\}\).*/\1/p' drivers/mesa/mesa.sh); M=$RUNNER_TEMP/mesa; git init -q "$M"
+          for i in 1 2 3; do git -C "$M" fetch -q --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git "$C" && break; sleep 20; done
+          MESA=$M sh drivers/mesa/mesa.sh gles; MESA=$M sh ios/guest/lavapipe.sh
+      - name: Images
+        run: sh ios/guest/image.sh build/ios/guest
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guest
+          path: build/ios/guest
+          retention-days: 7
+  check:
+    name: Does the app start?
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: In the simulator
+        run: SIMULATOR=1 sh ios/app.sh build/Droidmony.app && sh ios/tools/simulator.sh build/Droidmony.app build/shots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shots
+          path: build/shots
+          if-no-files-found: ignore
+          retention-days: 7
+  app:
+    name: The app
+    needs: guest
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    env:
+      UTM: https://github.com/utmapp/UTM/releases/download/v5.0.3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What the job before has made
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n guest -D build/ios/guest
+      - name: QEMU, out of UTM's release
+        run: |
+          mkdir -p build/ios/engine; cd build/ios/engine; for f in UTM-SE UTM; do curl -sSfL --retry 5 -O "$UTM/$f.ipa"; done
+          printf '%s  %s\n' fc827a6b54b0eb5d7fe4e004625380e679aedb9aabd8abeea3f8ab5b55c1e1ec UTM-SE.ipa 5d47da1d5eafc02191f39992624e1e51b0e9e7060785c431236f9ae304a20d22 UTM.ipa | shasum -a 256 -c
+          cd ../../..; python3 ios/tools/engine.py build/ios/engine/UTM-SE.ipa build/ios/engine/SE; python3 ios/tools/engine.py build/ios/engine/UTM.ipa build/ios/engine/JIT
+          unzip -qoj build/ios/engine/UTM-SE.ipa '*/qemu/keymaps/en-us' -d build/ios/engine/keymaps
+      - name: The IPA
+        run: ENGINE=build/ios/engine GUEST=build/ios/guest KEYMAPS=build/ios/engine/keymaps BUILD=$GITHUB_RUN_NUMBER sh ios/app.sh "build/Droidmony-iOS-$(cat ios/VERSION)-unsigned.ipa" "$(cat ios/VERSION)" && python3 ios/tools/check.py build/*.ipa
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ipa
+          path: build/*.ipa
+          compression-level: 0
+          retention-days: 14
+  release:
+    name: Release
+    needs: [app, check]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: What the job before has made
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n ipa -D out
+      - name: If this version has none yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(cat ios/VERSION); T=ios-v$V; [ -f "ios/notes/$V.md" ] || { echo "no ios/notes/$V.md: not to be released yet"; exit 0; }; if gh release view "$T" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then echo "$T is there already"; exit 0; fi
+          cd out; sha256sum ./*.ipa | sed 's|\./||' > SHA256SUMS; cat SHA256SUMS; gh release create "$T" ./* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Droidmony for iOS $V" --notes-file "../ios/notes/$V.md"

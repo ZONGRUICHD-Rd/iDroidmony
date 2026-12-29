@@ -1,0 +1,120 @@
+// Droidmony on iPhone and iPad: gets the firmware, starts the virtual machine, shows its screen.
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+/// English and Chinese, as the phone is set.
+func t(_ en: String, _ zh: String) -> String { zhPhone ? zh : en }
+private let zhPhone = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
+let blue = Color(red: 0.043, green: 0.341, blue: 0.816)
+
+@main struct DroidmonyApp: App {
+    @StateObject private var m = Machine(); @StateObject private var s = Setup(); @Environment(\.scenePhase) private var phase
+    var body: some Scene { WindowGroup { Root().environmentObject(m).environmentObject(s).tint(blue) }.onChange(of: phase) { p in if p == .active { m.tellTime(); m.tellBattery() } } }
+}
+
+struct Root: View {
+    @EnvironmentObject var m: Machine
+    var body: some View { ZStack { if m.state == .off { Home() } else { Running().ignoresSafeArea() } }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in m.tellBattery() }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in m.tellBattery() } }
+}
+
+/// Getting the firmware onto the phone.
+final class Setup: ObservableObject {
+    @Published var installed = Files.installed, busy = false, done: Double = 0, speed = "", trouble: String?, about = (try? String(contentsOf: Files.about, encoding: .utf8)) ?? ""
+    private var source: Source?
+    func take(_ make: @escaping () throws -> Source) {
+        guard !busy else { return }; busy = true; trouble = nil; done = 0; speed = ""; UIApplication.shared.isIdleTimerDisabled = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            var bad: String?, info = ""
+            do {
+                if Files.free > 0, Files.free < Firmware.room { throw Trouble(t("Not enough room: \(size(Firmware.room)) are needed, \(size(Files.free)) are free.", "空间不足：需要\(size(Firmware.room))，可用\(size(Files.free))。")) }
+                let s = try make(); DispatchQueue.main.async { self.source = s }; let p = try Firmware.look(s); Files.remove(Files.about); var last = Date(), was: Int64 = 0
+                try Firmware.unpack(s, p, to: Files.home) { n in let now = Date(), dt = now.timeIntervalSince(last); if dt > 0.5 { let v = Double(n - was) / dt; last = now; was = n; let left = v > 0 ? Int(Double(p.packed - n) / v / 60) + 1 : 0; DispatchQueue.main.async { self.done = Double(n) / Double(p.packed); self.speed = "\(size(Int64(v)))/s · " + t("about \(left) min left", "约剩\(left)分钟") } } }
+                info = "\(p.model.split(separator: ";").first ?? "") \(p.version)"; try info.write(to: Files.about, atomically: true, encoding: .utf8)
+            } catch is CancellationError { bad = "" } catch { bad = error.localizedDescription }
+            if bad != nil { for n in Firmware.wanted { Files.remove(Files.home.appendingPathComponent(n + ".part")) } }
+            DispatchQueue.main.async { self.busy = false; self.source = nil; self.installed = Files.installed; if let bad { self.trouble = bad.isEmpty ? nil : bad } else { self.about = info }; UIApplication.shared.isIdleTimerDisabled = false } }
+    }
+    func stop() { source?.cancel() }
+    func erase() { Files.remove(Files.data) }
+    func remove() { for n in Firmware.wanted { Files.remove(Files.image(n)) }; Files.remove(Files.about); Files.remove(Files.data); installed = false; about = "" }
+}
+func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+
+struct Home: View {
+    @EnvironmentObject var m: Machine; @EnvironmentObject var s: Setup; @State private var pick = false, ask = false, address = "", sheet: Page?, crashed = Files.has(Files.flag)
+    enum Page: Identifiable { case settings, logs, about; var id: Self { self } }
+    var body: some View {
+        NavigationView { ScrollView { VStack(spacing: 16) {
+            if crashed { Card { Label(t("The last run ended unexpectedly", "上次运行意外结束"), systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundColor(.orange); Text(t("iOS may have ended the app because it took too much memory. Choose less memory in the settings; the logs may say more.", "可能是占用内存过多，被iOS结束了。可以在设置中减少内存；日志里或许有更多信息。")).font(.subheadline).foregroundColor(.secondary); Button(t("Show the logs", "查看日志")) { sheet = .logs } } }
+            if s.busy { Card { Text(t("Fetching HarmonyOS", "正在获取HarmonyOS")).font(.headline); ProgressView(value: s.done); HStack { Text("\(Int(s.done * 100)) %"); Spacer(); Text(s.speed) }.font(.footnote.monospacedDigit()).foregroundColor(.secondary); Text(t("Keep Droidmony open: iOS stops the download in the background.", "请保持Droidmony在前台：切到后台时iOS会中断下载。")).font(.footnote).foregroundColor(.secondary); Button(t("Cancel", "取消"), role: .cancel) { s.stop() } } }
+            else if s.installed { Card {
+                HStack(spacing: 14) { Image(systemName: "iphone.gen3").font(.system(size: 34)).foregroundColor(blue); VStack(alignment: .leading, spacing: 2) { Text("HarmonyOS").font(.title2.bold()); Text(s.about).font(.subheadline).foregroundColor(.secondary) }; Spacer() }
+                GeometryReader { g in Button { crashed = false; let b = UIScreen.main.bounds.size; _ = g; m.start(b) } label: { Text(t("Start", "启动")).font(.headline).frame(maxWidth: .infinity).frame(height: 50) }.background(blue).foregroundColor(.white).clipShape(RoundedRectangle(cornerRadius: 14)) }.frame(height: 50)
+                Text(Engine.jit && !Settings.noJit ? t("JIT is on: the faster engine will be used.", "已启用JIT，将使用较快的引擎。") : t("Without JIT the emulation is slow. The first start installs HarmonyOS' own apps and takes very long; keep the phone on its charger and the app open.", "未启用JIT，模拟速度很慢。首次启动要安装HarmonyOS自带的应用，耗时很长；请接上充电器并保持应用在前台。")).font(.footnote).foregroundColor(.secondary) } }
+            else { Card {
+                Text(t("Get HarmonyOS", "获取HarmonyOS")).font(.title2.bold()); Text(t("Droidmony contains nothing of HUAWEI's. The firmware of the \(Firmware.offer.name) (\(Firmware.offer.version)) comes straight from HUAWEI's server: \(size(Firmware.offer.size)) to download, \(size(Firmware.room)) on the phone.", "Droidmony不包含HUAWEI的任何文件。\(Firmware.offer.name)的固件（\(Firmware.offer.version)）直接从HUAWEI服务器下载：下载量\(size(Firmware.offer.size))，占用空间\(size(Firmware.room))。")).font(.subheadline).foregroundColor(.secondary)
+                Button { s.take { try NetSource(Firmware.offer.address) } } label: { Text(t("Download", "下载")).font(.headline).frame(maxWidth: .infinity).frame(height: 50).background(blue).foregroundColor(.white).clipShape(RoundedRectangle(cornerRadius: 14)) }
+                HStack { Button(t("From a file…", "从文件导入…")) { pick = true }; Spacer(); Button(t("From an address…", "从网址下载…")) { ask = true } }.font(.subheadline) } }
+            if let e = s.trouble { Card { Label(e, systemImage: "xmark.octagon.fill").foregroundColor(.red).font(.subheadline) } }
+            Card { Row("gearshape", t("Settings", "设置")) { sheet = .settings }; Divider(); Row("doc.text", t("Logs", "日志")) { sheet = .logs }; Divider(); Row("info.circle", t("About", "关于")) { sheet = .about } }
+        }.padding().frame(maxWidth: 560).frame(maxWidth: .infinity) }.background(Color(.systemGroupedBackground).ignoresSafeArea()).navigationTitle("Droidmony") }.navigationViewStyle(.stack)
+        .fileImporter(isPresented: $pick, allowedContentTypes: [.zip, .data]) { r in if case .success(let u) = r { s.take { try FileSource(u) } } }
+        .alert(t("Address of a full package", "完整固件包的网址"), isPresented: $ask) { TextField("https://update.dbankcdn.com/…", text: $address); Button(t("Download", "下载")) { let a = address; s.take { try NetSource(a) } }; Button(t("Cancel", "取消"), role: .cancel) {} }
+        .sheet(item: $sheet) { p in switch p { case .settings: SettingsPage(); case .logs: LogsPage(); case .about: AboutPage() } }
+    }
+}
+struct Card<C: View>: View { @ViewBuilder let c: C; var body: some View { VStack(alignment: .leading, spacing: 12) { c }.padding(18).frame(maxWidth: .infinity, alignment: .leading).background(Color(.secondarySystemGroupedBackground)).clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous)) } }
+struct Row: View { let i, n: String, f: () -> Void; init(_ i: String, _ n: String, _ f: @escaping () -> Void) { self.i = i; self.n = n; self.f = f }; var body: some View { Button(action: f) { HStack { Image(systemName: i).frame(width: 28).foregroundColor(blue); Text(n).foregroundColor(.primary); Spacer(); Image(systemName: "chevron.right").font(.footnote).foregroundColor(.secondary) }.contentShape(Rectangle()) }.buttonStyle(.plain) } }
+struct Close: ViewModifier { @Environment(\.dismiss) var dismiss; let n: String; func body(content: Content) -> some View { NavigationView { content.navigationTitle(n).navigationBarTitleDisplayMode(.inline).toolbar { Button(t("Done", "完成")) { dismiss() } } }.navigationViewStyle(.stack) } }
+
+struct Running: View {
+    @EnvironmentObject var m: Machine; @State private var menu = false, typing = false, logs = false, hint = true
+    var body: some View {
+        ZStack { Color.black; ScreenBox(machine: m, typing: $typing) { menu = true }
+            if m.asleep, m.state == .running { VStack(spacing: 8) { Image(systemName: "moon.fill").font(.largeTitle); Text(t("HarmonyOS' screen is off. Tap to wake it.", "HarmonyOS已熄屏，轻点唤醒。")) }.foregroundColor(.gray).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black).onTapGesture { m.press(116) } }
+            switch m.state {
+            case .starting(let s): Wait(s, t("The first start takes very long: HarmonyOS installs its own apps. Later ones are quicker.", "首次启动耗时很长：HarmonyOS要安装自带的应用。之后会快一些。"), true)
+            case .stopping: Wait(t("HarmonyOS is switching off", "HarmonyOS正在关机"), "", true)
+            case .ended: VStack(spacing: 20) { Wait(t("HarmonyOS is switched off", "HarmonyOS已关机"), t("To start it again, open Droidmony again: iOS lets the emulator run once at a time.", "再次启动需要重新打开Droidmony：模拟器在应用的一次运行中只能启动一次。"), false); Button(t("Close Droidmony", "关闭Droidmony")) { exit(0) }.buttonStyle(.borderedProminent) }
+            case .failed(let e): VStack(spacing: 20) { Wait(t("HarmonyOS did not start", "HarmonyOS未能启动"), e, false); HStack { Button(t("Logs", "日志")) { logs = true }.buttonStyle(.bordered); Button(t("Close Droidmony", "关闭Droidmony")) { exit(0) }.buttonStyle(.borderedProminent) } }
+            default: if hint { VStack { Text(t("Three fingers down from the top: menu", "三指从顶部下滑：打开菜单")).font(.footnote).padding(10).background(.ultraThinMaterial).clipShape(Capsule()).padding(.top, 70); Spacer() }.allowsHitTesting(false).onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 6) { withAnimation { hint = false } } } } }
+            if case .starting = m.state { VStack { HStack { Spacer(); Button { menu = true } label: { Image(systemName: "ellipsis.circle").font(.title2).padding(20) }.padding(.top, 36) }; Spacer() } }
+        }
+        .statusBar(hidden: true).persistentHidden().onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .sheet(isPresented: $logs) { LogsPage() }
+        .confirmationDialog("Droidmony · " + m.note, isPresented: $menu, titleVisibility: .visible) {
+            Button(typing ? t("Hide the keyboard", "收起键盘") : t("Keyboard", "键盘")) { typing.toggle() }; Button(t("Back", "返回")) { m.press(158) }; Button(t("Volume up", "音量加")) { m.press(115) }; Button(t("Volume down", "音量减")) { m.press(114) }; Button(t("Power button", "电源键")) { m.press(116) }; Button(t("Logs", "日志")) { logs = true }
+            Button(t("Switch off", "关机"), role: .destructive) { m.off() }; Button(t("Pull the plug", "强制断电"), role: .destructive) { m.pull() }; Button(t("Cancel", "取消"), role: .cancel) {} }
+    }
+}
+struct Wait: View { let a, b: String, turn: Bool; init(_ a: String, _ b: String, _ turn: Bool) { self.a = a; self.b = b; self.turn = turn }; var body: some View { VStack(spacing: 14) { if turn { ProgressView().tint(.white) }; Text(a).font(.headline).foregroundColor(.white); Text(b).font(.footnote).foregroundColor(.gray).multilineTextAlignment(.center).frame(maxWidth: 300) }.padding().allowsHitTesting(false) } }
+extension View { @ViewBuilder func persistentHidden() -> some View { if #available(iOS 16.0, *) { self.persistentSystemOverlays(.hidden).defersSystemGestures(on: .all) } else { self } } }
+
+struct SettingsPage: View {
+    @AppStorage("width") var width = 720; @AppStorage("fps") var fps = 30; @AppStorage("memory") var memory = 0; @AppStorage("stored") var stored = 0; @AppStorage("cores") var cores = 0; @AppStorage("noJit") var noJit = false; @AppStorage("allApps") var all = false; @AppStorage("name") var name = ""; @AppStorage("model") var model = ""; @AppStorage("serial") var serial = ""; @EnvironmentObject var s: Setup; @State private var erase = false, remove = false
+    var body: some View { Form {
+        Section(t("Screen", "屏幕")) { Picker(t("Width", "宽度"), selection: $width) { ForEach([480, 600, 720, 1080], id: \.self) { Text("\($0)") } }; Picker(t("Pictures per second", "每秒帧数"), selection: $fps) { ForEach([15, 30, 60], id: \.self) { Text("\($0)") } } }
+        Section { Picker(t("Memory", "内存"), selection: $memory) { Text(t("Automatic", "自动")).tag(0); ForEach([2048, 3072, 4096, 6144, 8192], id: \.self) { Text("\($0 / 1024) GB").tag($0) } }; Picker(t("Memory in a file", "用文件作内存"), selection: $stored) { Text(t("If needed", "需要时")).tag(0); Text(t("Always", "始终")).tag(1); Text(t("Never", "从不")).tag(2) }; Picker(t("Processor cores", "处理器核心"), selection: $cores) { Text(t("Automatic", "自动")).tag(0); ForEach([1, 2, 4, 6, 8], id: \.self) { Text("\($0)").tag($0) } }; if Engine.has(.jit) { Toggle(t("Never use JIT", "不使用JIT"), isOn: $noJit) } } header: { Text(t("Virtual machine", "虚拟机")) } footer: { Text(t("iOS ends apps that take too much memory. Memory in a file does not count, but it is slower and writes a lot to the phone's storage.", "占用内存过多的应用会被iOS结束。用文件作内存不计入限额，但速度更慢，并会大量写入存储。")) }
+        Section { Toggle(t("Install all of HarmonyOS' apps", "安装HarmonyOS的全部应用"), isOn: $all) } footer: { Text(t("About 90 of the 220 apps are left out, among them the assistant, health and games: installing them all takes much longer. Only counts for the first start, or after erasing the data.", "220个自带应用中约有90个不安装，包括语音助手、运动健康、游戏等，因为全部安装会慢很多。仅在首次启动或清除数据后生效。")) }
+        Section(t("Device", "设备")) { TextField(t("Name", "名称"), text: $name); TextField(t("Model, e.g. HBN-AL00", "型号，例如HBN-AL00"), text: $model).autocapitalization(.allCharacters); TextField(t("Serial number", "序列号"), text: $serial).autocapitalization(.allCharacters) }
+        Section { Button(t("Erase HarmonyOS' data (\(size(Files.taken(Files.data))))", "清除HarmonyOS数据（\(size(Files.taken(Files.data)))）"), role: .destructive) { erase = true }; Button(t("Remove HarmonyOS", "删除HarmonyOS"), role: .destructive) { remove = true } }
+    }.confirmationDialog(t("Erase all apps and data in HarmonyOS?", "清除HarmonyOS中的所有应用和数据？"), isPresented: $erase, titleVisibility: .visible) { Button(t("Erase", "清除"), role: .destructive) { s.erase() } }.confirmationDialog(t("Remove HarmonyOS with all its data?", "删除HarmonyOS及其所有数据？"), isPresented: $remove, titleVisibility: .visible) { Button(t("Remove", "删除"), role: .destructive) { s.remove() } }.modifier(Close(n: t("Settings", "设置"))) }
+}
+
+struct LogsPage: View {
+    @EnvironmentObject var m: Machine; @State private var which = "machine.log", text = "", share = false; private let own = ["machine.log", "qemu.log", "last-machine.log", "last-qemu.log"]
+    var body: some View { VStack(spacing: 0) {
+        Picker("", selection: $which) { Text(t("Machine", "虚拟机")).tag("machine.log"); Text("QEMU").tag("qemu.log"); Text(t("Last time", "上次")).tag("last-machine.log"); Text(t("QEMU, last", "上次QEMU")).tag("last-qemu.log"); if m.state != .off { Text("hilog").tag("hilog") } }.pickerStyle(.segmented).padding()
+        ScrollView { Text(text.isEmpty ? t("Nothing yet", "暂无内容") : text).font(.system(size: 10, design: .monospaced)).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal).textSelection(.enabled) } }
+        .onAppear(perform: load).onChange(of: which) { _ in load() }.toolbar { ToolbarItem(placement: .navigationBarLeading) { Button { UIPasteboard.general.string = text } label: { Image(systemName: "doc.on.doc") } } }.modifier(Close(n: t("Logs", "日志"))) }
+    private func load() { text = ""; if which == "hilog" { m.run("hilog -x | tail -n 400", inside: true) { r in DispatchQueue.main.async { if which == "hilog" { text = r } } }; return }; let u = Files.logs.appendingPathComponent(which); guard let f = try? FileHandle(forReadingFrom: u) else { return }; let n = (try? f.seekToEnd()) ?? 0; try? f.seek(toOffset: n > 60000 ? n - 60000 : 0); text = String(decoding: (try? f.readToEnd()) ?? Data(), as: UTF8.self) }
+}
+
+struct AboutPage: View {
+    var body: some View { Form {
+        Section { Text("Droidmony \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")").font(.headline); Text(t("On Android, HarmonyOS' programs run directly on the phone's own Linux kernel. iOS has none and lets no app start other programs, so here a small Linux runs in QEMU, and in it Droidmony's runtime with HarmonyOS. That costs most of the speed.", "在Android上，HarmonyOS的程序直接运行在手机自己的Linux内核上。iOS没有Linux内核，也不允许应用启动其他程序，因此这里先用QEMU运行一个精简的Linux，再在其中用Droidmony的运行时启动HarmonyOS。代价是速度会慢很多。")).font(.subheadline) }
+        Section(t("Made with", "使用的项目")) { Link("Droidmony", destination: URL(string: "https://github.com/NarYuki/Droidmony")!); Link("UTM / QEMU (GPL-2.0)", destination: URL(string: "https://github.com/utmapp/UTM/releases/tag/v5.0.3")!); Link("Linux (GPL-2.0)", destination: URL(string: "https://kernel.org")!); Link("Mesa (MIT)", destination: URL(string: "https://mesa3d.org")!) }
+        Section { Text(t("Not made, endorsed or supported by HUAWEI or Apple.", "本软件与HUAWEI、Apple均无关联，也未获其认可或支持。")).font(.footnote).foregroundColor(.secondary) }
+    }.modifier(Close(n: t("About", "关于"))) }
+}
