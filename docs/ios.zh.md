@@ -11,7 +11,7 @@ iPhone ─ Droidmony.app (Swift) ─ 引擎 ─ Linux 6.12 ─ host (ios/guest/h
 
 ## 实际体验
 
-从 0.2.0 起，启用 JIT 时应用使用自己的新引擎。目前它只在服务器上运行过：4 核 ARM 上首次启动约 3 分钟，之后 HarmonyOS 内的时间能达到真实速度，设置向导由处理器绘制，约每秒 17 帧。**它还没有在 iPhone 上运行过。** 使用 QEMU 的 0.1.1 在 iPhone 18 Pro（iOS 27.3，LiveContainer-Ultimate，启用 JIT）上能启动到设置向导的第一页，但慢到无法使用：出一帧画面要几秒；不启用 JIT 时，约 40 分钟后仍一个应用都没装上。**尚未测试：** 声音、键盘、关机，以及设置向导之后的一切。
+从 0.2.0 起，启用 JIT 时应用使用自己的新引擎。目前它只在服务器上运行过：4 核 ARM 上首次启动约 3 分钟，之后 HarmonyOS 内的时间能达到真实速度，设置向导由处理器绘制，约每秒 18 帧。**它还没有在 iPhone 上运行过。** 使用 QEMU 的 0.1.1 在 iPhone 18 Pro（iOS 27.3，LiveContainer-Ultimate，启用 JIT）上能启动到设置向导的第一页，但慢到无法使用：出一帧画面要几秒；不启用 JIT 时，约 40 分钟后仍一个应用都没装上。**尚未测试：** 声音、键盘、关机，以及设置向导之后的一切。
 
 * **需要 JIT。** 手机和 HarmonyOS 用的是同一类处理器，所以引擎把 HarmonyOS 的大部分指令原样复制，只替换访问内存和系统的那些。iOS 只在调试器协助下允许应用生成新代码（JIT）。没有 JIT 时，应用会退回 QEMU，逐条解释执行指令（UTM 称之为 “SE”），慢到无法使用。
 * **启用 JIT。** 用 [StikDebug](https://github.com/StikDebug/StikDebug#how-to-enable-jit) 可以直接在手机上完成：安装后，在它的设置里配对手机（iOS 27 起不需要电脑），并设置本地回环 VPN。然后在 Droidmony 里点“用StikDebug启用JIT”，StikDebug 会重新打开 Droidmony，显示 JIT 已启用后，尽快点“启动”。iOS 26 起，需要一个脚本为引擎准备内存：点按钮时会附带 Droidmony 自己的脚本（`ios/App/jit.js`）；如果从 StikDebug 的应用列表启动，需要在那里导入并指定这个文件。每次重新打开应用都要重做一次；Droidmony 必须用开发证书签名（带 `get-task-allow`），SideStore、AltStore、Sideloadly 都是这样。
@@ -19,7 +19,7 @@ iPhone ─ Droidmony.app (Swift) ─ 引擎 ─ Linux 6.12 ─ host (ios/guest/h
 * **首次启动最慢**，因为 HarmonyOS 要在这时安装自带的应用。默认跳过 200 个中的约一半（相机、电话、信息、应用市场、语音助手、运动健康、游戏等），它们大多本来就无法在这里使用；需要的话，可在“设置 › 安装HarmonyOS的全部应用”中打开，清除数据后重新启动即可。
 * **虚拟机内的时间走得比较慢。** HarmonyOS 会结束响应超时的服务，速度太慢时会不断重启。因此启动期间，虚拟机的时钟按处理器速度放慢到真实时间的 1/2 至 1/12；启动完成后会尽量加快，最高到真实速度。动画也会相应变慢；日期、时间和声音不受影响。可在设置中修改。
 * **内存。** 占用过多内存的应用会被 iOS 结束。可用内存不足约 2.7 GB 时，虚拟机的内存会放进文件，速度更慢。IPA 中申请了 `increased-memory-limit` 权限，是否生效取决于签名方式。
-* **画面由处理器绘制**（Mesa 的 lavapipe），因此关闭了页面切换动画。“设置 › 图形绘制”可以试验性地改用手机的 GPU：HarmonyOS 的 Vulkan 调用经 Mesa 的 Venus 交给引擎，再由 KosmicKrisp（iOS 26 及以后）或 MoltenVK 执行。目前只在小型测试中成功，还没有用完整的 HarmonyOS 验证。
+* **画面由处理器绘制**（Mesa 的 lavapipe），因此关闭了页面切换动画。“设置 › 图形绘制”可以试验性地改用手机的 GPU：HarmonyOS 的 Vulkan 调用经 Mesa 的 Venus 交给引擎，再由 KosmicKrisp（iOS 26 及以后）或 MoltenVK 执行。目前只在小型测试中成功，用它启动 HarmonyOS 还不出画面。
 * **没有的功能：** 相机、麦克风、视频解码、SIM 卡、电脑版固件、多个容器、在应用里安装 HAP。
 * 只支持 Pura 70 Pro+ 的固件，约占 8 GB；应用要求 9.5 GB 可用空间，其中包括 HarmonyOS 的数据。
 * **已知问题：** 部分图标会显示为深色方块，例如设置向导按钮两侧的图标。
