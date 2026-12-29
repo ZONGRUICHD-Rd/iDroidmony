@@ -64,3 +64,34 @@
     /* Make sure that denorms are treated like zeros. This is
      * the behavior required by D3D10. OpenGL doesn't care.
      */
+--- a/src/gallium/drivers/llvmpipe/lp_fence.c
++++ b/src/gallium/drivers/llvmpipe/lp_fence.c
+@@ -266,9 +266,10 @@
+     * sync file we imported we can just export a dummy one that is always
+     * signalled since llvmpipe should have now finished all its work.
+     */
+-   list_for_each_entry(struct llvmpipe_context, ctx, &screen->ctx_list, list) {
+-      llvmpipe_finish((struct pipe_context *)ctx, __func__);
+-   }
++   /* Only for this fence, which is flushed already: the contexts belong to
++    * other threads, which may be in the middle of a scene. */
++   if (fence)
++      pscreen->fence_finish(pscreen, NULL, fence, OS_TIMEOUT_INFINITE);
+ 
+    if (lp_fence && lp_fence->sync_fd != -1) {
+       return os_dupfd_cloexec(lp_fence->sync_fd);
+--- a/src/gallium/frontends/lavapipe/lvp_pipe_sync.c
++++ b/src/gallium/frontends/lavapipe/lvp_pipe_sync.c
+@@ -284,11 +284,7 @@
+       *sync_file = device->pscreen->fence_get_fd(device->pscreen, sync->fence);
+       return *sync_file != -1 ? VK_SUCCESS : VK_ERROR_OUT_OF_HOST_MEMORY;
+    } else {
+-      struct pipe_fence_handle *handle = NULL;
+-      device->queue[0].ctx->flush(device->queue[0].ctx, &handle, 0);
+-      device->pscreen->fence_finish(device->pscreen, NULL,
+-                                    handle, OS_TIMEOUT_INFINITE);
+-      device->pscreen->fence_reference(device->pscreen, &handle, NULL);
++      /* The device is idle: nothing to flush, and the context is not ours. */
+       *sync_file = -1;
+       return VK_SUCCESS;
+    }
