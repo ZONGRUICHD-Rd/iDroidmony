@@ -38,7 +38,7 @@ jobs:
             build/ios/vulkan.tu.so
             build/ios/vulkan.venus.so
             build/gles
-          key: ios-mesa-${{ hashFiles('drivers/mesa/**', 'tools/sysroot.sh', 'ios/guest/lavapipe.*', 'ios/guest/venus.sh', 'ios/guest/sysroot.sh', 'ios/guest/still.sh', 'ios/guest/drm.c') }}
+          key: ios-mesa-${{ hashFiles('drivers/mesa/**', 'tools/sysroot.sh', 'ios/guest/lavapipe.*', 'ios/guest/venus.*', 'ios/guest/sysroot.sh', 'ios/guest/still.sh', 'ios/guest/drm.c') }}
       - name: Headers and libraries
         run: |
           [ -e build/sysroot/include ] || sh tools/sysroot.sh
