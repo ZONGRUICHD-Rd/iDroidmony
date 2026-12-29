@@ -67,7 +67,7 @@ final class ScreenView: MTKView, MTKViewDelegate, UIKeyInput {
 
     // ---- keys ----  the keyboard of the phone for Latin letters (HarmonyOS has one of its own for everything), and real keyboards
     override var canBecomeFirstResponder: Bool { true }
-    var typing = false { didSet { reloadInputViews() } }; override var inputView: UIView? { typing ? nil : UIView() }
+    var typing = false { didSet { reloadInputViews() } }; private let none = UIView(); override var inputView: UIView? { typing ? nil : none }
     var hasText: Bool { true }; var autocorrectionType: UITextAutocorrectionType = .no; var autocapitalizationType: UITextAutocapitalizationType = .none; var keyboardType: UIKeyboardType = .asciiCapable
     func insertText(_ s: String) { for c in s { guard let (k, up) = Keys.of(c) else { continue }; if up { machine.key(42, true) }; machine.key(k, true); machine.key(k, false); if up { machine.key(42, false) } } }
     func deleteBackward() { machine.key(14, true); machine.key(14, false) }
