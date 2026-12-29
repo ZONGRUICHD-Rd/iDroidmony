@@ -98,16 +98,27 @@ jobs:
         run: ENGINE=build/ios/engine GUEST=build/ios/guest KEYMAPS=build/ios/engine/keymaps BUILD=$GITHUB_RUN_NUMBER sh ios/app.sh "build/Droidmony-iOS-$(cat ios/VERSION)-unsigned.ipa" "$(cat ios/VERSION)" && python3 ios/tools/check.py build/*.ipa
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: env.IPA != 'there'
+        continue-on-error: true # another machine was quicker: its IPA stays, and so does the link to it
         with:
           name: ipa
           path: build/*.ipa
-          overwrite: true
           compression-level: 0
           retention-days: 14
       - name: Does the app start? (in the simulator)
+        if: runner.arch == 'ARM64' # very slow on the others, and the next step starts it too
         run: SIMULATOR=1 sh ios/app.sh build/Droidmony.app && sh ios/tools/simulator.sh build/Droidmony.app build/shots
       - name: Does the machine start?
+        id: start
         run: sh ios/tools/start.sh build/*.ipa build/shots
+      - run: uname -m > build/bad.txt
+        if: failure() && steps.start.outcome == 'failure'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && steps.start.outcome == 'failure'
+        with:
+          name: bad
+          path: build/bad.txt
+          overwrite: true
+          retention-days: 7
       - run: uname -m > build/good.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -139,7 +150,9 @@ jobs:
       - name: What the job before has made
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n good -D good && gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n ipa -D out # only what has started somewhere
+        run: |
+          if gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n bad -D bad; then echo "it did not start on $(cat bad/bad.txt)"; exit 1; fi
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n good -D good && gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n ipa -D out # only what has started somewhere
       - name: If this version has none yet
         env:
           GH_TOKEN: ${{ github.token }}
