@@ -66,7 +66,7 @@ final class Machine: ObservableObject {
         let kind: Engine.Kind = Engine.jit && !Settings.noJit ? .jit : .plain, (mb, stored) = memory(); note = "\(kind == .jit ? "JIT" : "TCTI") · \(Settings.cores) × CPU · \(mb) MB\(stored ? "*" : "")"
         func q(_ s: String) -> String { s.replacingOccurrences(of: ",", with: ",,") }
         var a = ["-L", Files.resource("qemu").path, "-nodefaults", "-no-user-config", "-name", "Droidmony", "-machine", "virt,gic-version=3" + (stored ? ",memory-backend=ram" : ""), "-cpu", "max,pauth=off,sve=off,sme=off,cntfrq=62500000", "-smp", "\(Settings.cores)", "-m", "\(mb)M",
-                 "-accel", "tcg,thread=multi,tb-size=\(kind == .jit ? 512 : 256)" + (kind == .jit ? ",split-wx=on" : "")]
+                 "-accel", "tcg,thread=multi,tb-size=256" + (kind == .jit ? ",split-wx=on" : "")]
         if stored { a += ["-object", "memory-backend-file,id=ram,size=\(mb)M,mem-path=\(q(run.appendingPathComponent("ram").path)),share=on"] }
         a += ["-kernel", Files.resource("kernel").path, "-initrd", Files.resource("initrd").path, "-append", words(), "-no-reboot", "-display", "none", "-vnc", "unix:v", "-serial", "file:" + Files.logs.appendingPathComponent("machine.log").path]
         func disk(_ n: String, _ u: URL, _ ro: Bool) { a += ["-drive", "if=none,id=\(n),format=raw,file.locking=off,file=\(q(u.path))" + (ro ? ",readonly=on" : ",cache=writeback,discard=unmap"), "-device", "virtio-blk-pci,drive=\(n),serial=\(n)"] }

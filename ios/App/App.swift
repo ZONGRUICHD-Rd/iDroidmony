@@ -42,7 +42,7 @@ final class Setup: ObservableObject {
 func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
 struct Home: View {
-    @EnvironmentObject var m: Machine; @EnvironmentObject var s: Setup; @State private var pick = false; @State private var ask = false; @State private var address = ""; @State private var sheet: Page?; @State private var crashed = Files.has(Files.flag)
+    @EnvironmentObject var m: Machine; @EnvironmentObject var s: Setup; @State private var pick = false; @State private var ask = false; @State private var address = ""; @State private var sheet: Page?; @State private var crashed = Files.has(Files.flag); @State private var jit = Engine.jit; @State private var missing = false
     enum Page: Identifiable { case settings, logs, about; var id: Self { self } }
     var body: some View {
         NavigationView { ScrollView { VStack(spacing: 16) {
@@ -51,7 +51,10 @@ struct Home: View {
             else if s.installed { Card {
                 HStack(spacing: 14) { Image(systemName: "iphone.gen3").font(.system(size: 34)).foregroundColor(blue); VStack(alignment: .leading, spacing: 2) { Text("HarmonyOS").font(.title2.bold()); Text(s.about).font(.subheadline).foregroundColor(.secondary) }; Spacer() }
                 GeometryReader { g in Button { crashed = false; let b = UIScreen.main.bounds.size; _ = g; m.start(b) } label: { Text(t("Start", "启动")).font(.headline).frame(maxWidth: .infinity).frame(height: 50) }.background(blue).foregroundColor(.white).clipShape(RoundedRectangle(cornerRadius: 14)) }.frame(height: 50)
-                Text(Engine.jit && !Settings.noJit ? t("JIT is on: the faster engine will be used.", "已启用JIT，将使用较快的引擎。") : t("Without JIT the emulation is slow. The first start installs HarmonyOS' own apps and takes very long; keep the phone on its charger and the app open.", "未启用JIT，模拟速度很慢。首次启动要安装HarmonyOS自带的应用，耗时很长；请接上充电器并保持应用在前台。")).font(.footnote).foregroundColor(.secondary) } }
+                if jit { Label(Settings.noJit ? t("JIT is on, but switched off in the settings.", "JIT已启用，但在设置中被关闭。") : t("JIT is on: tap Start now. The app may stand still for a minute while the memory is prepared.", "JIT已启用，请现在点“启动”。准备内存时，应用可能会停住一分钟左右。"), systemImage: "bolt.fill").font(.footnote).foregroundColor(.green) }
+                else { Text(t("JIT is off. Without it HarmonyOS is far too slow: on an iPhone 18 Pro it had not started after 40 minutes. StikDebug can switch JIT on; it then opens Droidmony again, and you tap Start.", "JIT未启用。没有JIT时HarmonyOS慢到无法使用：在iPhone 18 Pro上40分钟仍未启动。可以用StikDebug启用JIT，它会重新打开Droidmony，然后再点“启动”。")).font(.footnote).foregroundColor(.secondary)
+                    HStack { Button(t("Switch JIT on with StikDebug", "用StikDebug启用JIT")) { guard let u = Engine.ask else { return }; UIApplication.shared.open(u, options: [:]) { ok in if !ok { missing = true } } }; Spacer(); Link(t("Get StikDebug", "获取StikDebug"), destination: Engine.helper) }.font(.subheadline)
+                    if missing { Text(t("StikDebug is not installed.", "未安装StikDebug。")).font(.footnote).foregroundColor(.red) } } } }
             else { Card {
                 Text(t("Get HarmonyOS", "获取HarmonyOS")).font(.title2.bold()); Text(t("Droidmony contains nothing of HUAWEI's. The firmware of the \(Firmware.offer.name) (\(Firmware.offer.version)) comes straight from HUAWEI's server: \(size(Firmware.offer.size)) to download, \(size(Firmware.room)) on the phone.", "Droidmony不包含HUAWEI的任何文件。\(Firmware.offer.name)的固件（\(Firmware.offer.version)）直接从HUAWEI服务器下载：下载量\(size(Firmware.offer.size))，占用空间\(size(Firmware.room))。")).font(.subheadline).foregroundColor(.secondary)
                 Button { s.take { try NetSource(Firmware.offer.address) } } label: { Text(t("Download", "下载")).font(.headline).frame(maxWidth: .infinity).frame(height: 50).background(blue).foregroundColor(.white).clipShape(RoundedRectangle(cornerRadius: 14)) }
@@ -61,6 +64,7 @@ struct Home: View {
         }.padding().frame(maxWidth: 560).frame(maxWidth: .infinity) }.background(Color(.systemGroupedBackground).ignoresSafeArea()).navigationTitle("Droidmony") }.navigationViewStyle(.stack)
         .fileImporter(isPresented: $pick, allowedContentTypes: [.zip, .data]) { r in if case .success(let u) = r { s.take { try FileSource(u) } } }
         .alert(t("Address of a full package", "完整固件包的网址"), isPresented: $ask) { TextField("https://update.dbankcdn.com/…", text: $address); Button(t("Download", "下载")) { let a = address; s.take { try NetSource(a) } }; Button(t("Cancel", "取消"), role: .cancel) {} }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in if jit != Engine.jit { jit.toggle() } } // the debugger comes when the app is already open
         .onAppear { if UserDefaults.standard.bool(forKey: "startNow"), s.installed { m.start(UIScreen.main.bounds.size) } } // for ios/tools/start.sh
         .sheet(item: $sheet) { p in switch p { case .settings: SettingsPage(); case .logs: LogsPage(); case .about: AboutPage() } }
     }
