@@ -15,7 +15,7 @@ iPhone ─ Droidmony.app (Swift) ─ 引擎 ─ Linux 6.12 ─ host (ios/guest/h
 
 * **需要 JIT。** 手机和 HarmonyOS 用的是同一类处理器，所以引擎把 HarmonyOS 的大部分指令原样复制，只替换访问内存和系统的那些。iOS 只在调试器协助下允许应用生成新代码（JIT）。没有 JIT 时，应用会退回 QEMU，逐条解释执行指令（UTM 称之为 “SE”），慢到无法使用。
 * **启用 JIT。** 用 [StikDebug](https://github.com/StikDebug/StikDebug#how-to-enable-jit) 可以直接在手机上完成：安装后，在它的设置里配对手机（iOS 27 起不需要电脑），并设置本地回环 VPN。然后在 Droidmony 里点“用StikDebug启用JIT”，StikDebug 会重新打开 Droidmony，显示 JIT 已启用后，尽快点“启动”。iOS 26 起，需要一个脚本为引擎准备内存：点按钮时会附带 Droidmony 自己的脚本（`ios/App/jit.js`）；如果从 StikDebug 的应用列表启动，需要在那里导入并指定这个文件。每次重新打开应用都要重做一次；Droidmony 必须用开发证书签名（带 `get-task-allow`），SideStore、AltStore、Sideloadly 都是这样。
-* **在 LiveContainer 里运行**：请单独打开 Droidmony，不要用多任务窗口，否则会卡死。如果在那里打开“以 JIT 启动”，脚本请选 `ios/App/jit.js`；`universal.js` 不适用于这个引擎，会让应用卡死。[LiveContainer-Ultimate](https://github.com/123huaiyy/LiveContainer-Ultimate) 内置了 StikDebug，点同一个按钮就会使用它。如果提示 ``missing field `public_key` ``，说明配对文件是旧格式（Lockdown），请在它的设置里重新配对手机。
+* **在 LiveContainer 里运行**：请单独打开 Droidmony，不要用多任务窗口，否则会卡死。如果在那里打开“以 JIT 启动”，脚本请选 `ios/App/jit.js`。从 0.2.1 起，默认的 `universal.js` 应该也能用（目前只做过模拟测试）；更旧的版本不能用它。[LiveContainer-Ultimate](https://github.com/123huaiyy/LiveContainer-Ultimate) 内置了 StikDebug，点同一个按钮就会使用它。如果提示 ``missing field `public_key` ``，说明配对文件是旧格式（Lockdown），请在它的设置里重新配对手机。
 * **首次启动最慢**，因为 HarmonyOS 要在这时安装自带的应用。默认跳过 200 个中的约一半（相机、电话、信息、应用市场、语音助手、运动健康、游戏等），它们大多本来就无法在这里使用；需要的话，可在“设置 › 安装HarmonyOS的全部应用”中打开，清除数据后重新启动即可。
 * **虚拟机内的时间走得比较慢。** HarmonyOS 会结束响应超时的服务，速度太慢时会不断重启。因此启动期间，虚拟机的时钟按处理器速度放慢到真实时间的 1/2 至 1/12；启动完成后会尽量加快，最高到真实速度。动画也会相应变慢；日期、时间和声音不受影响。可在设置中修改。
 * **内存。** 占用过多内存的应用会被 iOS 结束。可用内存不足约 2.7 GB 时，虚拟机的内存会放进文件，速度更慢。IPA 中申请了 `increased-memory-limit` 权限，是否生效取决于签名方式。
