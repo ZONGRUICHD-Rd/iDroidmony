@@ -17,11 +17,12 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <ucontext.h>
 #ifdef __APPLE__
+#include <sys/ucontext.h>
 #include <pthread/qos.h>
 #define PC(u) ((u)->uc_mcontext->__ss.__pc)
 #else
+#include <ucontext.h>
 #define PC(u) ((u)->uc_mcontext.pc)
 #endif
 static HvMachine m; static HvCpu cpus[HV_MAX_CPUS]; static int ncpus; static HvGic *gic; static HvPl031 *rtc; static DmBlk *blk[12]; static int nblk; static DmConsole *con; static DmGpu *gpu; static FILE *serial; static volatile int over;
