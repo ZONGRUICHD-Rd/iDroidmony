@@ -9,14 +9,30 @@
 +size_t dm_mem_size(int n);
 +int dm_mem_again(int n);
 +void dm_mem_done(int n);
+--- a/src/venus/vkr_command_buffer.c
++++ a/src/venus/vkr_command_buffer.c
+@@ -864,6 +864,7 @@
+ vkr_dispatch_vkCmdPushDescriptorSet(UNUSED struct vn_dispatch_context *dispatch,
+                                     struct vn_command_vkCmdPushDescriptorSet *args)
+ {
++   vkr_show(args->descriptorWriteCount, args->pDescriptorWrites);
+    VKR_CMD_CALL(CmdPushDescriptorSet, args, args->pipelineBindPoint, args->layout,
+                 args->set, args->descriptorWriteCount, args->pDescriptorWrites);
+ }
 --- a/src/venus/vkr_common.h
 +++ a/src/venus/vkr_common.h
-@@ -192,6 +192,9 @@
+@@ -192,6 +192,15 @@
  void
  vkr_log(const char *fmt, ...);
  
 +void
 +vkr_tale(uint64_t id);
++
++void
++vkr_shown_tale(void);
++
++void
++vkr_show(uint32_t n, const VkWriteDescriptorSet *writes);
 +
  static inline uint32_t
  vkr_api_version_cap_minor(uint32_t version, uint32_t cap)
@@ -145,6 +161,82 @@
        vkr_cs_decoder_set_fatal(dec);
     }
  
+--- a/src/venus/vkr_descriptor_set.c
++++ a/src/venus/vkr_descriptor_set.c
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include "vkr_descriptor_set.h"
++#include "vkr_image.h"
+ 
+ #include "vkr_descriptor_set_gen.h"
+ 
+@@ -132,6 +133,57 @@
+    args->ret = VK_SUCCESS;
+ }
+ 
++/* The last pictures that were given to shaders, for the log when the driver falls. */
++static struct {
++   uint32_t type, binding, element;
++   uint64_t id;
++   struct vkr_image_tale t;
++} shown[16];
++static atomic_uint show_count;
++
++void
++vkr_shown_tale(void)
++{
++   const uint32_t n = atomic_load(&show_count);
++   for (uint32_t i = n > 16 ? n - 16 : 0; i < n; i++) {
++      const uint32_t k = i % 16;
++      const struct vkr_image_tale *t = &shown[k].t;
++      vkr_log("  descriptor %u (type %u, binding %u.%u): view %" PRIu64 " of format %u, aspects %x; image %ux%u, "
++              "format %u, usage %x, tiling %u, flags %x, samples %u",
++              i, shown[k].type, shown[k].binding, shown[k].element, shown[k].id, t->view, t->aspects, t->width,
++              t->height, t->format, t->usage, t->tiling, t->flags, t->samples);
++   }
++}
++
++void
++vkr_show(uint32_t n, const VkWriteDescriptorSet *writes)
++{
++   static atomic_uint said;
++   for (uint32_t i = 0; i < n; i++) {
++      const VkWriteDescriptorSet *w = &writes[i];
++      if (w->descriptorType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER &&
++          w->descriptorType != VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE &&
++          w->descriptorType != VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT)
++         continue;
++      for (uint32_t j = 0; j < w->descriptorCount; j++) {
++         const struct vkr_image_view *v = vkr_image_view_from_handle(w->pImageInfo[j].imageView);
++         if (!v)
++            continue;
++         const uint32_t k = atomic_fetch_add(&show_count, 1) % 16;
++         shown[k].type = w->descriptorType;
++         shown[k].binding = w->dstBinding;
++         shown[k].element = w->dstArrayElement + j;
++         shown[k].id = v->base.id;
++         shown[k].t = v->tale;
++         if (!(v->tale.usage & VK_IMAGE_USAGE_SAMPLED_BIT) && atomic_fetch_add(&said, 1) < 24)
++            vkr_log("not made to be sampled: type %u, view of format %u, aspects %x; image %ux%u, format %u, "
++                    "usage %x, tiling %u, flags %x",
++                    w->descriptorType, v->tale.view, v->tale.aspects, v->tale.width, v->tale.height,
++                    v->tale.format, v->tale.usage, v->tale.tiling, v->tale.flags);
++      }
++   }
++}
++
+ static void
+ vkr_dispatch_vkUpdateDescriptorSets(UNUSED struct vn_dispatch_context *dispatch,
+                                     struct vn_command_vkUpdateDescriptorSets *args)
+@@ -139,6 +191,7 @@
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   vkr_show(args->descriptorWriteCount, args->pDescriptorWrites);
+    vn_replace_vkUpdateDescriptorSets_args_handle(args);
+    vk->UpdateDescriptorSets(args->device, args->descriptorWriteCount,
+                             args->pDescriptorWrites, args->descriptorCopyCount,
 --- a/src/venus/vkr_device_memory.c
 +++ a/src/venus/vkr_device_memory.c
 @@ -3,6 +3,7 @@
@@ -340,10 +432,17 @@
     /* XXX If VkExternalMemoryImageCreateInfo is chained by the app, all is
      * good.  If it is not chained, we might still bind an external memory to
      * the image, because vkr_dispatch_vkAllocateMemory makes any HOST_VISIBLE
-@@ -94,6 +117,13 @@
+@@ -93,7 +116,19 @@
+     * situation because the app does not consider the memory external.
      */
  
-    vkr_image_create_and_add(dispatch->data, args);
+-   vkr_image_create_and_add(dispatch->data, args);
++   const VkImageCreateInfo *c = args->pCreateInfo;
++   const struct vkr_image_tale tale = { c->usage,           c->format, c->tiling, c->flags, c->samples,
++                                        c->extent.width, c->extent.height };
++   struct vkr_image *img = vkr_image_create_and_add(dispatch->data, args);
++   if (img)
++      img->tale = tale;
 +   if (args->ret != VK_SUCCESS) {
 +      const VkImageCreateInfo *i = args->pCreateInfo;
 +      vkr_log("no image %ux%u, format %d, flags %x, tiling %d, usage %x, samples %d", i->extent.width,
@@ -354,7 +453,22 @@
  }
  
  static void
-@@ -290,6 +320,7 @@
+@@ -241,7 +276,13 @@
+ vkr_dispatch_vkCreateImageView(struct vn_dispatch_context *dispatch,
+                                struct vn_command_vkCreateImageView *args)
+ {
+-   vkr_image_view_create_and_add(dispatch->data, args);
++   const struct vkr_image *img = vkr_image_from_handle(args->pCreateInfo->image);
++   struct vkr_image_tale tale = img->tale;
++   tale.view = args->pCreateInfo->format;
++   tale.aspects = args->pCreateInfo->subresourceRange.aspectMask;
++   struct vkr_image_view *view = vkr_image_view_create_and_add(dispatch->data, args);
++   if (view)
++      view->tale = tale;
+ }
+ 
+ static void
+@@ -290,6 +331,7 @@
     struct vn_device_proc_table *vk = &dev->proc_table;
  
     vkr_image_fix_create_info(dev, (VkImageCreateInfo *)args->pInfo->pCreateInfo);
@@ -362,6 +476,29 @@
  
     vn_replace_vkGetDeviceImageMemoryRequirements_args_handle(args);
     vk->GetDeviceImageMemoryRequirements(args->device, args->pInfo,
+--- a/src/venus/vkr_image.h
++++ a/src/venus/vkr_image.h
+@@ -8,13 +8,20 @@
+ 
+ #include "vkr_common.h"
+ 
++/* How an image was made, for the log. */
++struct vkr_image_tale {
++   uint32_t usage, format, tiling, flags, samples, width, height, view, aspects;
++};
++
+ struct vkr_image {
+    struct vkr_object base;
++   struct vkr_image_tale tale;
+ };
+ VKR_DEFINE_OBJECT_CAST(image, VK_OBJECT_TYPE_IMAGE, VkImage)
+ 
+ struct vkr_image_view {
+    struct vkr_object base;
++   struct vkr_image_tale tale;
+ };
+ VKR_DEFINE_OBJECT_CAST(image_view, VK_OBJECT_TYPE_IMAGE_VIEW, VkImageView)
+ 
 --- a/src/venus/vkr_physical_device.c
 +++ a/src/venus/vkr_physical_device.c
 @@ -276,6 +276,13 @@
