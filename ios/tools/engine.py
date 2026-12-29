@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""engine.py IPA OUT: takes QEMU out of a release of UTM (https://github.com/utmapp/UTM): the emulator of an aarch64 machine and the libraries it is linked to, nothing else, as frameworks in OUT.
+"""engine.py IPA OUT [NAME...]: takes QEMU out of a release of UTM (https://github.com/utmapp/UTM): the emulator of an aarch64 machine (or the frameworks NAME...) and the libraries it is linked to, nothing else, as frameworks in OUT.
 Also OUT/qemu.txt: what was taken."""
 import os, shutil, struct, sys, zipfile
 
@@ -13,8 +13,8 @@ def libraries(b):
         at += size
     return names
 
-z = zipfile.ZipFile(sys.argv[1]); out = sys.argv[2]; names = z.namelist(); top = next(n.split('/Frameworks/')[0] for n in names if '/Frameworks/qemu-aarch64-softmmu.framework/' in n) + '/Frameworks/'
-shutil.rmtree(out, ignore_errors=True); os.makedirs(out); todo = ['qemu-aarch64-softmmu.framework/qemu-aarch64-softmmu']; have = []
+want = sys.argv[3:] or ['qemu-aarch64-softmmu']; z = zipfile.ZipFile(sys.argv[1]); out = sys.argv[2]; names = z.namelist(); top = next(n.split('/Frameworks/')[0] for n in names if f'/Frameworks/{want[0]}.framework/' in n) + '/Frameworks/'
+shutil.rmtree(out, ignore_errors=True); os.makedirs(out); todo = [f'{w}.framework/{w}' for w in want]; have = []
 while todo:
     f = todo.pop(0)
     if f in have: continue

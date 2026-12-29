@@ -12,6 +12,7 @@ struct Settings {
     static var cores: Int { let n = number("cores", 0); return n > 0 ? n : max(2, min(6, ProcessInfo.processInfo.activeProcessorCount)) }
     static var memory: Int { number("memory", 0) } // MB, 0: as much as iOS gives
     static var stored: Int { number("stored", 0) } // memory in a file: 0 if it has to be, 1 always, 2 never
+    static var graphics: Int { number("graphics", 0) } // 0: the processors draw, 1 MoltenVK, 2 KosmicKrisp
     static var noJit: Bool { d.bool(forKey: "noJit") }
     static var keepAll: Bool { d.bool(forKey: "allApps") }
     static var slow: Int { number("slow", 0) } // how many times slower time runs in the machine, 0: by how fast it is
@@ -78,6 +79,8 @@ final class Machine: ObservableObject {
         try join(); try screen.connect(Wire("v"))
     }
     private func join() throws { let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); tellTime(); Thread.detachNewThread { self.listen(c) } }
+    /// The machine stands still while the app is in the background.
+    private var hold: (@convention(c) (Int32) -> Void)?; func rest(_ on: Bool) { hold?(on ? 1 : 0) }
     /// With JIT: Droidmony's own engine.
     private func fast(_ run: URL) throws {
         let e = try Engine.Own(), jit = 256 << 20; func own(_ s: String) -> UnsafePointer<CChar> { UnsafePointer(strdup(s)!) }
@@ -85,10 +88,11 @@ final class Machine: ObservableObject {
         var c = DmConfig(); if let no = e.jit(jit, &c.jit_rx, &c.jit_rw) { throw Trouble(String(cString: no)) }; c.jit = jit
         // the machine's memory does not count for the app's limit if iOS allows it; the phone has to have it all the same
         let has = Int(ProcessInfo.processInfo.physicalMemory >> 20); var mb = Settings.memory > 0 ? Settings.memory : has > 11000 ? 5120 : has > 7000 ? 4096 : 3072; c.ram = e.apart(mb << 20); if c.ram == nil { mb = min(mb, max(2048, (Int(os_proc_available_memory() >> 20) - 900) / 256 * 256)) }
-        let n = min(4, Settings.cores); c.cpus = Int32(n); c.memory = Int32(mb); c.width = UInt32(width); c.height = UInt32(height); c.kernel = own(Files.resource("kernel").path); c.initrd = own(Files.resource("initrd").path); c.words = own(words()); c.serial = own(Files.logs.appendingPathComponent("machine.log").path); c.ports = (own("ctl"), own("snd")); note = "JIT · \(n) × CPU · \(mb) MB"; print(note, c.ram == nil ? "counted" : "not counted", String(cString: c.words))
+        let n = min(4, Settings.cores); c.cpus = Int32(n); c.memory = Int32(mb); c.width = UInt32(width); c.height = UInt32(height); c.kernel = own(Files.resource("kernel").path); c.initrd = own(Files.resource("initrd").path); c.words = own(words()); let d = Engine.drivers; if !d.isEmpty { setenv("MVK_CONFIG_LOG_LEVEL", "1", 1); setenv("MVK_CONFIG_RESUME_LOST_DEVICE", "1", 1); c.vulkan = own(d.joined(separator: "\n")) }; c.serial = own(Files.logs.appendingPathComponent("machine.log").path); c.ports = (own("ctl"), own("snd")); note = "JIT · \(n) × CPU · \(mb) MB · \(Engine.drivers.isEmpty ? "CPU" : "GPU")"; print(note, c.ram == nil ? "counted" : "not counted", String(cString: c.words))
         var disks: Int32 = 0; withUnsafeMutableBytes(of: &c.disk) { r in let d = r.bindMemory(to: DmDisk.self); var k = 0; func add(_ n: String, _ u: URL, _ ro: Bool) { d[k] = DmDisk(name: own(n), path: own(u.path), readonly: ro ? 1 : 0); k += 1 }
             for p in Firmware.wanted where Files.has(Files.image(p)) { add(p, Files.image(p), true) }; add("guest", Files.resource("guest.erofs"), true); add("data", Files.data, false); disks = Int32(k) }; c.disks = disks
         c.me = Unmanaged.passUnretained(screen).toOpaque(); c.picture = { me, p, w, h, row in guard let me, let p else { return }; Unmanaged<Screen>.fromOpaque(me).takeUnretainedValue().show(p, Int(w), Int(h), Int(row)) }
+        hold = e.hold
         try Engine.run(e, c, folder: run) { r in print("end: \(r)"); Files.remove(run); if r == 2 { self.set(.failed(t("The engine has given up; the logs say more.", "引擎已停止运行，详情见日志。"))) } else { Files.remove(Files.flag); self.set(.ended) } }
         try join()
     }

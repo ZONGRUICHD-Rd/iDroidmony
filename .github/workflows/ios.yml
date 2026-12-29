@@ -97,6 +97,12 @@ jobs:
           printf '%s  %s\n' fc827a6b54b0eb5d7fe4e004625380e679aedb9aabd8abeea3f8ab5b55c1e1ec UTM-SE.ipa | shasum -a 256 -c
           cd ../../..; python3 ios/tools/engine.py build/ios/engine/UTM-SE.ipa build/ios/engine/SE
           unzip -qoj build/ios/engine/UTM-SE.ipa '*/qemu/keymaps/en-us' -d build/ios/engine/keymaps
+      - name: Vulkan for iPhones, out of a later release of UTM's
+        if: env.IPA != 'there'
+        run: |
+          cd build/ios/engine; curl -sSfL --retry 5 -O https://github.com/utmapp/UTM/releases/download/v5.0.9-2/UTM.ipa
+          printf '%s  %s\n' 81a01267b5785e10e868e6ad8a471efa66e267fb8f189fd971c6511a48bcc0c5 UTM.ipa | shasum -a 256 -c
+          cd ../../..; python3 ios/tools/engine.py build/ios/engine/UTM.ipa build/ios/engine/VK MoltenVK vulkan_kosmickrisp; rm build/ios/engine/UTM.ipa
       - name: Droidmony's own engine
         if: env.IPA != 'there'
         run: sh ios/engine/engine.sh build/ios/engine/OWN ios

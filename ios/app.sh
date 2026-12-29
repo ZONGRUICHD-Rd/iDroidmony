@@ -1,6 +1,6 @@
 #!/bin/sh
 # app.sh OUT [VERSION]: the app for iPhone and iPad as an IPA nobody has signed: whoever installs it signs it (SideStore, AltStore, Sideloadly...). Needs macOS with Xcode's command line tools.
-#   ENGINE=folder with SE/ (ios/tools/engine.py) and OWN/ (ios/engine/engine.sh), GUEST=folder of ios/guest/image.sh, KEYMAPS=folder with en-us
+#   ENGINE=folder with SE/ and VK/ (ios/tools/engine.py) and OWN/ (ios/engine/engine.sh), GUEST=folder of ios/guest/image.sh, KEYMAPS=folder with en-us
 #   SIMULATOR=1: for the simulator, without the engines (they are for the phone only), to see that the app starts
 set -e; cd "$(dirname "$0")/.."; O=$1; V=${2:-0.1.0}; W=build/ios/app; A=$W/Payload/Droidmony.app; rm -rf "$W"; mkdir -p "$A/guest/qemu/keymaps" "$A/Frameworks" "$(dirname "$O")"; MIN=16.0
 if [ -n "$SIMULATOR" ]; then SDK=iphonesimulator; T="$(uname -m)-apple-ios$MIN-simulator"; else SDK=iphoneos; T=arm64-apple-ios$MIN; fi
@@ -10,6 +10,8 @@ for i in 60x60@2x:120 60x60@3x:180 76x76@2x~ipad:152 83.5x83.5@2x~ipad:167; do s
 if [ -n "$GUEST" ]; then for f in kernel initrd guest.erofs data.sparse; do cp "$GUEST/$f" "$A/guest/$f"; done; chmod 644 "$A"/guest/*.* "$A/guest/kernel" "$A/guest/initrd"; fi
 if [ -n "$ENGINE" ]; then cp "$KEYMAPS/en-us" "$A/guest/qemu/keymaps/"; cp -R "$ENGINE"/SE/*.framework "$A/Frameworks/"
   # Droidmony's own engine, for phones where a debugger allows JIT (ios/engine/engine.sh); it uses the network library that came with QEMU
+  # the Vulkan drivers; a library that both have is the older one, QEMU's
+  if [ -d "$ENGINE/VK" ]; then for f in "$ENGINE"/VK/*.framework; do [ -d "$A/Frameworks/${f##*/}" ] || cp -R "$f" "$A/Frameworks/"; done; fi
   if [ -d "$ENGINE/OWN" ]; then cp -R "$ENGINE/OWN/machine.framework" "$A/Frameworks/"; fi; fi
 cp LICENSE THIRD_PARTY.md ios/App/jit.js "$A/"
 # no certificate, but the wishes to iOS (more memory) are written into the program, where the tools that sign look for them

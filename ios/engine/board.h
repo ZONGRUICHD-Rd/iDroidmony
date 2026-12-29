@@ -19,7 +19,7 @@ typedef struct {
     const char *ports[2]; // sockets of the serial ports "ctl" and "snd"
     const char *serial; // a file for the kernel's messages
     DmPicture picture; void *me;
-    const char *vulkan; // a Vulkan driver, for drawing with the graphics chip, or NULL
+    const char *vulkan; // Vulkan drivers, one in a line, for drawing with the graphics chip: the first that works is taken; or NULL
     int stats; // seconds between figures on stderr, 0: none
 } DmConfig;
 /// NULL, or what went wrong.
@@ -27,6 +27,8 @@ const char *dm_create(const DmConfig *);
 /// Runs the machine until it is switched off. 0: it switched itself off, 1: it asked to start again, 2: the engine gave up
 int dm_run(void);
 void dm_stop(void);
+/// Holds the processors still (or lets them go on): iOS lets no app in the background use the graphics chip
+void dm_hold(int on);
 #ifdef __APPLE__
 const char *dm_jit(size_t bytes, void **rx, void **rw);
 void *dm_apart(size_t bytes);
