@@ -265,6 +265,33 @@
           .map_info = map_info,
        };
        return out_blob->u.fd >= 0;
+--- a/src/venus/vkr_device_object.py
++++ a/src/venus/vkr_device_object.py
+@@ -20,6 +20,8 @@
+    vn_replace_{create_cmd}_args_handle(args);
+    args->ret = vk->{proc_create}(args->device, args->{create_info}, NULL,
+       &obj->base.handle.{vkr_type});
++   if (args->ret != VK_SUCCESS)
++      vkr_log("{create_cmd}: %d", args->ret);
+    return args->ret;
+ }}
+ '''
+--- a/src/venus/vkr_image.c
++++ a/src/venus/vkr_image.c
+@@ -94,6 +94,13 @@
+     */
+ 
+    vkr_image_create_and_add(dispatch->data, args);
++   if (args->ret != VK_SUCCESS) {
++      const VkImageCreateInfo *i = args->pCreateInfo;
++      vkr_log("no image %ux%u, format %d, flags %x, tiling %d, usage %x, samples %d", i->extent.width,
++              i->extent.height, i->format, i->flags, i->tiling, i->usage, i->samples);
++      for (const VkBaseInStructure *n = i->pNext; n; n = n->pNext)
++         vkr_log("  with %d", n->sType);
++   }
+ }
+ 
+ static void
 --- a/src/venus/vkr_physical_device.c
 +++ a/src/venus/vkr_physical_device.c
 @@ -276,6 +276,13 @@

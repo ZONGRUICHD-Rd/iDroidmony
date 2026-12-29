@@ -45,7 +45,7 @@ static PFN_vkGetInstanceProcAddr driver;
 bool vkr_library_load(struct vulkan_library *l) { l->handle = (void *)1; l->GetInstanceProcAddr = driver; return driver != NULL; } void vkr_library_unload(struct vulkan_library *l) { l->handle = NULL; l->GetInstanceProcAddr = NULL; } void vkr_library_preload_icd(void) {}
 bool vkr_library_has_portability_enumeration(PFN_vkEnumerateInstanceExtensionProperties f) { (void)f; return false; }
 static void *who; static void (*tell)(void *, uint32_t, uint32_t, uint64_t); static void retire(uint32_t ctx, uint32_t ring, uint64_t fence) { tell(who, ctx, ring, fence); }
-static void words(enum virgl_log_level_flags level, const char *s, void *me) { (void)me; static int said; if (level >= VIRGL_LOG_LEVEL_WARNING && said++ < 300) { size_t n = strlen(s); fprintf(stderr, "graphics: %s%s", s, n && s[n - 1] == '\n' ? "" : "\n"); } }
+static void words(enum virgl_log_level_flags level, const char *s, void *me) { (void)me; static int said; if (level >= VIRGL_LOG_LEVEL_INFO && said++ < 300) { size_t n = strlen(s); fprintf(stderr, "graphics: %s%s", s, n && s[n - 1] == '\n' ? "" : "\n"); } }
 static int look(uint32_t rows[3]);
 int dm_venus(void *me, void (*reached)(void *, uint32_t, uint32_t, uint64_t)) { who = me, tell = reached; static const struct vkr_renderer_callbacks c = {.debug_logger = words, .retire_fence = retire}; return vkr_renderer_init(VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB, &c); }
 int dm_venus_driver(const char *path, uint32_t rows[3]) {

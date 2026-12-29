@@ -10,6 +10,7 @@
 #include "timer.h"
 #include "virtio_net.h"
 #include "net.h"
+#include <dlfcn.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -22,9 +23,11 @@
 #include <sys/ucontext.h>
 #include <pthread/qos.h>
 #define PC(u) ((u)->uc_mcontext->__ss.__pc)
+#define REG(u, n) ((n) == 29 ? (u)->uc_mcontext->__ss.__fp : (u)->uc_mcontext->__ss.__lr)
 #else
 #include <ucontext.h>
 #define PC(u) ((u)->uc_mcontext.pc)
+#define REG(u, n) ((u)->uc_mcontext.regs[n])
 #endif
 static HvMachine m; static HvCpu cpus[HV_MAX_CPUS]; static int ncpus; static HvGic *gic; static HvPl031 *rtc; static DmBlk *blk[12]; static int nblk; static DmConsole *con; static DmGpu *gpu; static FILE *serial; static volatile int over;
 
@@ -34,7 +37,9 @@ static void put(void *me, uint8_t c) { (void)me; if (serial) { fputc(c, serial);
 static const char *load(const char *path, uint64_t at, uint64_t end, uint64_t *size) { FILE *f = path ? fopen(path, "rb") : NULL; if (!f) return "a file of the machine is missing"; struct stat s; fstat(fileno(f), &s); *size = (uint64_t)s.st_size; const char *e = NULL; if (at + *size > end || fread(m.main_ram->host + (at - DM_RAM), 1, *size, f) != *size) e = "a file of the machine cannot be read"; fclose(f); return e; }
 
 static struct sigaction before[32];
-static void fell(int n, siginfo_t *i, void *u) { uint64_t pc = PC((ucontext_t *)u), at = (uint64_t)(uintptr_t)m.jit.base; fprintf(stderr, "signal %d at %llx (%s%llx), address %p\n", n, (unsigned long long)pc, pc - at < m.jit.capacity * 4 ? "in the machine's code +" : "the program's, the machine's code is at ", (unsigned long long)(pc - at < m.jit.capacity * 4 ? pc - at : at), i->si_addr); for (int k = 0; k < ncpus; k++) fprintf(stderr, "  processor %d: %llx, level %u\n", k, (unsigned long long)cpus[k].pc, cpus[k].el); fflush(stderr); if (serial) fflush(serial); sigaction(n, &before[n], NULL); } // and it happens again
+static void place(uint64_t pc) { Dl_info d; pc &= 0xffffffffffffull; if (dladdr((void *)(uintptr_t)pc, &d) && d.dli_fname) fprintf(stderr, "  in %s +%llx %s\n", d.dli_fname, (unsigned long long)(pc - (uint64_t)(uintptr_t)d.dli_fbase), d.dli_sname ? d.dli_sname : ""); else fprintf(stderr, "  in %llx\n", (unsigned long long)pc); }
+static void fell(int n, siginfo_t *i, void *u) { uint64_t pc = PC((ucontext_t *)u), at = (uint64_t)(uintptr_t)m.jit.base; fprintf(stderr, "signal %d at %llx (%s%llx), address %p\n", n, (unsigned long long)pc, pc - at < m.jit.capacity * 4 ? "in the machine's code +" : "the program's, the machine's code is at ", (unsigned long long)(pc - at < m.jit.capacity * 4 ? pc - at : at), i->si_addr); for (int k = 0; k < ncpus; k++) fprintf(stderr, "  processor %d: %llx, level %u\n", k, (unsigned long long)cpus[k].pc, cpus[k].el); fflush(stderr); if (serial) fflush(serial); sigaction(n, &before[n], NULL);
+    if (pc - at >= m.jit.capacity * 4) { place(pc); place(REG((ucontext_t *)u, 30)); uint64_t *f = (uint64_t *)(uintptr_t)REG((ucontext_t *)u, 29); for (int k = 0; k < 14 && f && !((uintptr_t)f & 7); k++) { place(f[1]); fflush(stderr); uint64_t *next = (uint64_t *)(uintptr_t)f[0]; if (next <= f) break; f = next; } fflush(stderr); } } // and it happens again
 
 const char *dm_create(const DmConfig *c) {
     int r = c->jit_rx ? hv_machine_init_jit(&m, c->jit_rx, c->jit_rw, c->jit) : hv_machine_init(&m, c->jit ? c->jit : (size_t)384 << 20); if (r) return "no executable memory: is JIT on?"; signal(SIGPIPE, SIG_IGN); struct sigaction f = {.sa_flags = SA_SIGINFO | SA_ONSTACK, .sa_sigaction = fell}; sigaction(SIGSEGV, &f, &before[SIGSEGV]); sigaction(SIGBUS, &f, &before[SIGBUS]); sigaction(SIGILL, &f, &before[SIGILL]); m.stats_interval = c->stats; ncpus = c->cpus < 1 ? 1 : c->cpus > HV_MAX_CPUS ? HV_MAX_CPUS : c->cpus; if (c->serial) serial = fopen(c->serial, "a");
