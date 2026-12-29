@@ -16,7 +16,7 @@ The app shows the full list with all texts under Settings › Licenses, from `ap
 | HarmonyOS Sans, the lettering in the header and the preview (outlines; the font itself is not included) | `docs/header.svg`, `docs/social.svg` and `.png` | HarmonyOS Sans Fonts License Agreement, Huawei Device Co., Ltd. |
 | Headers of musl, Linux (Adreno's driver among them), Vulkan, GCC's libstdc++, zlib and zstd | `tools/sysroot.sh` | MIT; GPL 2.0 with the syscall note; Apache 2.0; GPL 3.0 with the runtime library exception; Zlib; BSD 3-Clause |
 | iOS: QEMU 10 with its libraries (glib, pixman, libslirp and others), taken as it is from the release of [UTM 5.0.3](https://github.com/utmapp/UTM/releases/tag/v5.0.3); the sources and the script that builds them are there | `ios/app.sh`, `ios/tools/engine.py` | GPL 2.0 (QEMU), LGPL 2.1 and others; UTM: Apache 2.0 |
-| iOS: Linux 6.12.123, unchanged, fetched when building; [kernel.org](https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.123.tar.xz) has the source, `ios/guest/kernel.config` what is switched on | `ios/guest/kernel.sh` | GPL 2.0 |
+| iOS: Linux 6.12.123, fetched when building, with one file added (`ios/guest/slow.c`); [kernel.org](https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.123.tar.xz) has the source, `ios/guest/kernel.config` what is switched on | `ios/guest/kernel.sh` | GPL 2.0 |
 | iOS: BusyBox and LLVM (inside Mesa's software renderer), built from or taken out of Alpine Linux 3.25's [packages](https://gitlab.alpinelinux.org/alpine/aports) | `ios/guest/sysroot.sh` | GPL 2.0; Apache 2.0 with LLVM exceptions |
 | Jetpack Compose, AndroidX, Kotlin and what they bring | Gradle | Apache 2.0 |
 | Gradle Wrapper | `gradle/wrapper/` | Apache 2.0 |

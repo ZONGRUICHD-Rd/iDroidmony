@@ -14,6 +14,7 @@ struct Settings {
     static var stored: Int { number("stored", 0) } // memory in a file: 0 if it has to be, 1 always, 2 never
     static var noJit: Bool { d.bool(forKey: "noJit") }
     static var keepAll: Bool { d.bool(forKey: "allApps") }
+    static var slow: Int { number("slow", 0) } // how many times slower time runs in the machine, 0: by how fast it is
     static func text(_ k: String) -> String { (d.string(forKey: k) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
@@ -63,7 +64,7 @@ final class Machine: ObservableObject {
         for l in ["qemu.log", "machine.log"] { let u = Files.logs.appendingPathComponent(l), o = Files.logs.appendingPathComponent("last-" + l); if Files.has(u) { Files.remove(o); try? FileManager.default.moveItem(at: u, to: o) } }
         let kind: Engine.Kind = Engine.jit && !Settings.noJit ? .jit : .plain, (mb, stored) = memory(); note = "\(kind == .jit ? "JIT" : "TCTI") · \(Settings.cores) × CPU · \(mb) MB\(stored ? "*" : "")"
         func q(_ s: String) -> String { s.replacingOccurrences(of: ",", with: ",,") }
-        var a = ["-L", Files.resource("qemu").path, "-nodefaults", "-no-user-config", "-name", "Droidmony", "-machine", "virt,gic-version=3" + (stored ? ",memory-backend=ram" : ""), "-cpu", "max,pauth=off,sve=off,sme=off", "-smp", "\(Settings.cores)", "-m", "\(mb)M",
+        var a = ["-L", Files.resource("qemu").path, "-nodefaults", "-no-user-config", "-name", "Droidmony", "-machine", "virt,gic-version=3" + (stored ? ",memory-backend=ram" : ""), "-cpu", "max,pauth=off,sve=off,sme=off,cntfrq=62500000", "-smp", "\(Settings.cores)", "-m", "\(mb)M",
                  "-accel", "tcg,thread=multi,tb-size=\(kind == .jit ? 512 : 256)" + (kind == .jit ? ",split-wx=on" : "")]
         if stored { a += ["-object", "memory-backend-file,id=ram,size=\(mb)M,mem-path=\(q(run.appendingPathComponent("ram").path)),share=on"] }
         a += ["-kernel", Files.resource("kernel").path, "-initrd", Files.resource("initrd").path, "-append", words(), "-no-reboot", "-display", "none", "-vnc", "unix:v", "-serial", "file:" + Files.logs.appendingPathComponent("machine.log").path]
@@ -77,7 +78,7 @@ final class Machine: ObservableObject {
     }
     private func words() -> String { // %XX for what a word of the kernel's command line cannot hold
         var ok = CharacterSet.alphanumerics; ok.insert(charactersIn: "-_./:+"); func e(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: ok.intersection(CharacterSet(charactersIn: Unicode.Scalar(33)...Unicode.Scalar(126)))) ?? "" }
-        let (l, s) = Machine.battery(); var m = ["w": "\(width)", "h": "\(height)", "hz": "\(Settings.fps)", "dpi": "\(width * 160 / 360)", "zone": TimeZone.current.identifier, "battery": "\(l)", "charging": "\(s)", "apps": Settings.keepAll ? "all" : "few"]
+        let (l, s) = Machine.battery(); var m = ["w": "\(width)", "h": "\(height)", "hz": "\(Settings.fps)", "dpi": "\(width * 160 / 360)", "zone": TimeZone.current.identifier, "battery": "\(l)", "charging": "\(s)", "apps": Settings.keepAll ? "all" : "few", "slow": "\(Settings.slow)"]
         for (k, v) in ["device.name": "name", "device.model": "model", "device.serial": "serial"] { m[k] = Settings.text(v) }
         return "console=ttyAMA0 loglevel=6 panic=-1 " + m.filter { !$0.value.isEmpty }.map { "drmy.\($0.key)=\(e($0.value))" }.sorted().joined(separator: " ") }
     /// Android's numbers for the battery's state: 1 charging, 2 discharging, 4 full.

@@ -40,8 +40,8 @@ std::atomic<int> slow{1}; static std::mutex tm; static uint64_t since; static lo
 static uint64_t counter(){ uint64_t v; asm volatile("isb; mrs %0, cntvct_el0":"=r"(v)); return v; }
 static uint64_t counts(){ uint64_t v; asm volatile("mrs %0, cntfrq_el0":"=r"(v)); return v; }
 static void slower(int k){ char b[8]; snprintf(b,8,"%d",k); int f=open("/sys/module/slow/parameters/times",O_WRONLY|O_CLOEXEC); if(f>=0&&write(f,b,strlen(b))>0){ slow=k; say("time runs at 1/%d",k); } else say("time stays as it is: %s",strerror(errno)); if(f>=0)close(f); }
-/** What has to be done again and again, timed by the machine's counter: 4 on a machine that needs about 150 ms, more on a slower one. */
-static int pace(){ static uint32_t m[4096]; uint64_t t=counter(); uint32_t x=1; for(int i=0;i<6000000;i++){ x=x*1664525+1013904223; uint32_t&c=m[x>>20]; c+=x; if(c&64)x^=c>>3; else x+=(uint32_t)i; } asm volatile(""::"r"(x)); uint64_t n=(counter()-t)*1000/counts(); int k=(int)((n*4+150/2)/150); say("a measured piece of work took %llu ms",(unsigned long long)n); return k<2?2:k<=4?k:k<=6?6:8; }
+/** What has to be done again and again, timed by the machine's counter: 4 on a machine that needs about 60 ms, more on a slower one. */
+static int pace(){ static uint32_t m[4096]; uint64_t t=counter(); uint32_t x=1; for(int i=0;i<6000000;i++){ x=x*1664525+1013904223; uint32_t&c=m[x>>20]; c+=x; if(c&64)x^=c>>3; else x+=(uint32_t)i; } asm volatile(""::"r"(x)); uint64_t n=(counter()-t)*1000/counts(); int k=(int)((n*4+60/2)/60); say("a measured piece of work took %llu ms",(unsigned long long)n); return k<2?2:k<=4?k:k<=6?6:k<=9?8:12; }
 /** The time of day would fall behind. It is not set at every small step: HarmonyOS tells its apps each time. */
 static void set_day(bool now){ std::lock_guard<std::mutex> g(tm); if(!told)return; long long t=told+(long long)((counter()-since)*1000/counts()); timespec x; clock_gettime(CLOCK_REALTIME,&x); long long d=t-((long long)x.tv_sec*1000+x.tv_nsec/1000000); if(!now&&d<20000&&d>-20000)return; x={(time_t)(t/1000),(long)(t%1000)*1000000}; clock_settime(CLOCK_REALTIME,&x); }
 

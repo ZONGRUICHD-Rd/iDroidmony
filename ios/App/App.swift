@@ -20,7 +20,7 @@ struct Root: View {
 
 /// Getting the firmware onto the phone.
 final class Setup: ObservableObject {
-    @Published var installed = Files.installed, busy = false, done: Double = 0, speed = "", trouble: String?, about = (try? String(contentsOf: Files.about, encoding: .utf8)) ?? ""
+    @Published var installed = Files.installed;     @Published var busy = false;     @Published var done: Double = 0;     @Published var speed = "";     @Published var trouble: String?;     @Published var about = (try? String(contentsOf: Files.about, encoding: .utf8)) ?? ""
     private var source: Source?
     func take(_ make: @escaping () throws -> Source) {
         guard !busy else { return }; busy = true; trouble = nil; done = 0; speed = ""; UIApplication.shared.isIdleTimerDisabled = true
@@ -42,7 +42,7 @@ final class Setup: ObservableObject {
 func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
 struct Home: View {
-    @EnvironmentObject var m: Machine; @EnvironmentObject var s: Setup; @State private var pick = false, ask = false, address = "", sheet: Page?, crashed = Files.has(Files.flag)
+    @EnvironmentObject var m: Machine; @EnvironmentObject var s: Setup; @State private var pick = false; @State private var ask = false; @State private var address = ""; @State private var sheet: Page?; @State private var crashed = Files.has(Files.flag)
     enum Page: Identifiable { case settings, logs, about; var id: Self { self } }
     var body: some View {
         NavigationView { ScrollView { VStack(spacing: 16) {
@@ -69,7 +69,7 @@ struct Row: View { let i, n: String, f: () -> Void; init(_ i: String, _ n: Strin
 struct Close: ViewModifier { @Environment(\.dismiss) var dismiss; let n: String; func body(content: Content) -> some View { NavigationView { content.navigationTitle(n).navigationBarTitleDisplayMode(.inline).toolbar { Button(t("Done", "完成")) { dismiss() } } }.navigationViewStyle(.stack) } }
 
 struct Running: View {
-    @EnvironmentObject var m: Machine; @State private var menu = false, typing = false, logs = false, hint = true
+    @EnvironmentObject var m: Machine; @State private var menu = false; @State private var typing = false; @State private var logs = false; @State private var hint = true
     var body: some View {
         ZStack { Color.black; ScreenBox(machine: m, typing: $typing) { menu = true }
             if m.asleep, m.state == .running { VStack(spacing: 8) { Image(systemName: "moon.fill").font(.largeTitle); Text(t("HarmonyOS' screen is off. Tap to wake it.", "HarmonyOS已熄屏，轻点唤醒。")) }.foregroundColor(.gray).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black).onTapGesture { m.press(116) } }
@@ -92,10 +92,10 @@ struct Wait: View { let a, b: String, turn: Bool; init(_ a: String, _ b: String,
 extension View { @ViewBuilder func persistentHidden() -> some View { if #available(iOS 16.0, *) { self.persistentSystemOverlays(.hidden).defersSystemGestures(on: .all) } else { self } } }
 
 struct SettingsPage: View {
-    @AppStorage("width") var width = 720; @AppStorage("fps") var fps = 30; @AppStorage("memory") var memory = 0; @AppStorage("stored") var stored = 0; @AppStorage("cores") var cores = 0; @AppStorage("noJit") var noJit = false; @AppStorage("allApps") var all = false; @AppStorage("name") var name = ""; @AppStorage("model") var model = ""; @AppStorage("serial") var serial = ""; @EnvironmentObject var s: Setup; @State private var erase = false, remove = false
+    @AppStorage("width") var width = 720; @AppStorage("fps") var fps = 30; @AppStorage("memory") var memory = 0; @AppStorage("stored") var stored = 0; @AppStorage("cores") var cores = 0; @AppStorage("slow") var slow = 0; @AppStorage("noJit") var noJit = false; @AppStorage("allApps") var all = false; @AppStorage("name") var name = ""; @AppStorage("model") var model = ""; @AppStorage("serial") var serial = ""; @EnvironmentObject var s: Setup; @State private var erase = false; @State private var remove = false
     var body: some View { Form {
         Section(t("Screen", "屏幕")) { Picker(t("Width", "宽度"), selection: $width) { ForEach([480, 600, 720, 1080], id: \.self) { Text("\($0)") } }; Picker(t("Pictures per second", "每秒帧数"), selection: $fps) { ForEach([15, 30, 60], id: \.self) { Text("\($0)") } } }
-        Section { Picker(t("Memory", "内存"), selection: $memory) { Text(t("Automatic", "自动")).tag(0); ForEach([2048, 3072, 4096, 6144, 8192], id: \.self) { Text("\($0 / 1024) GB").tag($0) } }; Picker(t("Memory in a file", "用文件作内存"), selection: $stored) { Text(t("If needed", "需要时")).tag(0); Text(t("Always", "始终")).tag(1); Text(t("Never", "从不")).tag(2) }; Picker(t("Processor cores", "处理器核心"), selection: $cores) { Text(t("Automatic", "自动")).tag(0); ForEach([1, 2, 4, 6, 8], id: \.self) { Text("\($0)").tag($0) } }; if Engine.has(.jit) { Toggle(t("Never use JIT", "不使用JIT"), isOn: $noJit) } } header: { Text(t("Virtual machine", "虚拟机")) } footer: { Text(t("iOS ends apps that take too much memory. Memory in a file does not count, but it is slower and writes a lot to the phone's storage.", "占用内存过多的应用会被iOS结束。用文件作内存不计入限额，但速度更慢，并会大量写入存储。")) }
+        Section { Picker(t("Memory", "内存"), selection: $memory) { Text(t("Automatic", "自动")).tag(0); ForEach([2048, 3072, 4096, 6144, 8192], id: \.self) { Text("\($0 / 1024) GB").tag($0) } }; Picker(t("Memory in a file", "用文件作内存"), selection: $stored) { Text(t("If needed", "需要时")).tag(0); Text(t("Always", "始终")).tag(1); Text(t("Never", "从不")).tag(2) }; Picker(t("Processor cores", "处理器核心"), selection: $cores) { Text(t("Automatic", "自动")).tag(0); ForEach([1, 2, 4, 6, 8], id: \.self) { Text("\($0)").tag($0) } }; Picker(t("Time in HarmonyOS", "HarmonyOS内的时间"), selection: $slow) { Text(t("Automatic", "自动")).tag(0); Text(t("Real", "真实速度")).tag(1); ForEach([2, 3, 4, 6, 8, 12], id: \.self) { Text("1/\($0)").tag($0) } }; if Engine.has(.jit) { Toggle(t("Never use JIT", "不使用JIT"), isOn: $noJit) } } header: { Text(t("Virtual machine", "虚拟机")) } footer: { Text(t("iOS ends apps that take too much memory. Memory in a file does not count, but it is slower and writes a lot to the phone's storage. HarmonyOS ends what does not answer in time; so that it does not take slowness for a fault, time runs slower for it.", "占用内存过多的应用会被iOS结束。用文件作内存不计入限额，但速度更慢，并会大量写入存储。HarmonyOS会结束响应超时的程序，为避免把缓慢误判为故障，虚拟机内的时间会走得慢一些。")) }
         Section { Toggle(t("Install all of HarmonyOS' apps", "安装HarmonyOS的全部应用"), isOn: $all) } footer: { Text(t("About 90 of the 220 apps are left out, among them the assistant, health and games: installing them all takes much longer. Only counts for the first start, or after erasing the data.", "220个自带应用中约有90个不安装，包括语音助手、运动健康、游戏等，因为全部安装会慢很多。仅在首次启动或清除数据后生效。")) }
         Section(t("Device", "设备")) { TextField(t("Name", "名称"), text: $name); TextField(t("Model, e.g. HBN-AL00", "型号，例如HBN-AL00"), text: $model).autocapitalization(.allCharacters); TextField(t("Serial number", "序列号"), text: $serial).autocapitalization(.allCharacters) }
         Section { Button(t("Erase HarmonyOS' data (\(size(Files.taken(Files.data))))", "清除HarmonyOS数据（\(size(Files.taken(Files.data)))）"), role: .destructive) { erase = true }; Button(t("Remove HarmonyOS", "删除HarmonyOS"), role: .destructive) { remove = true } }
@@ -103,7 +103,7 @@ struct SettingsPage: View {
 }
 
 struct LogsPage: View {
-    @EnvironmentObject var m: Machine; @State private var which = "machine.log", text = "", share = false; private let own = ["machine.log", "qemu.log", "last-machine.log", "last-qemu.log"]
+    @EnvironmentObject var m: Machine; @State private var which = "machine.log"; @State private var text = ""; @State private var share = false; private let own = ["machine.log", "qemu.log", "last-machine.log", "last-qemu.log"]
     var body: some View { VStack(spacing: 0) {
         Picker("", selection: $which) { Text(t("Machine", "虚拟机")).tag("machine.log"); Text("QEMU").tag("qemu.log"); Text(t("Last time", "上次")).tag("last-machine.log"); Text(t("QEMU, last", "上次QEMU")).tag("last-qemu.log"); if m.state != .off { Text("hilog").tag("hilog") } }.pickerStyle(.segmented).padding()
         ScrollView { Text(text.isEmpty ? t("Nothing yet", "暂无内容") : text).font(.system(size: 10, design: .monospaced)).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal).textSelection(.enabled) } }

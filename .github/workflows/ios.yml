@@ -7,9 +7,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: ios-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   guest:
     name: The virtual machine
@@ -116,6 +113,7 @@ jobs:
     needs: [app, check]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    concurrency: ios-release
     permissions:
       contents: write
       actions: read

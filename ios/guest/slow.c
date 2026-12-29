@@ -2,7 +2,7 @@
 /*
  * A machine whose time runs slower than the clock on the wall. HarmonyOS watches itself: what does not answer within some seconds is killed and started again. On an emulated processor
  * everything takes a multiple of the time it was made for, so services that only were slow would be killed for ever. With time slowed down as well, the relation is right again.
- *   echo K > /sys/module/slow/parameters/times      (1, 2, 3, 4, 6 or 8)
+ *   echo K > /sys/module/slow/parameters/times      (1, 2, 3, 4, 6, 8 or 12)
  * The clocks read the same counter, but take it for K times as fast; the timers are told the same. Not part of Linux: ios/guest/kernel.sh puts it into kernel/time/.
  */
 #include <linux/clocksource.h>
@@ -16,7 +16,7 @@
 static unsigned int times = 1;
 static u64 read_counter(struct clocksource *c) { return arch_timer_read_counter(); }
 #define CLOCK(n) { .name = "slow" #n, .rating = 50, .read = read_counter, .mask = CLOCKSOURCE_MASK(56), .flags = CLOCK_SOURCE_IS_CONTINUOUS, .vdso_clock_mode = VDSO_CLOCKMODE_ARCHTIMER }
-static struct { unsigned int k; struct clocksource c; } clocks[] = { { 1, CLOCK(1) }, { 2, CLOCK(2) }, { 3, CLOCK(3) }, { 4, CLOCK(4) }, { 6, CLOCK(6) }, { 8, CLOCK(8) } };
+static struct { unsigned int k; struct clocksource c; } clocks[] = { { 1, CLOCK(1) }, { 2, CLOCK(2) }, { 3, CLOCK(3) }, { 4, CLOCK(4) }, { 6, CLOCK(6) }, { 8, CLOCK(8) }, { 12, CLOCK(12) } };
 
 static u64 notrace read_sched(void) { return arch_timer_read_counter(); }
 static void timer(void *k) { struct clock_event_device *d = tick_get_device(smp_processor_id())->evtdev; if (d) clockevents_update_freq(d, arch_timer_get_rate() * *(unsigned int *)k); }

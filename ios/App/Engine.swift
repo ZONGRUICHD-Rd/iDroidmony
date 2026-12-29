@@ -5,7 +5,8 @@ enum Engine {
     enum Kind: String { case plain, jit }
     /// CS_DEBUGGED: a debugger (StikDebug, SideStore...) has allowed this app to make programs of its own. Only then can QEMU translate the machine's program into the phone's own instructions; without it, it strings
     /// ready pieces together (UTM's "TCTI"), which is several times slower.
-    static var jit: Bool { var f: UInt32 = 0; return csops(getpid(), 0, &f, 4) == 0 && f & 0x10000000 != 0 && has(.jit) }
+    /// From iOS 26 on a debugger has to take part in every such step, which the engine alone cannot ask for: there it is always the slow one.
+    static var jit: Bool { if #available(iOS 26, *) { return false }; var f: UInt32 = 0; return csops(getpid(), 0, &f, 4) == 0 && f & 0x10000000 != 0 && has(.jit) }
     static func binary(_ k: Kind) -> URL { let n = k == .jit ? "qemu-aarch64-softmmu-jit" : "qemu-aarch64-softmmu"; return Bundle.main.bundleURL.appendingPathComponent("Frameworks/\(n).framework/\(n)") }
     static func has(_ k: Kind) -> Bool { FileManager.default.fileExists(atPath: binary(k).path) }
     private(set) static var started = false
