@@ -1,0 +1,51 @@
+// board.c: the virtual machine: the engine of Henge and WindowsiOS (ios/engine/engine.sh), which runs the guest's ARM code nearly as it is, with just the devices our Linux needs and no firmware: Linux is started directly.
+#include "board.h"
+#include "devices.h"
+#include "dispatch.h"
+#include "gicv3.h"
+#include "mmu.h"
+#include "pl011.h"
+#include "pl031.h"
+#include "timer.h"
+#include "virtio_net.h"
+#include "net.h"
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <pthread/qos.h>
+#endif
+static HvMachine m; static HvCpu cpus[HV_MAX_CPUS]; static int ncpus; static HvGic *gic; static HvPl031 *rtc; static DmBlk *blk[12]; static int nblk; static DmConsole *con; static DmGpu *gpu; static FILE *serial; static volatile int over;
+
+static uint64_t tick(HvMachine *mm, HvCpu *c) { if (c->index) return hv_timer_update(gic, c); hv_dev_lock(mm); uint64_t t = hv_timer_update(gic, c); hv_pl031_tick(rtc); for (int i = 0; i < nblk; i++) dm_blk_poll(blk[i]); if (con) dm_console_poll(con); if (gpu) dm_gpu_poll(gpu); dm_net_poll(); hv_dev_unlock(mm); return t; }
+static void put(void *me, uint8_t c) { (void)me; if (serial) { fputc(c, serial); if (c == '\n') fflush(serial); } }
+static const char *load(const char *path, uint64_t at, uint64_t end, uint64_t *size) { FILE *f = path ? fopen(path, "rb") : NULL; if (!f) return "a file of the machine is missing"; struct stat s; fstat(fileno(f), &s); *size = (uint64_t)s.st_size; const char *e = NULL; if (at + *size > end || fread(m.main_ram->host + (at - DM_RAM), 1, *size, f) != *size) e = "a file of the machine cannot be read"; fclose(f); return e; }
+
+const char *dm_create(const DmConfig *c) {
+    int r = c->jit_rx ? hv_machine_init_jit(&m, c->jit_rx, c->jit_rw, c->jit) : hv_machine_init(&m, c->jit ? c->jit : (size_t)384 << 20); if (r) return "no executable memory: is JIT on?"; signal(SIGPIPE, SIG_IGN); m.stats_interval = c->stats; ncpus = c->cpus < 1 ? 1 : c->cpus > HV_MAX_CPUS ? HV_MAX_CPUS : c->cpus; if (c->serial) serial = fopen(c->serial, "a");
+    uint64_t size = (uint64_t)c->memory << 20, end = DM_RAM + size, n; void *ram = c->ram ? c->ram : mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); if (ram == MAP_FAILED) return "not enough memory"; hv_machine_add_ram(&m, DM_RAM, size, ram, 0);
+    uint64_t image = DM_RAM + (2u << 20), rd = 0, rdn = 0; const char *e = load(c->kernel, image, end, &n); if (e) return e; if (c->initrd) { struct stat s; if (stat(c->initrd, &s)) return "the first files of the machine are missing"; rd = (end - (16u << 20) - (uint64_t)s.st_size) & ~0xffffull; if ((e = load(c->initrd, rd, end, &rdn))) return e; }
+    size_t tn; uint8_t *t = dm_tree(ncpus, DM_RAM, size, rd, rdn, c->words, &tn); uint64_t tree = end - (4u << 20); memcpy(m.main_ram->host + (tree - DM_RAM), t, tn); free(t);
+    gic = hv_gicv3_create(&m, DM_GICD, DM_GICR); HvGicIts *its = hv_gicv3_its_create(&m, gic, DM_ITS); (void)its; HvPl011 *u = hv_pl011_create(&m, gic, DM_UART, DM_IRQ_UART); u->output = put; rtc = hv_pl031_create(&m, gic, DM_RTC, DM_IRQ_RTC);
+    HvPcie *bus = hv_pcie_create(&m, gic, DM_ECAM, 0x100000, DM_MMIO, DM_MMIO_SIZE, DM_IRQ_PCI); hv_pcie_add_high_mmio(bus, DM_HIGH, DM_HIGH_SIZE);
+    for (int i = 0; i < c->disks; i++) if (!(blk[nblk++] = dm_blk(&m, bus, &c->disk[i]))) return "a disk of the machine cannot be opened"; if (!(gpu = dm_gpu(&m, bus, c->width, c->height, c->picture, c->me))) return "no display";
+    static const char *const names[2] = {"moe.n4tsu.droidmony.ctl", "moe.n4tsu.droidmony.snd"}; if (c->ports[0] && !(con = dm_console(&m, bus, names, c->ports))) return "no connection to the machine"; dm_rng(&m, bus); static const uint8_t mac[6] = {0x52, 0x54, 0, 0x12, 0x34, 0x56}; dm_net_attach(&m, hv_virtio_net_create(&m, bus, mac));
+    m.tick = tick; for (int i = 0; i < ncpus; i++) { HvCpu *p = &cpus[i]; hv_cpu_reset_index(p, &m, (uint32_t)i); p->mpidr = 0x80000000ull | (uint32_t)i; p->off = i > 0; if (!i) p->pc = image, p->x[0] = tree; } return NULL;
+}
+static void ready(void) { static __thread int done; if (done) return; done = 1; stack_t s = {.ss_sp = malloc(1 << 16), .ss_size = 1 << 16}; sigaltstack(&s, NULL); sigset_t b; sigfillset(&b); sigdelset(&b, SIGSEGV); sigdelset(&b, SIGBUS); sigdelset(&b, SIGILL); sigdelset(&b, SIGTRAP); sigdelset(&b, SIGFPE); sigdelset(&b, SIGABRT); pthread_sigmask(SIG_BLOCK, &b, NULL);
+#ifdef __APPLE__
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+#endif
+}
+static void *other(void *p) { ready(); hv_run(p); return NULL; }
+static void *kicks(void *p) { while (!over) { usleep(2000); hv_machine_kick_all(&m); } return p; }
+int dm_run(void) {
+    pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 8u << 20); pthread_t t[HV_MAX_CPUS], k; for (int i = 1; i < ncpus; i++) pthread_create(&t[i], &a, other, &cpus[i]); pthread_create(&k, NULL, kicks, NULL); ready(); int r = hv_run(&cpus[0]), how = cpus[0].halted; over = 1;
+    if (!how) fprintf(stderr, "the engine stopped: %d at %llx, level %u\n", r, (unsigned long long)cpus[0].pc, cpus[0].el); for (int i = 0; i < ncpus; i++) if (!cpus[i].halted) cpus[i].halted = 1; hv_machine_kick_all(&m); for (int i = 1; i < ncpus; i++) { hv_cpu_wake(&cpus[i]); pthread_join(t[i], NULL); } pthread_join(k, NULL); for (int i = 0; i < nblk; i++) dm_blk_sync(blk[i]); if (serial) fflush(serial); return !how ? 2 : how == 2;
+}
+void dm_stop(void) { for (int i = 0; i < ncpus; i++) cpus[i].halted = 3; hv_machine_kick_all(&m); for (int i = 0; i < ncpus; i++) hv_cpu_wake(&cpus[i]); }

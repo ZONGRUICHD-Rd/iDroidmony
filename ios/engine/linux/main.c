@@ -1,0 +1,11 @@
+// main.c: runs the machine on an ARM server, for tests: dvm KERNEL INITRD FOLDER "WORDS" [NAME=IMAGE | NAME:=IMAGE (writable)]...   CPUS MEM W H JIT STATS in the environment; the last picture goes to FOLDER/shot.ppm
+#include "../board.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+static const char *folder; static int num(const char *n, int d) { return getenv(n) ? atoi(getenv(n)) : d; } static unsigned long long pictures;
+static void picture(void *me, const uint8_t *p, uint32_t w, uint32_t h, uint32_t s) { (void)me; pictures++; static time_t last; time_t t = time(NULL); if (t - last < 2) return; last = t; char a[300], b[300]; snprintf(a, 300, "%s/shot.tmp", folder); snprintf(b, 300, "%s/shot.ppm", folder); FILE *f = fopen(a, "wb"); if (!f) return; fprintf(f, "P6 %u %u 255\n", w, h); uint8_t *r = malloc(3 * w); for (uint32_t y = 0; y < h; y++) { for (uint32_t x = 0; x < w; x++) memcpy(r + 3 * x, p + (size_t)y * s + 4 * x, 3); fwrite(r, 3, w, f); } free(r); fclose(f); rename(a, b); snprintf(b, 300, "%s/pictures", folder); if ((f = fopen(b, "w"))) fprintf(f, "%llu\n", pictures), fclose(f); }
+int main(int n, char **v) { if (n < 5) return 2; folder = v[3]; char ctl[300], snd[300], ser[300]; snprintf(ctl, 300, "%s/ctl", folder); snprintf(snd, 300, "%s/snd", folder); snprintf(ser, 300, "%s/serial.log", folder);
+    DmConfig c = {.kernel = v[1], .initrd = v[2], .words = v[4], .cpus = num("CPUS", 4), .memory = num("MEM", 4096), .width = (uint32_t)num("W", 480), .height = (uint32_t)num("H", 1040), .jit = (size_t)num("JIT", 384) << 20, .ports = {ctl, snd}, .serial = ser, .picture = picture, .stats = num("STATS", 0)};
+    for (int i = 5; i < n && c.disks < 12; i++) { char *e = strchr(v[i], '='); if (!e) return 2; int rw = e[-1] == ':'; c.disk[c.disks++] = (DmDisk){strndup(v[i], (size_t)(e - v[i] - rw)), e + 1, !rw}; } const char *e = dm_create(&c); if (e) { fprintf(stderr, "%s\n", e); return 1; } int r = dm_run(); fprintf(stderr, "end: %d\n", r); return r; }
