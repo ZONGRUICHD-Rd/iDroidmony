@@ -7,6 +7,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   guest:
     name: The virtual machine
@@ -59,32 +62,11 @@ jobs:
           name: guest
           path: build/ios/guest
           retention-days: 7
-  check:
-    name: Does the app start? (${{ matrix.on }})
-    strategy:
-      fail-fast: false
-      matrix:
-        on: [macos-15-intel]
-    runs-on: ${{ matrix.on }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: In the simulator
-        run: SIMULATOR=1 sh ios/app.sh build/Droidmony.app && sh ios/tools/simulator.sh build/Droidmony.app build/shots
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: shots-${{ matrix.on }}
-          path: build/shots
-          if-no-files-found: ignore
-          retention-days: 7
   app:
     name: The app
     needs: guest
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       actions: read
@@ -112,9 +94,19 @@ jobs:
           path: build/*.ipa
           compression-level: 0
           retention-days: 14
+      # In the same job: machines with macOS are scarce, so only one is asked for
+      - name: Does the app start? (in the simulator)
+        run: SIMULATOR=1 sh ios/app.sh build/Droidmony.app && sh ios/tools/simulator.sh build/Droidmony.app build/shots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shots
+          path: build/shots
+          if-no-files-found: ignore
+          retention-days: 7
   release:
     name: Release
-    needs: [app, check]
+    needs: app
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency: ios-release
