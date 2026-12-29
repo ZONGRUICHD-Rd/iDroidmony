@@ -73,6 +73,7 @@ final class Machine: ObservableObject {
         for p in Firmware.wanted where Files.has(Files.image(p)) { disk(p, Files.image(p), true) }; disk("guest", Files.resource("guest.erofs"), true); disk("data", Files.data, false)
         a += ["-device", "virtio-gpu-pci,xres=\(width),yres=\(height)", "-netdev", "user,id=net", "-device", "virtio-net-pci,netdev=net,romfile=", "-device", "virtio-rng-pci", "-device", "virtio-serial-pci"]
         for p in ["ctl", "snd"] { a += ["-chardev", "socket,id=\(p),path=\(p),server=on,wait=off", "-device", "virtserialport,chardev=\(p),name=moe.n4tsu.droidmony.\(p)"] }
+        if kind == .jit { set(.starting(t("Preparing the memory for JIT. The app stands still meanwhile, for a minute at most.", "正在为JIT准备内存，期间应用会停住，最多约一分钟。"))); usleep(400_000) } // the debugger stops the whole app: this has to be on the screen by then
         try Engine.run(kind, a, folder: run) { Files.remove(Files.flag); Files.remove(run); self.set(.ended) }
         let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); try screen.connect(Wire("v")); tellTime(); Thread.detachNewThread { self.listen(c) }
     }

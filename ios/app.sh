@@ -11,7 +11,7 @@ if [ -n "$GUEST" ]; then for f in kernel initrd guest.erofs data.sparse; do cp "
 if [ -n "$ENGINE" ]; then cp "$KEYMAPS/en-us" "$A/guest/qemu/keymaps/"; cp -R "$ENGINE"/SE/*.framework "$A/Frameworks/"
   # the other QEMU, for phones where a debugger allows JIT, beside it under another name; the libraries are the same
   if [ -d "$ENGINE/JIT" ]; then for f in "$ENGINE"/JIT/*.framework; do n=$(basename "$f" .framework); if [ "$n" = qemu-aarch64-softmmu ]; then N=$n-jit; J=$A/Frameworks/$N.framework; cp -R "$f" "$J"; mv "$J/$n" "$J/$N"; plutil -replace CFBundleExecutable -string $N "$J/Info.plist"; plutil -replace CFBundleIdentifier -string com.utmapp.$N "$J/Info.plist"; elif [ ! -d "$A/Frameworks/$n.framework" ]; then cp -R "$f" "$A/Frameworks/"; fi; done; fi; fi
-cp LICENSE THIRD_PARTY.md "$A/"
+cp LICENSE THIRD_PARTY.md ios/App/jit.js "$A/"
 # no certificate, but the wishes to iOS (more memory) are written into the program, where the tools that sign look for them
 for f in "$A"/Frameworks/*.framework; do [ ! -d "$f" ] || codesign --force -s - "$f" 2> /dev/null; done; if [ -n "$SIMULATOR" ]; then codesign --force -s - "$A"; else codesign --force -s - --entitlements ios/App/entitlements.plist "$A" 2> /dev/null; fi
 if [ -n "$SIMULATOR" ]; then rm -rf "$O"; cp -R "$A" "$O"; else rm -f "$O"; O=$(cd "$(dirname "$O")" && pwd)/$(basename "$O"); (cd "$W" && zip -qry -9 "$O" Payload); fi; du -sh "$O"

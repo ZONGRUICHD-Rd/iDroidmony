@@ -5,12 +5,15 @@ enum Engine {
     enum Kind: String { case plain, jit }
     /// CS_DEBUGGED: a debugger (StikDebug, SideStore...) has allowed this app to make programs of its own. Only then can QEMU translate the machine's program into the phone's own instructions; without it, it strings
     /// ready pieces together (UTM's "TCTI"), which is several times slower.
-    /// From iOS 26 on the debugger also has to prepare the memory for it. UTM's engine asks for that when it starts (brk 0x69, answered by StikDebug's script legacy.js), but only while the debugger is there.
+    /// From iOS 26 on the debugger also has to prepare the memory for it. UTM's engine asks for that when it starts (brk 0x69, answered by our script for StikDebug, jit.js), but only while the debugger is there.
     static var jit: Bool { var f: UInt32 = 0; guard has(.jit), csops(getpid(), 0, &f, 4) == 0, f & 0x10000000 != 0 else { return false }; if #available(iOS 26, *) { return traced }; return true }
     /// Whether a debugger is attached at this moment.
     private static var traced: Bool { var i = kinfo_proc(), n = MemoryLayout<kinfo_proc>.stride, m: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]; return sysctl(&m, 4, &i, &n, nil, 0) == 0 && i.kp_proc.p_flag & P_TRACED != 0 }
-    /// Has StikDebug (https://github.com/StikDebug/StikDebug) start this app again with JIT.
-    static var ask: URL? { var c = URLComponents(); c.scheme = "stikjit"; c.host = "enable-jit"; c.queryItems = [URLQueryItem(name: "bundle-id", value: Bundle.main.bundleIdentifier ?? "")]; if #available(iOS 26, *) { c.queryItems?.append(URLQueryItem(name: "script-name", value: "legacy.js")) }; return c.url }
+    /// Has StikDebug (https://github.com/StikDebug/StikDebug) start this app again with JIT; from iOS 26 on with the script jit.js, which goes along in the link.
+    static var ask: URL? {
+        var c = URLComponents(); c.scheme = "stikjit"; c.host = "enable-jit"; c.queryItems = [URLQueryItem(name: "bundle-id", value: Bundle.main.bundleIdentifier ?? "")]
+        if #available(iOS 26, *) { guard let u = Bundle.main.url(forResource: "jit", withExtension: "js"), let d = try? Data(contentsOf: u) else { return nil }; c.queryItems?.append(URLQueryItem(name: "script-data", value: d.base64EncodedString())); c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B") }
+        return c.url }
     static let helper = URL(string: "https://github.com/StikDebug/StikDebug#how-to-enable-jit")!
     static func binary(_ k: Kind) -> URL { let n = k == .jit ? "qemu-aarch64-softmmu-jit" : "qemu-aarch64-softmmu"; return Bundle.main.bundleURL.appendingPathComponent("Frameworks/\(n).framework/\(n)") }
     static func has(_ k: Kind) -> Bool { FileManager.default.fileExists(atPath: binary(k).path) }
