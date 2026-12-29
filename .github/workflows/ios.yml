@@ -60,8 +60,12 @@ jobs:
           path: build/ios/guest
           retention-days: 7
   check:
-    name: Does the app start?
-    runs-on: macos-15
+    name: Does the app start? (${{ matrix.on }})
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [macos-15-intel, macos-14, macos-26]
+    runs-on: ${{ matrix.on }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,14 +76,14 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: shots
+          name: shots-${{ matrix.on }}
           path: build/shots
           if-no-files-found: ignore
           retention-days: 7
   app:
     name: The app
     needs: guest
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 30
     permissions:
       contents: read
