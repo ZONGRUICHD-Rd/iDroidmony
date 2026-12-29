@@ -48,6 +48,8 @@ def grid(n=20, m=36): # the last picture, very coarse: red, green and blue in 16
     try: b = open('shot.ppm', 'rb').read(); h, p = b.split(b'\n', 1); w, t = map(int, h.split()[1:3])
     except (OSError, ValueError, IndexError) as e: return tell('no picture: %r' % e)
     if len(p) < w * t * 3: return tell('no whole picture')
+    k = lambda n, d: struct.pack('>I', len(d)) + n + d + struct.pack('>I', zlib.crc32(n + d)); os.makedirs('shots', exist_ok=True)
+    open('shots/%04d.png' % (time.time() - t0), 'wb').write(b'\x89PNG\r\n\x1a\n' + k(b'IHDR', struct.pack('>IIBBBBB', w, t, 8, 2, 0, 0, 0)) + k(b'IDAT', zlib.compress(b''.join(b'\0' + p[y * w * 3:(y + 1) * w * 3] for y in range(t)))) + k(b'IEND', b''))
     r = []
     for y in range(m):
         l = ''
