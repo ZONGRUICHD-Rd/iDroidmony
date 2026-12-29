@@ -63,9 +63,14 @@ jobs:
           path: build/ios/guest
           retention-days: 7
   app:
-    name: The app
+    name: The app (${{ matrix.on }})
     needs: guest
-    runs-on: macos-15-intel
+    # Machines with macOS are scarce and a job that waits for 15 minutes is given up: several kinds are asked, the first makes the IPA, the others only try it
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [macos-15-intel, macos-26-intel, macos-26, macos-15]
+    runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -79,34 +84,48 @@ jobs:
       - name: What the job before has made
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n guest -D build/ios/guest
+        run: |
+          if gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n ipa -D build; then echo "IPA=there" >> "$GITHUB_ENV"; else gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n guest -D build/ios/guest; fi
       - name: QEMU, out of UTM's release
+        if: env.IPA != 'there'
         run: |
           mkdir -p build/ios/engine; cd build/ios/engine; for f in UTM-SE UTM; do curl -sSfL --retry 5 -O "$UTM/$f.ipa"; done
           printf '%s  %s\n' fc827a6b54b0eb5d7fe4e004625380e679aedb9aabd8abeea3f8ab5b55c1e1ec UTM-SE.ipa 5d47da1d5eafc02191f39992624e1e51b0e9e7060785c431236f9ae304a20d22 UTM.ipa | shasum -a 256 -c
           cd ../../..; python3 ios/tools/engine.py build/ios/engine/UTM-SE.ipa build/ios/engine/SE; python3 ios/tools/engine.py build/ios/engine/UTM.ipa build/ios/engine/JIT
           unzip -qoj build/ios/engine/UTM-SE.ipa '*/qemu/keymaps/en-us' -d build/ios/engine/keymaps
       - name: The IPA
+        if: env.IPA != 'there'
         run: ENGINE=build/ios/engine GUEST=build/ios/guest KEYMAPS=build/ios/engine/keymaps BUILD=$GITHUB_RUN_NUMBER sh ios/app.sh "build/Droidmony-iOS-$(cat ios/VERSION)-unsigned.ipa" "$(cat ios/VERSION)" && python3 ios/tools/check.py build/*.ipa
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.IPA != 'there'
         with:
           name: ipa
           path: build/*.ipa
+          overwrite: true
           compression-level: 0
           retention-days: 14
-      # In the same job: machines with macOS are scarce, so only one is asked for
       - name: Does the app start? (in the simulator)
         run: SIMULATOR=1 sh ios/app.sh build/Droidmony.app && sh ios/tools/simulator.sh build/Droidmony.app build/shots
+      - name: Does the machine start?
+        run: sh ios/tools/start.sh build/*.ipa build/shots
+      - run: uname -m > build/good.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: good
+          path: build/good.txt
+          overwrite: true
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: shots
+          name: shots-${{ matrix.on }}
           path: build/shots
           if-no-files-found: ignore
           retention-days: 7
   release:
     name: Release
     needs: app
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency: ios-release
@@ -120,7 +139,7 @@ jobs:
       - name: What the job before has made
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n ipa -D out
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n good -D good && gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n ipa -D out # only what has started somewhere
       - name: If this version has none yet
         env:
           GH_TOKEN: ${{ github.token }}
