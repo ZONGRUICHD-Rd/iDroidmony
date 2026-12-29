@@ -20,13 +20,14 @@ jobs:
         include:
           - { name: "as it is", on: ubuntu-24.04-arm, with: "STATS=60" }
           - { name: "quick", on: ubuntu-24.04-arm, with: "SLOW=2" }
-          - { name: "Vulkan outside", on: ubuntu-24.04-arm, with: "VULKAN=/usr/lib/aarch64-linux-gnu/libvulkan_lvp.so" }
+          - { name: "Vulkan outside", on: ubuntu-24.04-arm, with: "VULKAN=/usr/lib/aarch64-linux-gnu/libvulkan_lvp.so LOOK=1,1.5,2.5,5,10", minutes: 11 }
           - { name: "on a Mac", on: macos-26, with: "VULKAN=/opt/homebrew/lib/libvulkan_kosmickrisp.dylib SPLIT=1 CPUS=3 MEM=3072 STATS=60" }
           - { name: "on another Mac", on: macos-15, with: "VULKAN=/opt/homebrew/lib/libMoltenVK.dylib SPLIT=1 CPUS=3 MEM=3072 STATS=60" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: The engine
         run: |
           if [ "$(uname)" = Darwin ]; then sysctl hw.model machdep.cpu.brand_string hw.ncpu hw.memsize; brew install -q libslirp molten-vk mesa > /dev/null || true; ls -la /opt/homebrew/lib/*ulkan* /opt/homebrew/lib/*olten*  || true; sh ios/engine/engine.sh forios ios; else sudo apt-get update -q > /dev/null; sudo apt-get install -yq --no-install-recommends clang libslirp0 mesa-vulkan-drivers > /dev/null; fi
@@ -35,10 +36,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: | # the workflow "iOS" makes it at the same time
+          if ! git diff --name-only HEAD~1 | grep -qE '^(ios|runtime|drivers|protocol|chip|overlay|tools)/|workflows/ios.yml'; then for r in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ios.yml/runs?branch=$GITHUB_REF_NAME" --jq '.workflow_runs[].id'); do ! gh run download "$r" --repo "$GITHUB_REPOSITORY" -n guest -D guest 2> /dev/null || exit 0; done; fi # nothing new for it
           for i in $(seq 90); do for r in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ios.yml/runs?head_sha=$GITHUB_SHA" --jq '.workflow_runs[].id'); do ! gh run download "$r" --repo "$GITHUB_REPOSITORY" -n guest -D guest 2> /dev/null || exit 0; done; sleep 20; done; exit 1
       - name: The firmware
         run: python3 .github/engine-try/firmware.py fw
       - name: The machine
         run: |
           export MEM=4096 CPUS=4; export ${{ matrix.with }}
-          python3 .github/engine-try/run.py "$PWD/engine/dvm" guest fw 30
+          python3 .github/engine-try/run.py "$PWD/engine/dvm" guest fw ${{ matrix.minutes || 30 }}

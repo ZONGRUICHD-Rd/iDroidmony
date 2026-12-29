@@ -41,6 +41,8 @@ def ask(cmd, sec=60, kind='X'):
 def look():
     B = '/g/busybox mkdir -p /b; [ -e /b/ls ] || /g/busybox --install -s /b; export PATH=/b; '
     for x in ('uptime; free -m | head -2; ps -o pid,stat,time,args | grep -v "\\]$" | cut -c1-110 | tail -n 60', 'a(){ cat /proc/[0-9]*/stat; }; a >/tmp/1; sleep 5; a >/tmp/2; awk \'{i=index($0,"("); n=$1; sub(/^.*\\) /,""); split($0,f," "); v=f[12]+f[13]; if(FILENAME=="/tmp/1")u[n]=v; else if(v>u[n])print v-u[n],n}\' /tmp/1 /tmp/2 | sort -rn | head -12 | while read v p; do echo "$v $p $(cat /proc/$p/comm) $(cat /proc/$p/wchan)"; done', 'tail -n 25 /drmy/c/run/kmsg | cut -c1-220', 'for f in /drmy/c/run/*.log; do echo "-- $f"; tail -n 6 $f | cut -c1-220; done; dmesg | tail -n 15 | cut -c1-200'): print('==', x[:50], flush=True); print(ask(B + x), flush=True)
+    if os.environ.get('VULKAN'):
+        for x in ('hilog -x | grep -iE "mshvk|mshbuf|vulkan|MESA|C014|DFX_|cppcrash" | grep -v foundation | tail -n 150 | cut -c1-260', 'ls -lt /data/log/faultlog/faultlogger /data/log/faultlog/temp | head -40', 'for f in $(ls -t /data/log/faultlog/faultlogger/cppcrash* /data/log/faultlog/temp/cppcrash* | head -n 2); do echo "-- $f"; head -n 70 $f | cut -c1-200; done', 'ls -la /vendor/lib64/passthrough/ /dev/dri/; cat /vendor/lib64/passthrough/rows'): print('== ' + x[:60], flush=True); print(ask(x, 90, 'C'), flush=True)
     print('== hilog', flush=True); print(ask('hilog -x | tail -n 60 | cut -c1-230', 90, 'C'), flush=True)
 marks = [float(x) * 60 for x in os.environ.get('LOOK', '4,12,25,39').split(',')]; before = cpu()
 while time.time() - t0 < M * 60 and q.poll() is None:
