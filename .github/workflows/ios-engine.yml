@@ -1,0 +1,47 @@
+# For a while: the new engine of the app for iPhone (ios/engine) on Linux with an ARM processor: how far HarmonyOS gets in it, and how fast
+name: iOS engine
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/ios-engine.yml", ".github/engine-try/**", "ios/engine/**"]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: engine-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  try:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "as it is", with: "A=1" }
+          - { name: "one processor", with: "CPUS=1" }
+          - { name: "TLBIs posted", with: "HV_POST=1" }
+          - { name: "no chains", with: "HV_NO_CHAIN=1" }
+          - { name: "IC IVAU", with: "HV_IC_IVAU=1" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The engine
+        run: |
+          sudo apt-get update -q > /dev/null; sudo apt-get install -yq --no-install-recommends clang > /dev/null
+          sh ios/engine/engine.sh engine
+      - name: The guest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 52548260320 --repo "$GITHUB_REPOSITORY" -n guest -D guest
+      - name: The firmware
+        run: python3 .github/engine-try/firmware.py fw
+      - name: The machine
+        env:
+          MEM: "4096"
+          CPUS: "4"
+        run: |
+          export ${{ matrix.with }}
+          python3 .github/engine-try/run.py "$PWD/engine/dvm" guest fw 25
