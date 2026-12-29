@@ -7,7 +7,7 @@ import os
 struct Settings {
     private static var d: UserDefaults { .standard }
     static func number(_ k: String, _ or: Int) -> Int { d.object(forKey: k) == nil ? or : d.integer(forKey: k) }
-    static var width: Int { number("width", 720) }
+    static var width: Int { number("width", 480) }
     static var fps: Int { number("fps", 30) }
     static var cores: Int { let n = number("cores", 0); return n > 0 ? n : max(2, min(6, ProcessInfo.processInfo.activeProcessorCount)) }
     static var memory: Int { number("memory", 0) } // MB, 0: as much as iOS gives

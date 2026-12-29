@@ -64,6 +64,8 @@ HarmonyOS的每个进程都作为应用内的普通Linux进程运行。Android�
 
 需要Android 12或更高版本，以及4.19或更高版本的内核。创建容器需要13 GB可用空间，桌面版需要22 GB。
 
+另有实验性的iPhone和iPad版本。它需要借助虚拟机，速度慢得多，详见[docs/ios.zh.md](docs/ios.zh.md)。
+
 ## 参与项目
 
 问题、建议和机型测试结果请提交到[issue](https://github.com/NarYuki/Droidmony/issues/new/choose)，使用上的疑问请发到[Discussions](https://github.com/NarYuki/Droidmony/discussions)。提交Pull Request的方法见[CONTRIBUTING.zh.md](CONTRIBUTING.zh.md)。也欢迎翻译应用（[翻译方法](docs/translating.zh.md)）。安全漏洞请[私下报告](SECURITY.md#安全)。

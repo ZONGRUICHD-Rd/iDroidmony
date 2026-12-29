@@ -1,0 +1,142 @@
+--- a/arch/arm64/Kconfig
++++ b/arch/arm64/Kconfig
+@@ -1763,7 +1763,7 @@
+ 	  Don't change if unsure.
+ 
+ config UNMAP_KERNEL_AT_EL0
+-	bool "Unmap kernel when running in userspace (KPTI)" if EXPERT
++	bool "Unmap kernel when running in userspace (KPTI)"
+ 	default y
+ 	help
+ 	  Speculation attacks against some high-performance processors can
+@@ -1775,7 +1775,7 @@
+ 	  If unsure, say Y.
+ 
+ config MITIGATE_SPECTRE_BRANCH_HISTORY
+-	bool "Mitigate Spectre style attacks against branch history" if EXPERT
++	bool "Mitigate Spectre style attacks against branch history"
+ 	default y
+ 	help
+ 	  Speculation attacks against some high-performance processors can
+--- a/arch/arm64/include/asm/tlbflush.h
++++ b/arch/arm64/include/asm/tlbflush.h
+@@ -290,15 +290,34 @@
+ 	isb();
+ }
+ 
++/*
++ * QEMU stops all processors for every invalidation that is broadcast. It also
++ * empties a processor's TLB when the ASID changes, so that mm_cpumask() can be
++ * kept exact (check_and_switch_context()): what no other processor has loaded
++ * is invalidated on this one only. To be called with preemption disabled.
++ */
++static inline bool __tlb_only_here(struct mm_struct *mm)
++{
++	smp_mb();	/* the page table before the mask; pairs with the switch */
++	return cpumask_equal(mm_cpumask(mm), cpumask_of(smp_processor_id()));
++}
++
+ static inline void flush_tlb_mm(struct mm_struct *mm)
+ {
+ 	unsigned long asid;
+ 
+ 	dsb(ishst);
++	preempt_disable();
+ 	asid = __TLBI_VADDR(0, ASID(mm));
+-	__tlbi(aside1is, asid);
+-	__tlbi_user(aside1is, asid);
++	if (__tlb_only_here(mm)) {
++		__tlbi(aside1, asid);
++		__tlbi_user(aside1, asid);
++	} else {
++		__tlbi(aside1is, asid);
++		__tlbi_user(aside1is, asid);
++	}
+ 	__tlbi_sync_s1ish();
++	preempt_enable();
+ 	mmu_notifier_arch_invalidate_secondary_tlbs(mm, 0, -1UL);
+ }
+ 
+@@ -308,9 +327,16 @@
+ 	unsigned long addr;
+ 
+ 	dsb(ishst);
++	preempt_disable();
+ 	addr = __TLBI_VADDR(uaddr, ASID(mm));
+-	__tlbi(vale1is, addr);
+-	__tlbi_user(vale1is, addr);
++	if (__tlb_only_here(mm)) {
++		__tlbi(vale1, addr);
++		__tlbi_user(vale1, addr);
++	} else {
++		__tlbi(vale1is, addr);
++		__tlbi_user(vale1is, addr);
++	}
++	preempt_enable();
+ 	mmu_notifier_arch_invalidate_secondary_tlbs(mm, uaddr & PAGE_MASK,
+ 						(uaddr & PAGE_MASK) + PAGE_SIZE);
+ }
+@@ -470,14 +496,27 @@
+ 	}
+ 
+ 	dsb(ishst);
++	preempt_disable();
+ 	asid = ASID(vma->vm_mm);
+ 
+-	if (last_level)
++	if (__tlb_only_here(vma->vm_mm)) {
++		if (last_level)
++			__flush_tlb_range_op(vale1, start, pages, stride, asid,
++					     tlb_level, true, lpa2_is_enabled());
++		else
++			__flush_tlb_range_op(vae1, start, pages, stride, asid,
++					     tlb_level, true, lpa2_is_enabled());
++	} else if (!system_supports_tlb_range() && end - start > 4 * stride) {
++		preempt_enable();
++		flush_tlb_mm(vma->vm_mm);
++		return;
++	} else if (last_level)
+ 		__flush_tlb_range_op(vale1is, start, pages, stride, asid,
+ 				     tlb_level, true, lpa2_is_enabled());
+ 	else
+ 		__flush_tlb_range_op(vae1is, start, pages, stride, asid,
+ 				     tlb_level, true, lpa2_is_enabled());
++	preempt_enable();
+ 
+ 	mmu_notifier_arch_invalidate_secondary_tlbs(vma->vm_mm, start, end);
+ }
+--- a/arch/arm64/mm/context.c
++++ b/arch/arm64/mm/context.c
+@@ -212,12 +212,20 @@
+ 	return asid2ctxid(asid, generation);
+ }
+ 
++/* Whose ASID this processor has loaded; it stays its active_mm meanwhile. */
++static DEFINE_PER_CPU(struct mm_struct *, loaded_mm);
++
+ void check_and_switch_context(struct mm_struct *mm)
+ {
++	struct mm_struct *before = this_cpu_read(loaded_mm);
+ 	unsigned long flags;
+ 	unsigned int cpu;
+ 	u64 asid, old_active_asid;
+ 
++	/* see __tlb_only_here() */
++	cpumask_set_cpu(smp_processor_id(), mm_cpumask(mm));
++	smp_mb();
++
+ 	if (system_supports_cnp())
+ 		cpu_set_reserved_ttbr0();
+ 
+@@ -268,6 +276,11 @@
+ 	 */
+ 	if (!system_uses_ttbr0_pan())
+ 		cpu_switch_mm(mm->pgd, mm);
++
++	/* The change of the ASID has emptied the TLB. */
++	if (before && before != mm)
++		cpumask_clear_cpu(smp_processor_id(), mm_cpumask(before));
++	this_cpu_write(loaded_mm, mm);
+ }
+ 
+ unsigned long arm64_mm_context_get(struct mm_struct *mm)

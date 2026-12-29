@@ -64,6 +64,8 @@ More in [docs/how-it-works.md](docs/how-it-works.md).
 
 Android 12 and Linux 4.19 or newer are needed. Making a container needs 13 GB of free storage, or 22 GB for the desktop.
 
+There is also an experimental version for iPhone and iPad. It needs a virtual machine and is far slower: see [docs/ios.md](docs/ios.md).
+
 ## Taking part
 
 Faults, requests and reports on phones are welcome as [issues](https://github.com/NarYuki/Droidmony/issues/new/choose), questions in the [discussions](https://github.com/NarYuki/Droidmony/discussions). [CONTRIBUTING.md](CONTRIBUTING.md) says how, also for pull requests. Translations into your language are welcome: [how to translate](docs/translating.md). Please report security problems [in private](SECURITY.md).
