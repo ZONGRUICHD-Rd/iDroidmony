@@ -36,4 +36,4 @@ if [ "$1" != gles ]; then setup out -Dgallium-drivers= -Dgles1=disabled -Dgles2=
 if [ "$1" != vulkan ]; then setup outgl -Dgallium-drivers=zink -Dgles1=enabled -Dgles2=enabled -Degl=enabled; G=src/gallium/targets/dri/libgallium-26.3.0-devel.so; A=src/mesa/glapi; make outgl src/egl/libEGL.so.1.0.0 $G $A/es1api/libGLESv1_CM.so.1.1.0 $A/es2api/libGLESv2.so.2.0.0
   # the names that HarmonyOS' own libEGL.so loads its driver by; ES 3 is the same library as ES 2
   for x in src/egl/libEGL.so.1.0.0:libEGL_impl $A/es1api/libGLESv1_CM.so.1.1.0:libGLESv1_impl $A/es2api/libGLESv2.so.2.0.0:libGLESv2_impl $A/es2api/libGLESv2.so.2.0.0:libGLESv3_impl $G:libgallium-26.3.0-devel; do DYLD_LIBRARY_PATH=${OC%/lib/rustlib*}/lib LD_LIBRARY_PATH=${OC%/lib/rustlib*}/lib "$OC" --strip-unneeded "$W/outgl/${x%:*}" "$O/gles/${x#*:}.so"; done; fi
-ls -la "$O/vulkan.tu.so" "$O"/gles/lib*impl.so "$O"/gles/libgallium*
+for x in "$O/vulkan.tu.so" "$O"/gles/lib*impl.so "$O"/gles/libgallium*; do [ ! -e "$x" ] || ls -la "$x"; done

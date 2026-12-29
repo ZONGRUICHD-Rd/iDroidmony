@@ -1,0 +1,49 @@
+# Droidmony on iPhone and iPad
+
+[简体中文](ios.zh.md)
+
+On Android there is no virtual machine: HarmonyOS' programs run directly on the phone's own Linux kernel. iOS has no Linux kernel, lets no app start other programs and runs no code that Apple has not seen signed. So the iOS app brings the missing kernel along: **a small Linux in QEMU, and in it Droidmony's runtime with HarmonyOS**, as on Android.
+
+```
+iPhone ─ Droidmony.app (Swift) ─ QEMU ─ Linux 6.12 ─ host (ios/guest/host.cc) ─ msh ─ HarmonyOS
+             screen: VNC in memory → Metal      touch, keys, battery, clock: a line of text      sound: samples → AVAudioEngine
+```
+
+## What to expect
+
+@MEASURED@
+
+* **The processor is emulated.** Without JIT, which iOS allows only while a debugger is attached, QEMU interprets HarmonyOS' instructions (UTM calls this engine "SE"). That is many times slower than the Android version. With JIT the app takes the faster engine by itself.
+* **The first start is by far the longest**, since HarmonyOS installs its own apps then. By default about 90 of them (assistant, health, games and others) are left out; Settings › Install all of HarmonyOS' apps brings them back for a fresh start.
+* **Memory.** iOS ends apps that take too much. If less than about 2.7 GB may be used, the machine's memory is put into a file, which is slower. The `increased-memory-limit` entitlement is asked for in the IPA; whether it is granted depends on how the app is signed.
+* **Graphics are drawn by the processor** (Mesa's lavapipe), since the phone's GPU cannot be reached from the machine.
+* **Not there:** camera, microphone, video decoding, SIM, the desktop firmware, several containers, HAP installation from the app.
+* Only the firmware of the Pura 70 Pro+ is known to the app. It needs about 13 GB for it, and more for HarmonyOS' data.
+
+## Installing
+
+The IPA in the [releases](../../../releases) is **not signed**. iOS 16 or later is needed. Sign and install it with SideStore, AltStore, Sideloadly or a certificate of your own. With a free Apple ID the signature lasts seven days.
+
+1. Open Droidmony and download the firmware (it comes from HUAWEI's server, 7 GB), or choose an update package you have. Keep the app open until it is done.
+2. Put the phone on its charger, press Start, and keep the app open.
+3. Three fingers, swiped down from the top, open the menu: power and volume buttons, keyboard, logs, switching off.
+
+## Building
+
+`.github/workflows/ios.yml` does it all: the machine's parts on Linux, the app on macOS. A version in `ios/VERSION` that has notes in `ios/notes/` and no release yet becomes one, `ios-vVERSION`.
+
+| Step | Script |
+|---|---|
+| Runtime and drivers, the same as Android's | `runtime/build.sh`, `drivers/build.sh`, `chip/build.sh` |
+| The first program: mounts, changes of the firmware, screen, touch, sound, clock | `ios/guest/host.sh` |
+| Linux | `ios/guest/kernel.sh`, `ios/guest/kernel.config` |
+| Mesa: zink for OpenGL ES, lavapipe for Vulkan, with LLVM inside | `drivers/mesa/mesa.sh gles`, `ios/guest/sysroot.sh`, `ios/guest/lavapipe.sh` |
+| The images that go into the app | `ios/guest/image.sh` |
+| QEMU, out of UTM's releases | `ios/tools/engine.py` |
+| The app and the IPA, without an Xcode project | `ios/app.sh`, `ios/tools/check.py` |
+
+How it is put together:
+
+* **The firmware is not unpacked into files.** Its images (`system`, `vendor`, ...) are written as they are and mounted read-only; Droidmony's files and what changes lie over them in an overlay on the data disk. `ios/guest/prepare.cc` changes the firmware's files as `Firmware.kt` does on Android; `ios/tools/adjust.py` compares the two on a real firmware.
+* **`host`** is the machine's process 1 and takes the place of Android's app: it answers HarmonyOS' drivers (`protocol/`), puts their pictures on the machine's display and passes on touch and keys. It listens on two virtio ports, `ctl` (lines of text) and `snd`.
+* **The app** links nothing of QEMU: it loads the engine that fits and calls it on a thread. An iOS app cannot start it twice, so after HarmonyOS is switched off the app has to be opened again.

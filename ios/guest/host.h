@@ -1,5 +1,6 @@
 // The first program of the virtual machine: what Android and Droidmony's app are for HarmonyOS on a phone. See host.cc
 #pragma once
+#include <atomic>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -25,6 +26,7 @@ void say(const char*f,...) __attribute__((format(printf,1,2)));
 std::string read_file(const std::string&p); bool write_file(const std::string&p,const std::string&s,mode_t m=0644); void write_over(const std::string&p,const std::string&s); bool exists(const std::string&p); bool is_dir(const std::string&p); void mkdirs(const std::string&p,mode_t m=0755); std::vector<std::string> list_dir(const std::string&p); void wipe(const std::string&p);
 bool prepare(const Conf&c); void set_battery(int level,int state); void set_zone(const std::string&z); int input_device(int n,const char*name,const std::string&what); int adjust_main(int n,char**a);
 extern int input[4];            // the pipes HarmonyOS takes for the kernel's devices: touch screen, buttons, keyboard, mouse
+extern std::atomic<int> slow;    // how many times slower the time runs in the machine
 // screen.cc
 bool screen_open(int w,int h,int hz,int dpi); bool screen_listen(uint64_t magic); void screen_forget(); extern volatile uint64_t frames; extern volatile int asleep;
 void app_event(const char*f,...) __attribute__((format(printf,1,2))); void app_sound(const void*p,size_t n);
