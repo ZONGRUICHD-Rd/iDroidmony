@@ -87,6 +87,7 @@ final class Machine: ObservableObject {
     private func heard(_ l: String) { let w = l.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false).map(String.init); switch w[0] {
         case "hello": tellTime(); set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS")))
         case "state": switch w.count > 1 ? w[1] : "" { case "preparing": set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS"))); case "starting": set(.starting(t("HarmonyOS is starting", "HarmonyOS正在启动"))); case "running": set(.running); case "stopping", "off": set(.stopping); default: break }
+        case "apps": if w.count == 3, let n = Int(w[1]), let all = Int(w[2]), n < all { set(.starting(t("HarmonyOS is starting · \(n) of about \(all) apps installed", "HarmonyOS正在启动 · 已安装\(n)个应用（共约\(all)个）"))) }
         case "asleep": let z = w.count > 1 && w[1] == "1"; DispatchQueue.main.async { self.asleep = z }
         case "error": set(.failed(w.dropFirst().joined(separator: " ")))
         case "R": guard w.count == 3 else { return }; lock.lock(); let f = waiting.removeValue(forKey: w[1]); lock.unlock(); f?(w[2].replacingOccurrences(of: "\\\\", with: "\u{1}").replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\u{1}", with: "\\"))
