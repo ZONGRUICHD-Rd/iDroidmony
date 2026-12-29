@@ -9,6 +9,18 @@
 +size_t dm_mem_size(int n);
 +int dm_mem_again(int n);
 +void dm_mem_done(int n);
+--- a/src/venus/vkr_common.h
++++ a/src/venus/vkr_common.h
+@@ -192,6 +192,9 @@
+ void
+ vkr_log(const char *fmt, ...);
+ 
++void
++vkr_tale(uint64_t id);
++
+ static inline uint32_t
+ vkr_api_version_cap_minor(uint32_t version, uint32_t cap)
+ {
 --- a/src/venus/vkr_context.c
 +++ a/src/venus/vkr_context.c
 @@ -3,6 +3,7 @@
@@ -119,6 +131,19 @@
 +
     size_t size;
  };
+ 
+--- a/src/venus/vkr_cs.h
++++ a/src/venus/vkr_cs.h
+@@ -317,7 +317,10 @@
+       if (obj)
+          vkr_log("object %" PRIu64 " has type %d, not %d", id, obj->type, type);
+       else
++      {
+          vkr_log("failed to look up object %" PRIu64 " of type %d", id, type);
++         vkr_tale(id);
++      }
+       vkr_cs_decoder_set_fatal(dec);
+    }
  
 --- a/src/venus/vkr_device_memory.c
 +++ a/src/venus/vkr_device_memory.c
@@ -308,6 +333,111 @@
        if (!strcmp(props->extensionName, "VK_KHR_external_memory_fd"))
           physical_dev->KHR_external_memory_fd = true;
        else if (!strcmp(props->extensionName, "VK_EXT_external_memory_dma_buf"))
+--- a/src/venus/vkr_pipeline.c
++++ a/src/venus/vkr_pipeline.c
+@@ -7,6 +7,44 @@
+ 
+ #include "vkr_pipeline_gen.h"
+ 
++/* What has become of the last pipelines, for the log when something is wrong with one. */
++static struct {
++   uint64_t id, more[4];
++   int what, ret;
++   uint32_t flags, stages, ctx;
++} tale[8192];
++static atomic_uint told;
++
++void
++vkr_tale(uint64_t id)
++{
++   const uint32_t n = atomic_load(&told);
++   for (uint32_t i = n > 8192 ? n - 8192 : 0; i < n; i++) {
++      const uint32_t k = i % 8192;
++      if (id ? tale[k].id == id : i + 24 >= n)
++         vkr_log("  %u: context %u, pipeline %" PRIu64 " %s: %d, flags %x, %u stages, of %" PRIu64
++                 " %" PRIu64 " %" PRIu64 " %" PRIu64,
++                 i, tale[k].ctx, tale[k].id,
++                 tale[k].what == 0   ? "to be made"
++                 : tale[k].what == 1 ? "made"
++                                     : "destroyed",
++                 tale[k].ret, tale[k].flags, tale[k].stages, tale[k].more[0], tale[k].more[1],
++                 tale[k].more[2], tale[k].more[3]);
++   }
++}
++
++static uint32_t
++tell(struct vkr_context *ctx, uint64_t id, int what, int ret)
++{
++   const uint32_t k = atomic_fetch_add(&told, 1) % 8192;
++   memset(&tale[k], 0, sizeof(tale[k]));
++   tale[k].id = id;
++   tale[k].what = what;
++   tale[k].ret = ret;
++   tale[k].ctx = ctx->ctx_id;
++   return k;
++}
++
+ static void
+ vkr_dispatch_vkCreateShaderModule(struct vn_dispatch_context *dispatch,
+                                   struct vn_command_vkCreateShaderModule *args)
+@@ -114,7 +152,25 @@
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct object_array arr;
+ 
+-   if (vkr_graphics_pipeline_create_array(ctx, args, &arr) < VK_SUCCESS)
++   uint64_t ids[16];
++   const uint32_t n = MIN2(args->createInfoCount, 16);
++   for (uint32_t i = 0; i < n; i++) {
++      ids[i] = vkr_cs_handle_load_id((const void **)&args->pPipelines[i], VK_OBJECT_TYPE_PIPELINE);
++      const uint32_t k = tell(ctx, ids[i], 0, 0);
++      const VkPipelineLibraryCreateInfoKHR *l = vkr_find_struct(
++         args->pCreateInfos[i].pNext, VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR);
++      for (uint32_t j = 0; l && j < l->libraryCount && j < 4; j++)
++         tale[k].more[j] = vkr_pipeline_from_handle(l->pLibraries[j])->base.id;
++      tale[k].stages = args->pCreateInfos[i].stageCount;
++      tale[k].flags = args->pCreateInfos[i].flags;
++   }
++
++   const VkResult ret = vkr_graphics_pipeline_create_array(ctx, args, &arr);
++   for (uint32_t i = 0; i < n; i++)
++      tell(ctx, ids[i], 1, args->ret);
++   if (args->ret != VK_SUCCESS)
++      vkr_log("graphics pipelines: %d", args->ret);
++   if (ret < VK_SUCCESS)
+       return;
+ 
+    vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
+@@ -129,7 +185,20 @@
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct object_array arr;
+ 
+-   if (vkr_compute_pipeline_create_array(ctx, args, &arr) < VK_SUCCESS)
++   uint64_t ids[16];
++   const uint32_t n = MIN2(args->createInfoCount, 16);
++   for (uint32_t i = 0; i < n; i++) {
++      ids[i] = vkr_cs_handle_load_id((const void **)&args->pPipelines[i], VK_OBJECT_TYPE_PIPELINE);
++      const uint32_t k = tell(ctx, ids[i], 0, 0);
++      tale[k].flags = args->pCreateInfos[i].flags;
++   }
++
++   const VkResult ret = vkr_compute_pipeline_create_array(ctx, args, &arr);
++   for (uint32_t i = 0; i < n; i++)
++      tell(ctx, ids[i], 1, args->ret);
++   if (args->ret != VK_SUCCESS)
++      vkr_log("compute pipelines: %d", args->ret);
++   if (ret < VK_SUCCESS)
+       return;
+ 
+    vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
+@@ -139,6 +208,8 @@
+ vkr_dispatch_vkDestroyPipeline(struct vn_dispatch_context *dispatch,
+                                struct vn_command_vkDestroyPipeline *args)
+ {
++   if (args->pipeline)
++      tell(dispatch->data, vkr_pipeline_from_handle(args->pipeline)->base.id, 2, 0);
+    vkr_pipeline_destroy_and_remove(dispatch->data, args);
+ }
+ 
 --- a/src/venus/vkr_renderer.c
 +++ a/src/venus/vkr_renderer.c
 @@ -226,7 +226,7 @@

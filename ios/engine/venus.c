@@ -1,6 +1,7 @@
 // venus.c: the guest's Vulkan calls on the real graphics chip: the Venus part of virglrenderer (https://gitlab.freedesktop.org/virgl/virglrenderer) as UTM keeps it for Apple's systems (https://github.com/utmapp/virglrenderer),
 // MIT, changed by venus.patch and built in (engine.sh), without its OpenGL half and its server; everything happens in this process. And the memory that the guest and the chip share.
 #include "venus.h"
+#include "vkr_common.h"
 #include "vkr_library.h"
 #include "vkr_renderer.h"
 #include <dlfcn.h>
@@ -60,6 +61,7 @@ static int look(uint32_t rows[3]) {
     static const uint32_t bytes[3] = {2, 4, 8}, wide[] = {1, 7, 33, 100, 129, 480, 720, 1035, 1206, 1320, 2048}; for (int k = 0; k < 3; k++) for (int j = 0; j < 11; j++) { VkImageCreateInfo m = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = f[k], .extent = {wide[j], 8, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_LINEAR, .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT}; VkImage g;
         r = I(vkCreateImage)(d, &m, NULL, &g); if (r) { fprintf(stderr, "graphics: format %d in rows: %d\n", f[k], r); break; } VkImageSubresource s = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0}; VkSubresourceLayout o; I(vkGetImageSubresourceLayout)(d, g, &s, &o); I(vkDestroyImage)(d, g, NULL); uint32_t row = (uint32_t)o.rowPitch, need = wide[j] * bytes[k]; if (!j) rows[k] = row; while (rows[k] < 4096 && (need + rows[k] - 1) / rows[k] * rows[k] < row) rows[k] *= 2; if ((need + rows[k] - 1) / rows[k] * rows[k] != row) fprintf(stderr, "graphics: a row of %u dots of format %d has %u bytes\n", wide[j], f[k], row); }
     fprintf(stderr, "graphics: rows of %u, %u, %u bytes\n", rows[0], rows[1], rows[2]); I(vkDestroyDevice)(d, NULL); I(vkDestroyInstance)(i, NULL); return rows[1] != 0; }
+void dm_venus_tale(void) { vkr_tale(0); }
 uint32_t dm_venus_abilities(void *to) { return (uint32_t)vkr_get_capset(to, 0); }
 int dm_venus_context(uint32_t ctx, const char *name) { return vkr_renderer_create_context(ctx, VENUS, (uint32_t)strlen(name), name) ? 0 : -1; } void dm_venus_end(uint32_t ctx) { vkr_renderer_destroy_context(ctx); }
 int dm_venus_submit(uint32_t ctx, void *w, uint32_t n) { return vkr_renderer_submit_cmd(ctx, w, n) ? 0 : -1; }
