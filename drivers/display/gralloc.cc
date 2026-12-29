@@ -12,7 +12,7 @@ struct MetaMap { Meta*m=nullptr; explicit MetaMap(const BufferHandle&h){ if(h.fd
 static u32 bpp(u32 f){ switch(f){ case 0:case 40:return 1; case 3:case 4:case 5:case 6:case 7:case 8:case 9:case 10:case 14:case 15:case 16:case 17:case 18:case 21:case 30:case 31:case 32:case 33:case 41:return 2; case 13:return 3; case 39:return 8; } return 4; }
 // Format 38 is plain bytes, as long as "wide": pictures compressed for the GPU (ASTC: animated wallpapers, icons) come as one row of millions of them.
 static bool layout(const AllocInfo&a,u32*stride,u64*size){ if(!a.w||!a.h||(a.format!=38&&(a.w>65536||a.h>65536)))return false; u32 h=(a.h+1)&~1u; switch(a.format){
-  case 24:case 25:case 28:case 29: *stride=(a.w+255)&~255u; *size=(u64)*stride*h*3/2; break; case 35:case 36: *stride=(a.w*2+255)&~255u; *size=(u64)*stride*h*3/2; break;
+  case 24:case 25:case 28:case 29: *stride=film_row(a.w,false); *size=(u64)*stride*h*3/2; break; case 35:case 36: *stride=film_row(a.w,true); *size=(u64)*stride*h*3/2; break;
   case 22:case 23:case 26:case 27: *stride=(a.w+255)&~255u; *size=(u64)*stride*h*2; break; case 38: *stride=a.w; *size=(u64)a.w*a.h; break;
   default:
     *stride=row(a.w*bpp(a.format),bpp(a.format),d_plain(a.usage));

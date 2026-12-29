@@ -4,7 +4,7 @@
 #include <stdint.h>
 enum { VENUS = 4 }; // the kind of virtio-gpu's contexts
 /// Loads the Vulkan driver at `path`. Its rows of pictures that the processor can read are multiples of so many bytes: for 565, 8888 and half floats. 0: it is of no use
-int dm_venus_driver(const char *path, uint32_t rows[3]);
+int dm_venus_driver(const char *path, uint32_t rows[5]);
 /// Starts it with that driver; `reached`: the chip has come to a fence, told by any thread
 int dm_venus(void *me, void (*reached)(void *me, uint32_t ctx, uint32_t ring, uint64_t fence));
 uint32_t dm_venus_abilities(void *to); // NULL: only their length
