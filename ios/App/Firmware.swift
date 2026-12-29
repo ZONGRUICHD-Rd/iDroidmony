@@ -80,7 +80,7 @@ enum Firmware {
             while x + 4 <= end { let id = d.u16(x), l = Int(d.u16(x + 2)); if id == 1 { var q = x + 4; func next(_ v: inout Int64) { if v == 0xffffffff, q + 8 <= end { v = Int64(bitPattern: d.u64(q)); q += 8 } }; next(&plain); next(&packed); next(&off) }; x += 4 + l }
             p = end + cl; guard ["update.bin", "package_info", "packageinfo.mbn"].contains(name) else { continue }
             let h = try s.read(off, 30); guard h.u32(0) == 0x04034b50 else { throw bad }; let body = off + 30 + Int64(h.u16(26)) + Int64(h.u16(28)); guard body + packed <= s.size else { throw Trouble(t("The package is cut off.", "固件包不完整。")) }
-            if name == "update.bin" { guard how == 8 else { throw bad }; big = (body, packed, plain) } else if info.isEmpty, packed < 65536 { let raw = try s.read(body, Int(packed)); if how == 0 { info = String(decoding: raw, as: UTF8.self) } else { let z = Inflater(); var o = Data(); try z.feed(raw) { o.append($0) }; info = String(decoding: o, as: UTF8.self) } }
+            if name == "update.bin" { guard how == 8 else { throw bad }; big = (body, packed, plain) } else if info.isEmpty, packed < 65536 { let raw = try s.read(body, Int(packed)); if how == 0 { info = String(decoding: raw, as: UTF8.self) } else { let z = Inflater(); var o = Data(); try z.feed(raw, last: true) { o.append($0) }; info = String(decoding: o, as: UTF8.self) } }
         }
         guard let u = big else { throw bad }; var v: [String: String] = [:]; for l in info.split(whereSeparator: \.isNewline) { if let i = l.firstIndex(of: "=") { v[l[..<i].trimmingCharacters(in: .whitespaces)] = l[l.index(after: i)...].trimmingCharacters(in: .whitespaces) } }
         let c = Array(v["versionCode"] ?? ""); let ver = c.count == 8 ? [String(c[1...2]), String(c[3]), String(c[4]), String(c[5...7])].map { String(Int($0) ?? 0) }.joined(separator: ".") : String(c)
@@ -119,10 +119,13 @@ final class Inflater {
     private var s = compression_stream(dst_ptr: UnsafeMutablePointer<UInt8>(bitPattern: 1)!, dst_size: 0, src_ptr: UnsafePointer<UInt8>(bitPattern: 1)!, src_size: 0, state: nil); private let room = 1 << 20; private let buf: UnsafeMutablePointer<UInt8>; private(set) var ended = false
     init() { buf = .allocate(capacity: room); compression_stream_init(&s, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) }
     deinit { compression_stream_destroy(&s); buf.deallocate() }
-    func feed(_ d: Data, _ take: (Data) throws -> Void) throws {
+    /// `last`: nothing follows, so everything that is still held back has to come out. Taking all of the input does not mean that all of the output is there.
+    func feed(_ d: Data, last: Bool = false, _ take: (Data) throws -> Void) throws {
         if ended || d.isEmpty { return }
         try d.withUnsafeBytes { (r: UnsafeRawBufferPointer) in s.src_ptr = r.bindMemory(to: UInt8.self).baseAddress!; s.src_size = r.count
-            while !ended { s.dst_ptr = buf; s.dst_size = room; let k = compression_stream_process(&s, 0); if k == COMPRESSION_STATUS_ERROR { throw Trouble(t("The package is damaged.", "固件包已损坏。")) }; let n = room - s.dst_size; if n > 0 { try take(Data(bytesNoCopy: buf, count: n, deallocator: .none)) }; if k == COMPRESSION_STATUS_END { ended = true }; if n < room, s.src_size == 0 { break } } }
+            while !ended { let left = s.src_size; s.dst_ptr = buf; s.dst_size = room; let k = compression_stream_process(&s, last ? Int32(COMPRESSION_STREAM_FINALIZE.rawValue) : 0); let n = room - s.dst_size
+                if n > 0 { try take(Data(bytes: buf, count: n)) }; if k == COMPRESSION_STATUS_END { ended = true; break }
+                if n == 0, left == 0 { break }; if n == 0, s.src_size == left { throw Trouble(t("The package is damaged.", "固件包已损坏。")) }; if k == COMPRESSION_STATUS_ERROR { throw Trouble(t("The package is damaged.", "固件包已损坏。")) } } }
     }
 }
 

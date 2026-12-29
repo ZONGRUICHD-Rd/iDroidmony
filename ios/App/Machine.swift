@@ -34,9 +34,9 @@ enum Files {
 
     /// The empty data disk: a file of 64 GB of which only the few places exist that ios/guest/sparse.py has listed.
     static func makeData() throws {
-        var b = Data(); try Inflater().feed(Data(contentsOf: resource("data.sparse"))) { b.append($0) }; guard b.count > 16, b.u32(0) == 0x50534d44, b.u32(4) == 1 else { throw Trouble("data.sparse") }
+        var b = Data(); let z = Inflater(); try z.feed(Data(contentsOf: resource("data.sparse")), last: true) { b.append($0) }; print("data.sparse: \(b.count) bytes, \(z.ended ? "whole" : "cut off")"); guard z.ended, b.count > 16, b.u32(0) == 0x50534d44, b.u32(4) == 1 else { throw Trouble("data.sparse") }
         let new = home.appendingPathComponent("data.new"); remove(new); fm.createFile(atPath: new.path, contents: nil); let f = try FileHandle(forWritingTo: new); try f.truncate(atOffset: b.u64(8)); var i = 16
-        while i + 16 <= b.count { let at = b.u64(i), n = Int(b.u64(i + 8)); try f.seek(toOffset: at); try f.write(contentsOf: b[i + 16 ..< i + 16 + n]); i += 16 + n }; try f.close(); remove(data); try fm.moveItem(at: new, to: data)
+        while i + 16 <= b.count { let at = b.u64(i), n = Int(truncatingIfNeeded: b.u64(i + 8)); guard n >= 0, n <= b.count - i - 16 else { throw Trouble("data.sparse: \(i)") }; try f.seek(toOffset: at); try f.write(contentsOf: b[i + 16 ..< i + 16 + n]); i += 16 + n }; try f.close(); remove(data); try fm.moveItem(at: new, to: data)
     }
 }
 
