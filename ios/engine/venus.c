@@ -1,0 +1,65 @@
+// venus.c: the guest's Vulkan calls on the real graphics chip: the Venus part of virglrenderer (https://gitlab.freedesktop.org/virgl/virglrenderer) as UTM keeps it for Apple's systems (https://github.com/utmapp/virglrenderer),
+// MIT, changed by venus.patch and built in (engine.sh), without its OpenGL half and its server; everything happens in this process. And the memory that the guest and the chip share.
+#include "venus.h"
+#include "vkr_library.h"
+#include "vkr_renderer.h"
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
+// ---- memory ----
+typedef struct { uint8_t *at; size_t size; int uses, file; } Mem; static Mem *mems; static int nmems; static pthread_mutex_t mm = PTHREAD_MUTEX_INITIALIZER; static uint64_t total;
+int dm_mem_new(size_t size) {
+    size_t page = 0x4000; size = (size + page - 1) & ~(page - 1); if (!size) return -1; Mem m = {.size = size, .uses = 1, .file = -1};
+#ifdef __APPLE__
+    vm_address_t a = 0; if (vm_allocate(mach_task_self(), &a, size, VM_FLAGS_ANYWHERE | VM_MAKE_TAG(88))) return -1; m.at = (uint8_t *)a;
+#else
+    m.file = memfd_create("graphics", MFD_CLOEXEC); if (m.file < 0) return -1; if (ftruncate(m.file, (off_t)size) || (m.at = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, m.file, 0)) == MAP_FAILED) { close(m.file); return -1; }
+#endif
+    pthread_mutex_lock(&mm); int n = 0; while (n < nmems && mems[n].uses) n++; if (n == nmems) { nmems = nmems ? 2 * nmems : 1024; mems = realloc(mems, (size_t)nmems * sizeof *mems); memset(mems + n, 0, (size_t)(nmems - n) * sizeof *mems); } mems[n] = m; total += size; pthread_mutex_unlock(&mm); return n; }
+static Mem mem(int n) { Mem m = {0}; pthread_mutex_lock(&mm); if (n >= 0 && n < nmems) m = mems[n]; pthread_mutex_unlock(&mm); return m; }
+void *dm_mem_at(int n) { return mem(n).at; } size_t dm_mem_size(int n) { return mem(n).size; }
+int dm_mem_again(int n) { pthread_mutex_lock(&mm); mems[n].uses++; pthread_mutex_unlock(&mm); return n; }
+void dm_mem_done(int n) { Mem m = {0}; pthread_mutex_lock(&mm); if (!--mems[n].uses) m = mems[n], total -= m.size, memset(&mems[n], 0, sizeof m); pthread_mutex_unlock(&mm); if (!m.at) return;
+#ifdef __APPLE__
+    vm_deallocate(mach_task_self(), (vm_address_t)m.at, m.size);
+#else
+    munmap(m.at, m.size); close(m.file);
+#endif
+}
+int dm_mem_show(int n, void *at, size_t size) { Mem m = mem(n); if (!m.at || size > m.size) return -1;
+#ifdef __APPLE__
+    vm_address_t a = (vm_address_t)at; vm_prot_t now, most; return vm_remap(mach_task_self(), &a, size, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(), (vm_address_t)m.at, FALSE, &now, &most, VM_INHERIT_NONE) ? -1 : 0;
+#else
+    return mmap(at, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, m.file, 0) == MAP_FAILED ? -1 : 0;
+#endif
+}
+// ---- Vulkan ---- the driver itself, without the loader
+static PFN_vkGetInstanceProcAddr driver;
+bool vkr_library_load(struct vulkan_library *l) { l->handle = (void *)1; l->GetInstanceProcAddr = driver; return driver != NULL; } void vkr_library_unload(struct vulkan_library *l) { l->handle = NULL; l->GetInstanceProcAddr = NULL; } void vkr_library_preload_icd(void) {}
+bool vkr_library_has_portability_enumeration(PFN_vkEnumerateInstanceExtensionProperties f) { (void)f; return false; }
+static void *who; static void (*tell)(void *, uint32_t, uint32_t, uint64_t); static void retire(uint32_t ctx, uint32_t ring, uint64_t fence) { tell(who, ctx, ring, fence); }
+static void words(enum virgl_log_level_flags level, const char *s, void *me) { (void)me; static int said; if (level >= VIRGL_LOG_LEVEL_WARNING && said++ < 300) { size_t n = strlen(s); fprintf(stderr, "graphics: %s%s", s, n && s[n - 1] == '\n' ? "" : "\n"); } }
+int dm_venus(const char *path, void *me, void (*reached)(void *, uint32_t, uint32_t, uint64_t)) {
+    void *l = dlopen(path, RTLD_NOW | RTLD_LOCAL); if (!l) { fprintf(stderr, "graphics: %s\n", dlerror()); return 0; } driver = (PFN_vkGetInstanceProcAddr)dlsym(l, "vk_icdGetInstanceProcAddr"); if (!driver) driver = (PFN_vkGetInstanceProcAddr)dlsym(l, "vkGetInstanceProcAddr"); if (!driver) { fprintf(stderr, "graphics: no driver at %s\n", path); return 0; }
+    VkResult (*level)(uint32_t *) = (VkResult(*)(uint32_t *))dlsym(l, "vk_icdNegotiateLoaderICDInterfaceVersion"); uint32_t v = 5; if (level) level(&v); who = me, tell = reached; static const struct vkr_renderer_callbacks c = {.debug_logger = words, .retire_fence = retire}; return vkr_renderer_init(VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB, &c); }
+void dm_venus_rows(uint32_t rows[4]) {
+    memset(rows, 0, 16); VkApplicationInfo a = {VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_1}; VkInstanceCreateInfo c = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &a}; VkInstance i; PFN_vkCreateInstance make = (PFN_vkCreateInstance)driver(NULL, "vkCreateInstance"); VkResult r = make ? make(&c, NULL, &i) : VK_ERROR_INITIALIZATION_FAILED; if (r) { fprintf(stderr, "graphics: no Vulkan: %d\n", r); return; }
+#define I(n) ((PFN_##n)driver(i, #n))
+    uint32_t n = 1; VkPhysicalDevice p; r = I(vkEnumeratePhysicalDevices)(i, &n, &p); if (r < 0 || !n) { fprintf(stderr, "graphics: no chip: %d\n", r); I(vkDestroyInstance)(i, NULL); return; } VkPhysicalDeviceProperties is; I(vkGetPhysicalDeviceProperties)(p, &is); fprintf(stderr, "graphics: %s, Vulkan %u.%u.%u\n", is.deviceName, VK_VERSION_MAJOR(is.apiVersion), VK_VERSION_MINOR(is.apiVersion), VK_VERSION_PATCH(is.apiVersion));
+    float one = 1; VkDeviceQueueCreateInfo q = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1, .pQueuePriorities = &one}; VkDeviceCreateInfo dc = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &q}; VkDevice d; r = I(vkCreateDevice)(p, &dc, NULL, &d); if (r) { fprintf(stderr, "graphics: no device: %d\n", r); I(vkDestroyInstance)(i, NULL); return; }
+    static const VkFormat f[4] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R5G6B5_UNORM_PACK16, VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_FORMAT_R16G16B16A16_SFLOAT};
+    for (int k = 0; k < 4; k++) { VkImageCreateInfo m = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = f[k], .extent = {1, 8, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_LINEAR, .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT}; VkImage g; r = I(vkCreateImage)(d, &m, NULL, &g); if (r) { fprintf(stderr, "graphics: format %d in rows: %d\n", f[k], r); continue; } VkImageSubresource s = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0}; VkSubresourceLayout o; I(vkGetImageSubresourceLayout)(d, g, &s, &o); rows[k] = (uint32_t)o.rowPitch; I(vkDestroyImage)(d, g, NULL); }
+    fprintf(stderr, "graphics: rows of %u, %u, %u, %u bytes\n", rows[0], rows[1], rows[2], rows[3]); I(vkDestroyDevice)(d, NULL); I(vkDestroyInstance)(i, NULL); }
+uint32_t dm_venus_abilities(void *to) { return (uint32_t)vkr_get_capset(to, 0); }
+int dm_venus_context(uint32_t ctx, const char *name) { return vkr_renderer_create_context(ctx, VENUS, (uint32_t)strlen(name), name) ? 0 : -1; } void dm_venus_end(uint32_t ctx) { vkr_renderer_destroy_context(ctx); }
+int dm_venus_submit(uint32_t ctx, void *w, uint32_t n) { return vkr_renderer_submit_cmd(ctx, w, n) ? 0 : -1; }
+int dm_venus_fence(uint32_t ctx, uint32_t ring, uint64_t fence) { return vkr_renderer_submit_fence(ctx, VIRGL_RENDERER_FENCE_FLAG_MERGEABLE, ring, fence) ? 0 : -1; }
+int dm_venus_memory(uint32_t ctx, uint32_t id, uint64_t blob, uint64_t size, uint32_t flags, uint32_t *how) { enum virgl_resource_fd_type t; int n; struct virgl_resource_vulkan_info i; *how = VIRGL_RENDERER_MAP_CACHE_CACHED; if (!blob) return dm_mem_new(size); return vkr_renderer_create_resource(ctx, id, blob, size, flags, &t, &n, how, &i) && t == VIRGL_RESOURCE_FD_SHM ? n : -1; }
+int dm_venus_take(uint32_t ctx, uint32_t id, int n) { return vkr_renderer_import_resource(ctx, id, VIRGL_RESOURCE_FD_SHM, n, dm_mem_size(n)) ? 0 : -1; } void dm_venus_leave(uint32_t ctx, uint32_t id) { vkr_renderer_destroy_resource(ctx, id); }

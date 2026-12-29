@@ -19,6 +19,7 @@ typedef struct {
     const char *ports[2]; // sockets of the serial ports "ctl" and "snd"
     const char *serial; // a file for the kernel's messages
     DmPicture picture; void *me;
+    const char *vulkan; // a Vulkan driver, for drawing with the graphics chip, or NULL
     int stats; // seconds between figures on stderr, 0: none
 } DmConfig;
 /// NULL, or what went wrong.

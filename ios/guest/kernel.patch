@@ -154,3 +154,37 @@
  }
  
  unsigned long arm64_mm_context_get(struct mm_struct *mm)
+--- a/drivers/gpu/drm/virtio/virtgpu_ioctl.c
++++ b/drivers/gpu/drm/virtio/virtgpu_ioctl.c
+@@ -117,6 +117,9 @@
+ 	case VIRTGPU_PARAM_EXPLICIT_DEBUG_NAME:
+ 		value = vgdev->has_context_init ? 1 : 0;
+ 		break;
++	case 9: /* VIRTGPU_PARAM_BLOB_ALIGNMENT of later kernels: pages of an iPhone */
++		value = SZ_16K;
++		break;
+ 	default:
+ 		return -EINVAL;
+ 	}
+--- a/drivers/gpu/drm/virtio/virtgpu_vram.c
++++ b/drivers/gpu/drm/virtio/virtgpu_vram.c
+@@ -57,7 +57,7 @@
+ 		vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
+ 
+ 	/* Partial mappings of GEM buffers don't happen much in practice. */
+-	if (vm_size != vram->vram_node.size)
++	if (vm_size > vram->vram_node.size)
+ 		return -EINVAL;
+ 
+ 	ret = io_remap_pfn_range(vma, vma->vm_start,
+@@ -150,8 +150,8 @@
+ 		return -EINVAL;
+ 
+ 	spin_lock(&vgdev->host_visible_lock);
+-	ret = drm_mm_insert_node(&vgdev->host_visible_mm, &vram->vram_node,
+-				 bo->base.base.size);
++	ret = drm_mm_insert_node_generic(&vgdev->host_visible_mm, &vram->vram_node,
++				 ALIGN(bo->base.base.size, SZ_16K), SZ_16K, 0, DRM_MM_INSERT_BEST);
+ 	spin_unlock(&vgdev->host_visible_lock);
+ 
+ 	if (ret)

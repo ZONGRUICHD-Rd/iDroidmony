@@ -27,7 +27,7 @@
 #endif
 static HvMachine m; static HvCpu cpus[HV_MAX_CPUS]; static int ncpus; static HvGic *gic; static HvPl031 *rtc; static DmBlk *blk[12]; static int nblk; static DmConsole *con; static DmGpu *gpu; static FILE *serial; static volatile int over;
 
-static uint64_t tick(HvMachine *mm, HvCpu *c) { if (c->index) return hv_timer_update(gic, c); hv_dev_lock(mm); uint64_t t = hv_timer_update(gic, c); hv_pl031_tick(rtc); for (int i = 0; i < nblk; i++) dm_blk_poll(blk[i]); if (con) dm_console_poll(con); if (gpu) dm_gpu_poll(gpu); dm_net_poll(); hv_dev_unlock(mm); return t; }
+static uint64_t tick(HvMachine *mm, HvCpu *c) { if (c->index) return hv_timer_update(gic, c); hv_dev_lock(mm); uint64_t t = hv_timer_update(gic, c); hv_pl031_tick(rtc); for (int i = 0; i < nblk; i++) dm_blk_poll(blk[i]); if (con) dm_console_poll(con); dm_net_poll(); hv_dev_unlock(mm); return t; }
 static void put(void *me, uint8_t c) { (void)me; if (serial) { fputc(c, serial); if (c == '\n') fflush(serial); } }
 static const char *load(const char *path, uint64_t at, uint64_t end, uint64_t *size) { FILE *f = path ? fopen(path, "rb") : NULL; if (!f) return "a file of the machine is missing"; struct stat s; fstat(fileno(f), &s); *size = (uint64_t)s.st_size; const char *e = NULL; if (at + *size > end || fread(m.main_ram->host + (at - DM_RAM), 1, *size, f) != *size) e = "a file of the machine cannot be read"; fclose(f); return e; }
 
@@ -42,7 +42,7 @@ const char *dm_create(const DmConfig *c) {
     size_t tn; uint8_t *t = dm_tree(ncpus, DM_RAM, size, rd, rdn, words, &tn); uint64_t tree = end - (4u << 20); memcpy(m.main_ram->host + (tree - DM_RAM), t, tn); free(t);
     gic = hv_gicv3_create(&m, DM_GICD, DM_GICR); HvGicIts *its = hv_gicv3_its_create(&m, gic, DM_ITS); (void)its; HvPl011 *u = hv_pl011_create(&m, gic, DM_UART, DM_IRQ_UART); u->output = put; rtc = hv_pl031_create(&m, gic, DM_RTC, DM_IRQ_RTC);
     HvPcie *bus = hv_pcie_create(&m, gic, DM_ECAM, 0x100000, DM_MMIO, DM_MMIO_SIZE, DM_IRQ_PCI); hv_pcie_add_high_mmio(bus, DM_HIGH, DM_HIGH_SIZE);
-    for (int i = 0; i < c->disks; i++) if (!(blk[nblk++] = dm_blk(&m, bus, &c->disk[i]))) return "a disk of the machine cannot be opened"; if (!(gpu = dm_gpu(&m, bus, c->width, c->height, c->picture, c->me))) return "no display";
+    for (int i = 0; i < c->disks; i++) if (!(blk[nblk++] = dm_blk(&m, bus, &c->disk[i]))) return "a disk of the machine cannot be opened"; if (!(gpu = dm_gpu(&m, bus, c->width, c->height, c->picture, c->me, c->vulkan))) return "no display";
     static const char *const names[2] = {"moe.n4tsu.droidmony.ctl", "moe.n4tsu.droidmony.snd"}; if (c->ports[0] && !(con = dm_console(&m, bus, names, c->ports))) return "no connection to the machine"; dm_rng(&m, bus); static const uint8_t mac[6] = {0x52, 0x54, 0, 0x12, 0x34, 0x56}; dm_net_attach(&m, hv_virtio_net_create(&m, bus, mac));
     m.tick = tick; for (int i = 0; i < ncpus; i++) { HvCpu *p = &cpus[i]; hv_cpu_reset_index(p, &m, (uint32_t)i); p->mpidr = 0x80000000ull | (uint32_t)i; p->off = i > 0; if (!i) p->pc = image, p->x[0] = tree; } return NULL;
 }

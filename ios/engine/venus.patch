@@ -1,0 +1,294 @@
+--- a/src/venus/dm_mem.h
++++ a/src/venus/dm_mem.h
+@@ -0,0 +1,8 @@
++/* The memory that the guest and the graphics chip share: this process' own, by number (ios/engine/venus.c of Droidmony). */
++#pragma once
++#include <stddef.h>
++int dm_mem_new(size_t size);
++void *dm_mem_at(int n);
++size_t dm_mem_size(int n);
++int dm_mem_again(int n);
++void dm_mem_done(int n);
+--- a/src/venus/vkr_context.c
++++ a/src/venus/vkr_context.c
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include "dm_mem.h"
+ #include "vkr_context.h"
+ 
+ #include <sys/mman.h>
+@@ -190,7 +191,7 @@
+ {
+    struct vkr_resource *res = entry->data;
+    if (res->fd_type == VIRGL_RESOURCE_FD_SHM)
+-      munmap(res->u.data, res->size);
++      dm_mem_done(res->mem);
+    else if (res->u.fd >= 0)
+       close(res->u.fd);
+    free(res);
+@@ -238,8 +239,7 @@
+    res->fd_type = fd_type;
+    res->size = blob_size;
+ 
+-   /* fd and mmap_ptr cannot be valid at the same time, but allowed to be -1 and NULL */
+-   assert(fd < 0 || !mmap_ptr);
++   res->mem = fd;
+    if (mmap_ptr)
+       res->u.data = mmap_ptr;
+    else
+@@ -261,13 +261,13 @@
+ {
+    assert(!vkr_context_get_resource(ctx, res_id));
+ 
+-   void *mmap_ptr = mmap(NULL, blob_size, PROT_WRITE | PROT_READ, MAP_SHARED, fd, 0);
+-   if (mmap_ptr == MAP_FAILED)
++   if (blob_size > dm_mem_size(fd))
+       return false;
+ 
+    if (!vkr_context_import_resource_internal(ctx, res_id, blob_size,
+-                                             VIRGL_RESOURCE_FD_SHM, -1, mmap_ptr)) {
+-      munmap(mmap_ptr, blob_size);
++                                             VIRGL_RESOURCE_FD_SHM, dm_mem_again(fd),
++                                             dm_mem_at(fd))) {
++      dm_mem_done(fd);
+       return false;
+    }
+ 
+@@ -288,22 +288,16 @@
+    const size_t page_size = getpagesize();
+    const uint64_t alloc_size = (blob_size + page_size - 1) & ~(page_size - 1);
+ 
+-   int fd = os_create_anonymous_file(alloc_size, "vkr-shmem");
++   int fd = dm_mem_new(alloc_size);
+    if (fd < 0)
+       return false;
+ 
+-   void *mmap_ptr = mmap(NULL, alloc_size, PROT_WRITE | PROT_READ, MAP_SHARED, fd, 0);
+-   if (mmap_ptr == MAP_FAILED) {
+-      close(fd);
+-      return false;
+-   }
+-
+    if (!vkr_context_import_resource_internal(ctx, res_id, alloc_size,
+-                                             VIRGL_RESOURCE_FD_SHM, -1, mmap_ptr)) {
+-      munmap(mmap_ptr, alloc_size);
+-      close(fd);
++                                             VIRGL_RESOURCE_FD_SHM, fd, dm_mem_at(fd))) {
++      dm_mem_done(fd);
+       return false;
+    }
++   dm_mem_again(fd);
+ 
+    *out_blob = (struct virgl_context_blob){
+       .type = VIRGL_RESOURCE_FD_SHM,
+@@ -337,7 +331,7 @@
+     * - vkGetMemoryFdPropertiesKHR for dma_buf fd properties query
+     */
+    int res_fd = -1;
+-   if (mem->might_export) {
++   if (mem->might_export && blob.type != VIRGL_RESOURCE_FD_SHM) {
+       res_fd = os_dupfd_cloexec(blob.u.fd);
+       if (res_fd < 0) {
+          close(blob.u.fd);
+@@ -345,6 +339,15 @@
+       }
+    }
+ 
++   if (blob.type == VIRGL_RESOURCE_FD_SHM) {
++      if (!vkr_context_import_resource_from_shm(ctx, res_id, blob_size, blob.u.fd)) {
++         dm_mem_done(blob.u.fd);
++         return false;
++      }
++      *out_blob = blob;
++      return true;
++   }
++
+    if (!vkr_context_import_resource_internal(ctx, res_id, blob_size, blob.type, res_fd,
+                                              NULL)) {
+       if (res_fd >= 0)
+--- a/src/venus/vkr_context.h
++++ a/src/venus/vkr_context.h
+@@ -31,6 +31,9 @@
+       uint8_t *data;
+    } u;
+ 
++   /* shm: the memory's number (dm_mem.h) */
++   int mem;
++
+    size_t size;
+ };
+ 
+--- a/src/venus/vkr_device_memory.c
++++ a/src/venus/vkr_device_memory.c
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include "dm_mem.h"
+ #include "vkr_device_memory.h"
+ 
+ #include <math.h>
+@@ -257,18 +258,12 @@
+    if (!shm)
+       return NULL;
+ 
+-   shm->fd = os_create_anonymous_file(aligned_size, "vkr-host-mem");
++   shm->fd = dm_mem_new(aligned_size);
+    if (shm->fd < 0) {
+       free(shm);
+       return NULL;
+    }
+-
+-   shm->ptr = mmap(NULL, aligned_size, PROT_READ | PROT_WRITE, MAP_SHARED, shm->fd, 0);
+-   if (shm->ptr == MAP_FAILED) {
+-      close(shm->fd);
+-      free(shm);
+-      return NULL;
+-   }
++   shm->ptr = dm_mem_at(shm->fd);
+ 
+    shm->size = aligned_size;
+    return shm;
+@@ -280,8 +275,7 @@
+    if (!shm)
+       return;
+ 
+-   munmap(shm->ptr, shm->size);
+-   close(shm->fd);
++   dm_mem_done(shm->fd);
+    free(shm);
+ }
+ 
+@@ -304,16 +298,39 @@
+    /* translate VkImportMemoryResourceInfoMESA into VkImportMemoryFdInfoKHR in place */
+    VkImportMemoryFdInfoKHR local_import_info = { .fd = -1 };
+    VkImportMemoryResourceInfoMESA *res_info = NULL;
++   struct vkr_shm *shm = NULL;
++   VkImportMemoryHostPointerInfoEXT local_host_import;
+    VkBaseInStructure *prev_of_res_info = vkr_find_prev_struct(
+       alloc_info, VK_STRUCTURE_TYPE_IMPORT_MEMORY_RESOURCE_INFO_MESA);
+    if (prev_of_res_info) {
+       res_info = (VkImportMemoryResourceInfoMESA *)prev_of_res_info->pNext;
+-      if (!vkr_get_fd_info_from_resource_info(ctx, res_info, &local_import_info)) {
++      struct vkr_resource *res = vkr_context_get_resource(ctx, res_info->resourceId);
++      if (res && res->fd_type == VIRGL_RESOURCE_FD_SHM) {
++         /* The memory of another context or none: it is host memory here, too. */
++         shm = calloc(1, sizeof(*shm));
++         if (!shm) {
++            args->ret = VK_ERROR_OUT_OF_HOST_MEMORY;
++            return;
++         }
++         shm->fd = dm_mem_again(res->mem);
++         shm->ptr = dm_mem_at(shm->fd);
++         shm->size = dm_mem_size(shm->fd);
++         prev_of_res_info->pNext = res_info->pNext;
++         local_host_import = (VkImportMemoryHostPointerInfoEXT){
++            .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT,
++            .pNext = alloc_info->pNext,
++            .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
++            .pHostPointer = shm->ptr,
++         };
++         alloc_info->pNext = &local_host_import;
++         alloc_info->allocationSize = shm->size;
++      } else if (!vkr_get_fd_info_from_resource_info(ctx, res_info, &local_import_info)) {
+          args->ret = VK_ERROR_INVALID_EXTERNAL_HANDLE;
+          return;
+       }
+ 
+-      prev_of_res_info->pNext = (const struct VkBaseInStructure *)&local_import_info;
++      if (!shm)
++         prev_of_res_info->pNext = (const struct VkBaseInStructure *)&local_import_info;
+    }
+ 
+    VkExportMemoryAllocateInfo *export_info =
+@@ -338,9 +355,7 @@
+    uint32_t valid_fd_types = 0;
+    int udmabuf_fd = -1;
+    void *gbm_bo = NULL;
+-   struct vkr_shm *shm = NULL;
+    VkExportMemoryAllocateInfo local_export_info;
+-   VkImportMemoryHostPointerInfoEXT local_host_import;
+ 
+    /* Importing host memory is the only way this host can hand memory out as an
+     * fd, so it has to cover everything the guest may want an fd for: host
+@@ -476,6 +491,17 @@
+       }
+    }
+ 
++   if (shm && res_info) {
++      if (export_info) {
++         VkBaseInStructure *prev = vkr_find_prev_struct(
++            alloc_info, VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO);
++         if (prev)
++            prev->pNext = export_info->pNext;
++         export_info = NULL;
++      }
++      valid_fd_types = 1 << VIRGL_RESOURCE_FD_SHM;
++   }
++
+    if (export_info) {
+       if (export_info->handleTypes & VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT)
+          valid_fd_types |= 1 << VIRGL_RESOURCE_FD_OPAQUE;
+@@ -564,6 +590,24 @@
+       return;
+    }
+ 
++   if (res->fd_type == VIRGL_RESOURCE_FD_SHM) {
++      VkMemoryHostPointerPropertiesEXT host_props = {
++         .sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT,
++      };
++      args->ret = dev->GetMemoryHostPointerPropertiesEXT(
++         dev->base.handle.device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, res->u.data,
++         &host_props);
++      if (args->ret != VK_SUCCESS)
++         return;
++      args->pMemoryResourceProperties->memoryTypeBits = host_props.memoryTypeBits;
++      VkMemoryResourceAllocationSizePropertiesMESA *size_props =
++         vkr_find_struct(args->pMemoryResourceProperties->pNext,
++                         VK_STRUCTURE_TYPE_MEMORY_RESOURCE_ALLOCATION_SIZE_PROPERTIES_MESA);
++      if (size_props)
++         size_props->allocationSize = res->size;
++      return;
++   }
++
+    if (res->fd_type != VIRGL_RESOURCE_FD_DMABUF) {
+       args->ret = VK_ERROR_INVALID_EXTERNAL_HANDLE;
+       return;
+@@ -656,7 +700,7 @@
+       mem->exported = true;
+       *out_blob = (struct virgl_context_blob){
+          .type = VIRGL_RESOURCE_FD_SHM,
+-         .u.fd = os_dupfd_cloexec(mem->shm->fd),
++         .u.fd = dm_mem_again(mem->shm->fd),
+          .map_info = map_info,
+       };
+       return out_blob->u.fd >= 0;
+--- a/src/venus/vkr_physical_device.c
++++ a/src/venus/vkr_physical_device.c
+@@ -276,6 +276,13 @@
+    for (uint32_t i = 0; i < count; i++) {
+       VkExtensionProperties *props = &exts[i];
+ 
++      /* The memory shared with the guest is this process' own (dm_mem.h), whatever the host
++       * could do with files. */
++      if (strstr(props->extensionName, "_fd") || strstr(props->extensionName, "dma_buf") ||
++          !strcmp(props->extensionName, "VK_EXT_image_drm_format_modifier") ||
++          !strcmp(props->extensionName, "VK_EXT_queue_family_foreign"))
++         continue;
++
+       if (!strcmp(props->extensionName, "VK_KHR_external_memory_fd"))
+          physical_dev->KHR_external_memory_fd = true;
+       else if (!strcmp(props->extensionName, "VK_EXT_external_memory_dma_buf"))
+--- a/src/venus/vkr_renderer.c
++++ a/src/venus/vkr_renderer.c
+@@ -226,7 +226,7 @@
+    TRACE_FUNC();
+ 
+    assert(res_id);
+-   assert(fd_type == VIRGL_RESOURCE_FD_DMABUF || fd_type == VIRGL_RESOURCE_FD_OPAQUE);
++   assert(fd_type == VIRGL_RESOURCE_FD_SHM);
+    assert(fd >= 0);
+    assert(size);
+ 

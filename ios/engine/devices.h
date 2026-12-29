@@ -5,7 +5,7 @@
 #include "board.h"
 typedef struct DmBlk DmBlk; DmBlk *dm_blk(HvMachine *, HvPcie *, const DmDisk *); void dm_blk_poll(DmBlk *); void dm_blk_sync(DmBlk *);
 typedef struct DmConsole DmConsole; DmConsole *dm_console(HvMachine *, HvPcie *, const char *const names[2], const char *const paths[2]); void dm_console_poll(DmConsole *);
-typedef struct DmGpu DmGpu; DmGpu *dm_gpu(HvMachine *, HvPcie *, uint32_t w, uint32_t h, DmPicture, void *me); void dm_gpu_poll(DmGpu *);
+typedef struct DmGpu DmGpu; DmGpu *dm_gpu(HvMachine *, HvPcie *, uint32_t w, uint32_t h, DmPicture, void *me, const char *vulkan);
 void dm_rng(HvMachine *, HvPcie *);
 uint8_t *dm_tree(int cpus, uint64_t ram, uint64_t size, uint64_t initrd, uint64_t initrd_size, const char *words, size_t *len);
 /// The machine's memory as the board lays it out
