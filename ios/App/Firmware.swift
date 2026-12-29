@@ -103,7 +103,7 @@ enum Firmware {
         func give(_ b: Data) throws { // b lies at `pos`
             var b = b; while !b.isEmpty, let w = plan?.first { if pos + Int64(b.count) <= w.at { pos += Int64(b.count); return }; if pos < w.at { b = b.dropFirst(Int(w.at - pos)); pos = w.at }
                 let mine = wanted.contains(w.name), n = Int(min(Int64(b.count), w.at + w.size - pos)), c = b.prefix(n)
-                if mine { if out == nil { let u = dir.appendingPathComponent(w.name + ".part"); FileManager.default.createFile(atPath: u.path, contents: nil); out = try FileHandle(forWritingTo: u); try out!.truncate(atOffset: UInt64(w.size)); sum = SHA256() }; sum.update(data: c); try out!.write(contentsOf: c) }
+                if mine { if out == nil { let u = dir.appendingPathComponent(w.name + ".part"); FileManager.default.createFile(atPath: u.path, contents: nil); out = try FileHandle(forWritingTo: u); try out!.truncate(atOffset: UInt64(w.size)); try out!.seek(toOffset: 0); sum = SHA256() }; sum.update(data: c); try out!.write(contentsOf: c) }
                 b = b.dropFirst(n); pos += Int64(n); if pos == w.at + w.size { if mine { try out!.close(); out = nil; guard Data(sum.finalize()) == w.sha else { throw Trouble(t("\(w.name) arrived damaged.", "\(w.name)已损坏。")) }; let a = dir.appendingPathComponent(w.name + ".part"), to = dir.appendingPathComponent(w.name + ".img"); try? FileManager.default.removeItem(at: to); try FileManager.default.moveItem(at: a, to: to); got.insert(w.name) }; plan!.removeFirst() } } }
         defer { try? out?.close() }
         try s.parts(p.at, p.at + p.packed) { d in

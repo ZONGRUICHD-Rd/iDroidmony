@@ -93,7 +93,8 @@ final class Machine: ObservableObject {
         case "error": set(.failed(w.dropFirst().joined(separator: " ")))
         case "R": guard w.count == 3 else { return }; lock.lock(); let f = waiting.removeValue(forKey: w[1]); lock.unlock(); f?(w[2].replacingOccurrences(of: "\\\\", with: "\u{1}").replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\u{1}", with: "\\"))
         default: break } }
-    func say(_ l: String) { ctl?.send(Data((l + "\n").utf8)) }
+    private let out = DispatchQueue(label: "orders", qos: .userInteractive) // the machine may be slow to listen
+    func say(_ l: String) { guard let c = ctl else { return }; out.async { c.send(Data((l + "\n").utf8)) } }
     /// Runs a command: in HarmonyOS, or beside it with the tools of the virtual machine.
     func run(_ c: String, inside: Bool, _ done: @escaping (String) -> Void) { lock.lock(); n += 1; let id = "\(n)"; waiting[id] = done; lock.unlock(); say("\(inside ? "C" : "X") \(id) " + c.replacingOccurrences(of: "\n", with: "; ")) }
     func finger(_ s: Int, _ p: CGPoint?) { if let p { say("T \(s) \(max(0, min(width - 1, Int(p.x)))) \(max(0, min(height - 1, Int(p.y))))") } else { say("U \(s)") } }
@@ -102,5 +103,5 @@ final class Machine: ObservableObject {
     /// The machine's clock stands still while iOS lets the app sleep.
     func tellTime() { say("N \(Int64(Date().timeIntervalSince1970 * 1000))") }
     func tellBattery() { let (l, s) = Machine.battery(); say("B \(l) \(s)") }
-    func off() { say("OFF") }; func pull() { say("H") }
+    func off() { say("OFF") }; func pull() { say("H"); DispatchQueue.main.asyncAfter(deadline: .now() + 15) { Files.remove(Files.flag); exit(0) } } // if it does not even do that
 }

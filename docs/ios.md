@@ -14,12 +14,12 @@ iPhone ─ Droidmony.app (Swift) ─ QEMU ─ Linux 6.12 ─ host (ios/guest/hos
 @MEASURED@
 
 * **The processor is emulated.** Without JIT, which iOS allows only while a debugger is attached, QEMU interprets HarmonyOS' instructions (UTM calls this engine "SE"). That is many times slower than the Android version. Before iOS 26, if JIT is on, the app takes the faster engine by itself.
-* **The first start is by far the longest**, since HarmonyOS installs its own apps then. By default about 90 of them (assistant, health, games and others) are left out; Settings › Install all of HarmonyOS' apps brings them back for a fresh start.
+* **The first start is by far the longest**, since HarmonyOS installs its own apps then. By default half of the 200 (camera, phone, messages, AppGallery, assistant, health, games and others) are left out, most of which could not work here; Settings › Install all of HarmonyOS' apps brings them back for a fresh start.
 * **Time runs slower inside.** HarmonyOS ends services that do not answer in time, and on a slow machine it would do so for ever. The machine's clocks therefore run at a half to a twelfth of the real time, by how fast the processor is; animations are slower to the same degree, but the date, the time of day and sound are not. It can be changed in the settings.
 * **Memory.** iOS ends apps that take too much. If less than about 2.7 GB may be used, the machine's memory is put into a file, which is slower. The `increased-memory-limit` entitlement is asked for in the IPA; whether it is granted depends on how the app is signed.
 * **Graphics are drawn by the processor** (Mesa's lavapipe), since the phone's GPU cannot be reached from the machine.
 * **Not there:** camera, microphone, video decoding, SIM, the desktop firmware, several containers, HAP installation from the app.
-* Only the firmware of the Pura 70 Pro+ is known to the app. It needs about 13 GB for it, and more for HarmonyOS' data.
+* Only the firmware of the Pura 70 Pro+ is known to the app. It takes about 8.5 GB, and HarmonyOS' data comes on top.
 
 ## Installing
 
