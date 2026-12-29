@@ -11,10 +11,10 @@ def pieces():
             d = subprocess.run(['curl', '-sS', '-m', '180', '-r', f'{a}-{b - 1}', U], capture_output=True).stdout
             if len(d) == b - a: return d
         raise SystemExit('no more of the firmware at %d' % a)
-    with c.ThreadPoolExecutor(8) as x:
+    with c.ThreadPoolExecutor(5) as x:
         q = []; a = AT
         while a < END or q:
-            while a < END and len(q) < 10: q.append(x.submit(get, a)); a += P
+            while a < END and len(q) < 5: q.append(x.submit(get, a)); a += P
             yield z.decompress(q.pop(0).result())
             if z.eof: break
 buf = b''; it = pieces()
