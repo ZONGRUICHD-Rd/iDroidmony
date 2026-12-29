@@ -19,7 +19,7 @@ iPhone ─ Droidmony.app (Swift) ─ QEMU ─ Linux 6.12 ─ host (ios/guest/hos
 * **Memory.** iOS ends apps that take too much. If less than about 2.7 GB may be used, the machine's memory is put into a file, which is slower. The `increased-memory-limit` entitlement is asked for in the IPA; whether it is granted depends on how the app is signed.
 * **Graphics are drawn by the processor** (Mesa's lavapipe), since the phone's GPU cannot be reached from the machine.
 * **Not there:** camera, microphone, video decoding, SIM, the desktop firmware, several containers, HAP installation from the app.
-* Only the firmware of the Pura 70 Pro+ is known to the app. It takes about 8.5 GB, and HarmonyOS' data comes on top.
+* Only the firmware of the Pura 70 Pro+ is known to the app. It takes about 8 GB; the app asks for 9.5 GB, with room for HarmonyOS' data.
 
 ## Installing
 

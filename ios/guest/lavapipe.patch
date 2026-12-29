@@ -1,18 +1,42 @@
 --- a/src/gallium/frontends/lavapipe/lvp_image.c
 +++ b/src/gallium/frontends/lavapipe/lvp_image.c
-@@ -124,11 +124,15 @@
-       if (pCreateInfo->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
-          template.bind |= PIPE_BIND_DEPTH_STENCIL;
- 
-+      /* HarmonyOS reads what it draws to as an input attachment, of images
-+       * that it has not made for it. */
-       if (pCreateInfo->usage & (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-+                                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                                 VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT))
-          template.bind |= PIPE_BIND_SAMPLER_VIEW;
- 
-       if (pCreateInfo->usage & (VK_IMAGE_USAGE_STORAGE_BIT |
-+                                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+@@ -133,6 +133,10 @@
                                  VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT))
           template.bind |= PIPE_BIND_SHADER_IMAGE;
+ 
++      /* HarmonyOS samples and reads as input attachments images that it has
++       * not made for that; other drivers do not mind. */
++      template.bind |= PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_SHADER_IMAGE;
++
+       if (pCreateInfo->flags & VK_IMAGE_CREATE_SPARSE_BINDING_BIT)
+          template.flags |= PIPE_RESOURCE_FLAG_SPARSE;
+ 
+--- a/src/gallium/frontends/lavapipe/lvp_descriptor_set.c
++++ b/src/gallium/frontends/lavapipe/lvp_descriptor_set.c
+@@ -516,7 +516,7 @@
+             VK_FROM_HANDLE(lvp_image_view, iview,
+                             write->pImageInfo[j].imageView);
+             struct lvp_image_sampler_descriptor *desc = (struct lvp_image_sampler_descriptor *)(descs + j * bind_layout->stride);
+-            if (iview) {
++            if (iview && iview->planes[0].texture_handle) {
+                unsigned plane_count = iview->plane_count;
+ 
+                for (unsigned p = 0; p < plane_count; p++) {
+@@ -546,7 +546,7 @@
+             VK_FROM_HANDLE(lvp_image_view, iview,
+                             write->pImageInfo[j].imageView);
+             struct lp_image_descriptor *desc = (struct lp_image_descriptor *)(descs + j * bind_layout->stride);
+-            if (iview) {
++            if (iview && iview->planes[0].texture_handle) {
+                unsigned plane_count = iview->plane_count;
+ 
+                for (unsigned p = 0; p < plane_count; p++) {
+@@ -565,7 +565,7 @@
+             VK_FROM_HANDLE(lvp_image_view, iview,
+                             write->pImageInfo[j].imageView);
+             struct lp_image_descriptor *desc = (struct lp_image_descriptor *)(descs + j * bind_layout->stride);
+-            if (iview) {
++            if (iview && iview->planes[0].image_handle) {
+                unsigned plane_count = iview->plane_count;
+ 
+                for (unsigned p = 0; p < plane_count; p++) {

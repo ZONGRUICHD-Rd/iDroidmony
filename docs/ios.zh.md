@@ -19,7 +19,7 @@ iPhone ─ Droidmony.app (Swift) ─ QEMU ─ Linux 6.12 ─ host (ios/guest/hos
 * **内存。** 占用过多内存的应用会被 iOS 结束。可用内存不足约 2.7 GB 时，虚拟机的内存会放进文件，速度更慢。IPA 中申请了 `increased-memory-limit` 权限，是否生效取决于签名方式。
 * **画面由处理器绘制**（Mesa 的 lavapipe），虚拟机用不到手机的 GPU。
 * **没有的功能：** 相机、麦克风、视频解码、SIM 卡、电脑版固件、多个容器、在应用里安装 HAP。
-* 只支持 Pura 70 Pro+ 的固件，约占 8.5 GB，HarmonyOS 的数据另算。
+* 只支持 Pura 70 Pro+ 的固件，约占 8 GB；应用要求 9.5 GB 可用空间，其中包括 HarmonyOS 的数据。
 
 ## 安装
 
