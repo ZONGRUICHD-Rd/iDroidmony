@@ -20,6 +20,8 @@ static sigjmp_buf back; static volatile sig_atomic_t trying; static struct sigac
 static void missed(int n, siginfo_t *i, void *u) { (void)i, (void)u; if (trying) siglongjmp(back, n); signal(n, SIG_DFL); raise(n); }
 static void careful(int on) { struct sigaction a = {.sa_flags = SA_SIGINFO, .sa_sigaction = missed}; for (int k = 0; k < 4; k++) if (on) sigaction(bad[k], &a, &was[k]); else sigaction(bad[k], &was[k], NULL); trying = on; }
 #if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
+/// iOS 26 and later (Darwin 25). Not __builtin_available: a program built with an older SDK (Xcode 16) is told a smaller number there, and the engine never asked.
+static int guarded(void) { char s[32] = {0}; size_t n = sizeof s - 1; return !sysctlbyname("kern.osrelease", s, &n, NULL, 0) && atoi(s) >= 25; }
 static uint64_t ask(uint64_t at, uint64_t n) { register uint64_t x0 __asm__("x0") = at; register uint64_t x1 __asm__("x1") = n; __asm__ volatile("brk #0x69" : "+r"(x0) : "r"(x1) : "memory", "cc"); return x0; }
 static uint64_t ask_universal(uint64_t what, uint64_t at, uint64_t n) { register uint64_t x0 __asm__("x0") = at; register uint64_t x1 __asm__("x1") = n; register uint64_t x16 __asm__("x16") = what; __asm__ volatile("brk #0xf00d" : "+r"(x0) : "r"(x1), "r"(x16) : "memory", "cc"); return x0; }
 /// From iOS 26 on a debugger has to make the memory ready at this moment. The words for that: "brk #0x69" with the place and the size, as UTM's QEMU asks (answered by our ios/App/jit.js, which leaves then), and "brk #0xf00d"
@@ -36,7 +38,7 @@ const char *dm_jit(size_t n, void **rx, void **rw) {
     kern_return_t k = vm_remap(mach_task_self(), &x, n, 0, VM_FLAGS_ANYWHERE, mach_task_self(), (vm_address_t)w, FALSE, &a, &b, VM_INHERIT_NONE); if (k) { snprintf(no, sizeof no, "JIT: vm_remap: %s", mach_error_string(k)); munmap(w, n); return no; }
     if (mprotect((void *)x, n, PROT_READ | PROT_EXEC)) { snprintf(no, sizeof no, "JIT: mprotect: %s", strerror(errno)); munmap((void *)x, n); munmap(w, n); return no; }
 #if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
-    if (__builtin_available(iOS 26, *)) { int n0 = sigsetjmp(back, 1); if (!n0) { careful(1); prepare(x, n); } else fprintf(stderr, "JIT: nobody has answered: signal %d\n", n0); careful(0); }
+    if (guarded()) { int n0 = sigsetjmp(back, 1); if (!n0) { careful(1); prepare(x, n); } else fprintf(stderr, "JIT: nobody has answered: signal %d\n", n0); careful(0); }
 #endif
     if (mprotect(w, n, PROT_READ | PROT_WRITE)) { snprintf(no, sizeof no, "JIT: mprotect: %s", strerror(errno)); return no; }
     *(uint32_t *)w = 0x528d6000; ((uint32_t *)w)[1] = 0xd65f03c0; sys_icache_invalidate((void *)x, 8); // mov w0, #0x6b00; ret

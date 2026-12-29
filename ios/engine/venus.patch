@@ -335,7 +335,7 @@
        else if (!strcmp(props->extensionName, "VK_EXT_external_memory_dma_buf"))
 --- a/src/venus/vkr_pipeline.c
 +++ a/src/venus/vkr_pipeline.c
-@@ -7,6 +7,44 @@
+@@ -7,6 +7,82 @@
  
  #include "vkr_pipeline_gen.h"
  
@@ -377,10 +377,56 @@
 +   return k;
 +}
 +
++/* HarmonyOS' shaders write "ArrayStride 0" at types that are not laid out in memory by it. Mesa takes no
++ * such shader (KosmicKrisp and lavapipe answer VK_ERROR_UNKNOWN), and it says nothing: those words go. */
++static void
++tidy_code(const VkShaderModuleCreateInfo *info)
++{
++   VkShaderModuleCreateInfo *i = (VkShaderModuleCreateInfo *)info;
++   uint32_t *w = (uint32_t *)i->pCode;
++   const size_t n = i->codeSize / 4;
++   if (!w || n < 5 || w[0] != 0x07230203)
++      return;
++
++   size_t to = 5;
++   for (size_t at = 5; at < n;) {
++      const uint32_t len = w[at] >> 16;
++      if (!len || len > n - at)
++         return; /* not to be understood: it stays as it is */
++      at += len;
++   }
++   for (size_t at = 5; at < n;) {
++      const uint32_t len = w[at] >> 16, op = w[at] & 0xffff;
++      if (!(op == 71 /* OpDecorate */ && len == 4 && w[at + 2] == 6 /* ArrayStride */ && !w[at + 3])) {
++         memmove(w + to, w + at, len * 4);
++         to += len;
++      }
++      at += len;
++   }
++   i->codeSize = to * 4;
++}
++
++static void
++tidy_stage(const VkPipelineShaderStageCreateInfo *stage)
++{
++   const VkShaderModuleCreateInfo *i =
++      vkr_find_struct(stage->pNext, VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
++   if (i && i->codeSize % 4 == 0)
++      tidy_code(i);
++}
++
  static void
  vkr_dispatch_vkCreateShaderModule(struct vn_dispatch_context *dispatch,
                                    struct vn_command_vkCreateShaderModule *args)
-@@ -114,7 +152,25 @@
+@@ -41,6 +117,7 @@
+       return;
+    }
+ 
++   tidy_code(args->pCreateInfo);
+    vkr_shader_module_create_and_add(dispatch->data, args);
+ }
+ 
+@@ -114,7 +191,28 @@
     struct vkr_device *dev = vkr_device_from_handle(args->device);
     struct object_array arr;
  
@@ -397,6 +443,9 @@
 +      tale[k].stages = args->pCreateInfos[i].stageCount;
 +      tale[k].flags = args->pCreateInfos[i].flags;
 +   }
++   for (uint32_t i = 0; i < args->createInfoCount; i++)
++      for (uint32_t j = 0; j < args->pCreateInfos[i].stageCount; j++)
++         tidy_stage(&args->pCreateInfos[i].pStages[j]);
 +
 +   const VkResult ret = vkr_graphics_pipeline_create_array(ctx, args, &arr);
 +   for (uint32_t i = 0; i < n; i++)
@@ -407,7 +456,7 @@
        return;
  
     vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
-@@ -129,7 +185,20 @@
+@@ -129,7 +227,22 @@
     struct vkr_device *dev = vkr_device_from_handle(args->device);
     struct object_array arr;
  
@@ -419,6 +468,8 @@
 +      const uint32_t k = tell(ctx, ids[i], 0, 0);
 +      tale[k].flags = args->pCreateInfos[i].flags;
 +   }
++   for (uint32_t i = 0; i < args->createInfoCount; i++)
++      tidy_stage(&args->pCreateInfos[i].stage);
 +
 +   const VkResult ret = vkr_compute_pipeline_create_array(ctx, args, &arr);
 +   for (uint32_t i = 0; i < n; i++)
@@ -429,7 +480,7 @@
        return;
  
     vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
-@@ -139,6 +208,8 @@
+@@ -139,6 +252,8 @@
  vkr_dispatch_vkDestroyPipeline(struct vn_dispatch_context *dispatch,
                                 struct vn_command_vkDestroyPipeline *args)
  {

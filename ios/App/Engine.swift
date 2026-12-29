@@ -6,13 +6,15 @@ enum Engine {
     /// CS_DEBUGGED: a debugger (StikDebug, SideStore...) has allowed this app to make programs of its own. Only then can the engine run the machine's program nearly as it is; without it, QEMU strings
     /// ready pieces together (UTM's "TCTI"), which is far too slow.
     /// From iOS 26 on the debugger also has to prepare the memory for it. The engine asks for that when it starts (dm_jit in ios/engine/apple.c, answered by our script for StikDebug, jit.js), but only while the debugger is there.
-    static var jit: Bool { if UserDefaults.standard.bool(forKey: "jitAnyway") { return has(.jit) }; var f: UInt32 = 0; guard has(.jit), csops(getpid(), 0, &f, 4) == 0, f & 0x10000000 != 0 else { return false }; if #available(iOS 26, *) { return traced }; return true }
+    static var jit: Bool { if UserDefaults.standard.bool(forKey: "jitAnyway") { return has(.jit) }; var f: UInt32 = 0; guard has(.jit), csops(getpid(), 0, &f, 4) == 0, f & 0x10000000 != 0 else { return false }; return !guarded || traced }
+    /// iOS 26 and later (Darwin 25). Not #available: an app built with an older SDK (Xcode 16) is told a smaller number there.
+    private static let guarded: Bool = { var s = [CChar](repeating: 0, count: 32), n = 31; return sysctlbyname("kern.osrelease", &s, &n, nil, 0) == 0 && atoi(s) >= 25 }()
     /// Whether a debugger is attached at this moment.
     private static var traced: Bool { var i = kinfo_proc(), n = MemoryLayout<kinfo_proc>.stride, m: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]; return sysctl(&m, 4, &i, &n, nil, 0) == 0 && i.kp_proc.p_flag & P_TRACED != 0 }
     /// Has StikDebug (https://github.com/StikDebug/StikDebug) start this app again with JIT; from iOS 26 on with the script jit.js, which goes along in the link.
     static var ask: URL? {
         var c = URLComponents(); c.scheme = "stikjit"; c.host = "enable-jit"; c.queryItems = [URLQueryItem(name: "bundle-id", value: Bundle.main.bundleIdentifier ?? "")]
-        if #available(iOS 26, *) { guard let u = Bundle.main.url(forResource: "jit", withExtension: "js"), let d = try? Data(contentsOf: u) else { return nil }; c.queryItems?.append(URLQueryItem(name: "script-data", value: d.base64EncodedString())); c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B") }
+        if guarded { guard let u = Bundle.main.url(forResource: "jit", withExtension: "js"), let d = try? Data(contentsOf: u) else { return nil }; c.queryItems?.append(URLQueryItem(name: "script-data", value: d.base64EncodedString())); c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B") }
         return c.url }
     static let helper = URL(string: "https://github.com/StikDebug/StikDebug#how-to-enable-jit")!
     static func binary(_ k: Kind) -> URL { let n = k == .jit ? "machine" : "qemu-aarch64-softmmu"; return Bundle.main.bundleURL.appendingPathComponent("Frameworks/\(n).framework/\(n)") }
@@ -31,7 +33,7 @@ enum Engine {
         init() throws { guard let h = dlopen(Engine.binary(.jit).path, RTLD_NOW | RTLD_LOCAL) else { throw Trouble(String(cString: dlerror())) }; func f(_ n: String) throws -> UnsafeMutableRawPointer { guard let p = dlsym(h, n) else { throw Trouble(n) }; return p }
             create = unsafeBitCast(try f("dm_create"), to: (@convention(c) (UnsafePointer<DmConfig>?) -> UnsafePointer<CChar>?).self); run = unsafeBitCast(try f("dm_run"), to: (@convention(c) () -> Int32).self); jit = unsafeBitCast(try f("dm_jit"), to: (@convention(c) (Int, UnsafeMutablePointer<UnsafeMutableRawPointer?>?, UnsafeMutablePointer<UnsafeMutableRawPointer?>?) -> UnsafePointer<CChar>?).self); apart = unsafeBitCast(try f("dm_apart"), to: (@convention(c) (Int) -> UnsafeMutableRawPointer?).self); hold = unsafeBitCast(try f("dm_hold"), to: (@convention(c) (Int32) -> Void).self) } }
     /// The Vulkan drivers for the phone's graphics chip (out of UTM's release), the chosen one in front: MoltenVK, and Mesa's KosmicKrisp, which needs iOS 26. Empty: HarmonyOS draws with the processors.
-    static var drivers: [String] { let g = Settings.graphics; if g == 0 { return [] }; var n = ["MoltenVK"]; if #available(iOS 26, *) { n.insert("vulkan_kosmickrisp", at: g == 1 ? 1 : 0) }; return n.map { Bundle.main.bundleURL.appendingPathComponent("Frameworks/\($0).framework/\($0)").path }.filter { FileManager.default.fileExists(atPath: $0) } }
+    static var drivers: [String] { let g = Settings.graphics; if g == 0 { return [] }; var n = ["MoltenVK"]; if guarded { n.insert("vulkan_kosmickrisp", at: g == 1 ? 1 : 0) }; return n.map { Bundle.main.bundleURL.appendingPathComponent("Frameworks/\($0).framework/\($0)").path }.filter { FileManager.default.fileExists(atPath: $0) } }
     /// Starts Droidmony's own engine. The strings and the structure live as long as the app.
     static func run(_ e: Own, _ c: DmConfig, folder: URL, ended: @escaping (Int32) -> Void) throws {
         precondition(!started); started = true; chdir(folder.path); let p = UnsafeMutablePointer<DmConfig>.allocate(capacity: 1); p.initialize(to: c); if let no = e.create(p) { throw Trouble(String(cString: no)) }
