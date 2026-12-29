@@ -55,4 +55,5 @@ while time.time() - t0 < M * 60 and q.poll() is None:
         try: look()
         except Exception as e: tell(repr(e))
 tell('the engine: %s' % q.poll()); print(open('qemu.log').read()[-3000:])
-if q.poll() is None: subprocess.run(['sudo', 'gdb', '-p', str(q.pid), '-batch', '-ex', 'thread apply all bt 12'], timeout=120); q.kill()
+if q.poll() is None and sys.platform == 'darwin': subprocess.run(['sample', str(q.pid), '3', '-mayDie'], timeout=120); q.kill()
+elif q.poll() is None: subprocess.run(['sudo', 'gdb', '-p', str(q.pid), '-batch', '-ex', 'thread apply all bt 12'], timeout=120); q.kill()

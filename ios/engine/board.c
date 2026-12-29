@@ -17,8 +17,12 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <ucontext.h>
 #ifdef __APPLE__
 #include <pthread/qos.h>
+#define PC(u) ((u)->uc_mcontext->__ss.__pc)
+#else
+#define PC(u) ((u)->uc_mcontext.pc)
 #endif
 static HvMachine m; static HvCpu cpus[HV_MAX_CPUS]; static int ncpus; static HvGic *gic; static HvPl031 *rtc; static DmBlk *blk[12]; static int nblk; static DmConsole *con; static DmGpu *gpu; static FILE *serial; static volatile int over;
 
@@ -26,8 +30,11 @@ static uint64_t tick(HvMachine *mm, HvCpu *c) { if (c->index) return hv_timer_up
 static void put(void *me, uint8_t c) { (void)me; if (serial) { fputc(c, serial); if (c == '\n') fflush(serial); } }
 static const char *load(const char *path, uint64_t at, uint64_t end, uint64_t *size) { FILE *f = path ? fopen(path, "rb") : NULL; if (!f) return "a file of the machine is missing"; struct stat s; fstat(fileno(f), &s); *size = (uint64_t)s.st_size; const char *e = NULL; if (at + *size > end || fread(m.main_ram->host + (at - DM_RAM), 1, *size, f) != *size) e = "a file of the machine cannot be read"; fclose(f); return e; }
 
+static struct sigaction before[32];
+static void fell(int n, siginfo_t *i, void *u) { uint64_t pc = PC((ucontext_t *)u), at = (uint64_t)(uintptr_t)m.jit.base; fprintf(stderr, "signal %d at %llx (%s%llx), address %p\n", n, (unsigned long long)pc, pc - at < m.jit.capacity * 4 ? "in the machine's code +" : "the program's, the machine's code is at ", (unsigned long long)(pc - at < m.jit.capacity * 4 ? pc - at : at), i->si_addr); for (int k = 0; k < ncpus; k++) fprintf(stderr, "  processor %d: %llx, level %u\n", k, (unsigned long long)cpus[k].pc, cpus[k].el); fflush(stderr); if (serial) fflush(serial); sigaction(n, &before[n], NULL); } // and it happens again
+
 const char *dm_create(const DmConfig *c) {
-    int r = c->jit_rx ? hv_machine_init_jit(&m, c->jit_rx, c->jit_rw, c->jit) : hv_machine_init(&m, c->jit ? c->jit : (size_t)384 << 20); if (r) return "no executable memory: is JIT on?"; signal(SIGPIPE, SIG_IGN); m.stats_interval = c->stats; ncpus = c->cpus < 1 ? 1 : c->cpus > HV_MAX_CPUS ? HV_MAX_CPUS : c->cpus; if (c->serial) serial = fopen(c->serial, "a");
+    int r = c->jit_rx ? hv_machine_init_jit(&m, c->jit_rx, c->jit_rw, c->jit) : hv_machine_init(&m, c->jit ? c->jit : (size_t)384 << 20); if (r) return "no executable memory: is JIT on?"; signal(SIGPIPE, SIG_IGN); struct sigaction f = {.sa_flags = SA_SIGINFO | SA_ONSTACK, .sa_sigaction = fell}; sigaction(SIGSEGV, &f, &before[SIGSEGV]); sigaction(SIGBUS, &f, &before[SIGBUS]); sigaction(SIGILL, &f, &before[SIGILL]); m.stats_interval = c->stats; ncpus = c->cpus < 1 ? 1 : c->cpus > HV_MAX_CPUS ? HV_MAX_CPUS : c->cpus; if (c->serial) serial = fopen(c->serial, "a");
     uint64_t size = (uint64_t)c->memory << 20, end = DM_RAM + size, n; void *ram = c->ram ? c->ram : mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); if (ram == MAP_FAILED) return "not enough memory"; hv_machine_add_ram(&m, DM_RAM, size, ram, 0);
     uint64_t image = DM_RAM + (2u << 20), rd = 0, rdn = 0; const char *e = load(c->kernel, image, end, &n); if (e) return e; if (c->initrd) { struct stat s; if (stat(c->initrd, &s)) return "the first files of the machine are missing"; rd = (end - (16u << 20) - (uint64_t)s.st_size) & ~0xffffull; if ((e = load(c->initrd, rd, end, &rdn))) return e; }
     char words[2048]; snprintf(words, sizeof words, "%s tlb_keeps", c->words); // our kernel would leave out what this TLB needs (ios/guest/kernel.patch)

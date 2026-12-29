@@ -8,38 +8,35 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: engine-${{ github.ref }}
-  cancel-in-progress: true
+  group: engine-${{ github.sha }}
 jobs:
   try:
     name: ${{ matrix.name }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ matrix.on }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: "as it is", with: "A=1" }
-          - { name: "with numbers", with: "STATS=60" }
+          - { name: "as it is", on: ubuntu-24.04-arm, with: "A=1" }
+          - { name: "with numbers", on: ubuntu-24.04-arm, with: "STATS=60" }
+          - { name: "on a Mac", on: macos-26, with: "SPLIT=1 CPUS=3 MEM=3072 STATS=60" }
+          - { name: "on another Mac", on: macos-15, with: "SPLIT=1 CPUS=3 MEM=3072" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: The engine
         run: |
-          sudo apt-get update -q > /dev/null; sudo apt-get install -yq --no-install-recommends clang > /dev/null
+          if [ "$(uname)" = Darwin ]; then sysctl hw.model machdep.cpu.brand_string hw.ncpu hw.memsize; brew install -q libslirp > /dev/null || true; sh ios/engine/engine.sh forios ios; else sudo apt-get update -q > /dev/null; sudo apt-get install -yq --no-install-recommends clang libslirp0 > /dev/null; fi
           sh ios/engine/engine.sh engine
       - name: The guest
         env:
           GH_TOKEN: ${{ github.token }}
-        run: | # the workflow "iOS" makes it at the same time
-          for i in $(seq 90); do for r in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ios.yml/runs?head_sha=$GITHUB_SHA" --jq '.workflow_runs[].id'); do ! gh run download "$r" --repo "$GITHUB_REPOSITORY" -n guest -D guest 2> /dev/null || exit 0; done; sleep 20; done; exit 1
+        run: gh run download 52562025935 --repo "$GITHUB_REPOSITORY" -n guest -D guest
       - name: The firmware
         run: python3 .github/engine-try/firmware.py fw
       - name: The machine
-        env:
-          MEM: "4096"
-          CPUS: "4"
         run: |
-          export ${{ matrix.with }}
+          export MEM=4096 CPUS=4; export ${{ matrix.with }}
           python3 .github/engine-try/run.py "$PWD/engine/dvm" guest fw 30
