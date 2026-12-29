@@ -40,3 +40,27 @@
                 unsigned plane_count = iview->plane_count;
  
                 for (unsigned p = 0; p < plane_count; p++) {
+--- a/src/gallium/drivers/llvmpipe/lp_rast.c
++++ b/src/gallium/drivers/llvmpipe/lp_rast.c
+@@ -52,6 +52,8 @@
+ 
+ #ifdef _WIN32
+ #include <windows.h>
++#else
++#include <sys/resource.h>
+ #endif
+ 
+ #if MESA_DEBUG
+@@ -1178,6 +1180,12 @@
+    snprintf(thread_name, sizeof thread_name, "llvmpipe-%u", task->thread_index);
+    u_thread_setname(thread_name);
+ 
++#ifndef _WIN32
++   /* Drawing takes all processors there are: apps have to come first, or
++    * HarmonyOS takes them for hung. On Linux this is for the thread alone. */
++   setpriority(PRIO_PROCESS, 0, 10);
++#endif
++
+    /* Make sure that denorms are treated like zeros. This is
+     * the behavior required by D3D10. OpenGL doesn't care.
+     */

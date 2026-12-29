@@ -101,7 +101,7 @@ static bool once(){ app_event("state preparing"); if(!prepare(conf))fail("the fi
     // what HarmonyOS calls a panic (its desktop has ended four times) leaves init behind, alone
     if(running("samgr")){ lives=true; gone=0; } else if(lives&&++gone==8){ say("HarmonyOS has given up"); break; }
     if(shown){ if(!settled&&counter()>calm)rate(usual,true); continue; }
-    // the boot film needs a decoder, so nothing is to be seen until the lock screen or the setup guide is there: the app shows how many of the apps are installed instead
+    // the boot film tells nothing for minutes, so the app shows how many of the apps are installed
     int n=0; for(auto&b:list_dir(ROOT "/data/app/el1/bundle/public"))n+=b[0]!='.'; if(n>apps){ apps=n; app_event("apps %d %d",n,all); } bool film=running("bootanimation"); drawn|=film; if(film)last=frames; if(drawn&&!film&&frames>last+2){ shown=true; calm=counter()+counts()*180; app_event("state running"); say("HarmonyOS has started: %llu s",(unsigned long long)(ms()-from)/1000); } } say("HarmonyOS has ended: %d",code); if(code==127||!frames)say("%s",read_file(RUN "/init.log").c_str());
   kill(-1,SIGKILL); over(d,2000); down=0; screen_forget(); return code==43||stopping; }
 
