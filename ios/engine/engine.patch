@@ -9,6 +9,37 @@
      m->slots = calloc(m->max_slots, sizeof *m->slots);
      m->slot_site = calloc(m->max_slots, sizeof *m->slot_site);
      m->slot_stub = calloc(m->max_slots, sizeof *m->slot_stub);
+@@ -227,10 +227,7 @@
+ }
+ 
+ /* Return tables: nothing to return to. A tag is never 0: salts are not, and no VA has their bits. */
+-void hv_ret_clear(HvCpu *cpu) {
+-    memset(cpu->ret_tab, 0, sizeof cpu->ret_tab);
+-    cpu->ret_salt[0] = cpu->ret_salt[1] = 1ull << 48;
+-}
++/* hv_ret_clear is in mmu.c: it runs while the guest's vector registers are in the processor. */
+ 
+ void hv_cpu_wake(HvCpu *cpu) {
+     __atomic_store_n(&cpu->exit_req, 1, __ATOMIC_SEQ_CST);
+--- a/core/mmu.c
++++ b/core/mmu.c
+@@ -5,6 +5,7 @@
+ 
+ #include "exception.h"
+ #include "machine.h"
++#include "plain.h"
+ 
+ /* VMSAv8-64 stage 1 translation for the EL1&0 regime, 4 KB, 16 KB and 64 KB
+    granules, 48-bit VA and PA. There is no stage 2: HengeVM is the hypervisor. */
+@@ -1168,3 +1169,8 @@
+     }
+     walk_end(cpu);
+ }
++
++void hv_ret_clear(HvCpu *cpu) {
++    memset(cpu->ret_tab, 0, sizeof cpu->ret_tab);
++    cpu->ret_salt[0] = cpu->ret_salt[1] = 1ull << 48;
++}
 --- a/core/sysreg.c
 +++ b/core/sysreg.c
 @@ -499,7 +499,8 @@

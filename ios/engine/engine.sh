@@ -6,5 +6,6 @@ if [ ! -d "$U" ]; then rm -rf "$O/git" "$U.new"; git init -q "$O/git"; git -C "$
 CC="${CC:-clang} -std=gnu11 -D_GNU_SOURCE -O2 -g -fno-strict-aliasing -march=armv8.2-a+crypto+fp16 -I$H/linux -I$U/core -I$U/host -I$U/devices -I$H"
 sed -E 's/([^A-Za-z0-9])_(hv_[a-z_]+)/\1\2/g; s/^_(hv_[a-z_]+)/\1/' "$U/host/enter.S" > "$O/o/enter.S" # Apple's names begin with _
 for i in core/classify core/operands core/translate core/dispatch core/mmu core/memop core/exception core/sysreg core/machine devices/gicv3 devices/pcie devices/pl011 devices/pl031 devices/timer devices/virtio devices/virtio_net; do X=; [ $i != core/mmu ] || X=-mgeneral-regs-only; $CC $X -w -c "$U/$i.c" -o "$O/o/$(basename $i).o"; done
+! nm "$O/o/mmu.o" | grep ' U ' | grep -E 'mem(set|cpy|move)$' || { echo "core/mmu.c calls what uses the guest's vector registers"; exit 1; }
 for i in board blk console gpu tree linux/net linux/main linux/jit; do $CC -Wall -c "$H/$i.c" -o "$O/o/dm_$(basename $i).o"; done
 $CC -o "$O/dvm" "$O"/o/*.o "$O/o/enter.S" -lpthread -latomic; ls -la "$O/dvm"
