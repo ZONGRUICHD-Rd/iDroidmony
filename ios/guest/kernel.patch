@@ -20,7 +20,7 @@
  	  Speculation attacks against some high-performance processors can
 --- a/arch/arm64/include/asm/tlbflush.h
 +++ b/arch/arm64/include/asm/tlbflush.h
-@@ -290,15 +290,34 @@
+@@ -290,15 +290,40 @@
  	isb();
  }
  
@@ -29,9 +29,15 @@
 + * empties a processor's TLB when the ASID changes, so that mm_cpumask() can be
 + * kept exact (check_and_switch_context()): what no other processor has loaded
 + * is invalidated on this one only. To be called with preemption disabled.
++ * "tlb_keeps" on the command line: this machine's TLB keeps what it has when
++ * the ASID changes, and broadcasts are cheap, so none of this may be done.
 + */
++extern bool tlb_keeps;
++
 +static inline bool __tlb_only_here(struct mm_struct *mm)
 +{
++	if (tlb_keeps)
++		return false;
 +	smp_mb();	/* the page table before the mask; pairs with the switch */
 +	return cpumask_equal(mm_cpumask(mm), cpumask_of(smp_processor_id()));
 +}
@@ -57,7 +63,7 @@
  	mmu_notifier_arch_invalidate_secondary_tlbs(mm, 0, -1UL);
  }
  
-@@ -308,9 +327,16 @@
+@@ -308,9 +333,16 @@
  	unsigned long addr;
  
  	dsb(ishst);
@@ -76,7 +82,7 @@
  	mmu_notifier_arch_invalidate_secondary_tlbs(mm, uaddr & PAGE_MASK,
  						(uaddr & PAGE_MASK) + PAGE_SIZE);
  }
-@@ -470,14 +496,27 @@
+@@ -470,14 +502,27 @@
  	}
  
  	dsb(ishst);
@@ -91,7 +97,7 @@
 +		else
 +			__flush_tlb_range_op(vae1, start, pages, stride, asid,
 +					     tlb_level, true, lpa2_is_enabled());
-+	} else if (!system_supports_tlb_range() && end - start > 4 * stride) {
++	} else if (!tlb_keeps && !system_supports_tlb_range() && end - start > 4 * stride) {
 +		preempt_enable();
 +		flush_tlb_mm(vma->vm_mm);
 +		return;
@@ -107,10 +113,18 @@
  }
 --- a/arch/arm64/mm/context.c
 +++ b/arch/arm64/mm/context.c
-@@ -212,12 +212,20 @@
+@@ -212,12 +212,28 @@
  	return asid2ctxid(asid, generation);
  }
  
++bool tlb_keeps __ro_after_init;
++static int __init tlb_keeps_setup(char *s)
++{
++	tlb_keeps = true;
++	return 0;
++}
++early_param("tlb_keeps", tlb_keeps_setup);
++
 +/* Whose ASID this processor has loaded; it stays its active_mm meanwhile. */
 +static DEFINE_PER_CPU(struct mm_struct *, loaded_mm);
 +
@@ -128,7 +142,7 @@
  	if (system_supports_cnp())
  		cpu_set_reserved_ttbr0();
  
-@@ -268,6 +276,11 @@
+@@ -268,6 +284,11 @@
  	 */
  	if (!system_uses_ttbr0_pan())
  		cpu_switch_mm(mm->pgd, mm);
