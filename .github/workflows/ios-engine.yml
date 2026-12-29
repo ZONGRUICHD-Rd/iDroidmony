@@ -18,11 +18,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "as it is", on: ubuntu-24.04-arm, with: "STATS=60" }
-          - { name: "quick", on: ubuntu-24.04-arm, with: "SLOW=2" }
-          - { name: "Vulkan outside", on: ubuntu-24.04-arm, with: "VULKAN=/usr/lib/aarch64-linux-gnu/libvulkan_lvp.so LOOK=1,1.5,2.5,5,10", minutes: 20 }
-          - { name: "on a Mac", on: macos-26, with: "VULKAN=/opt/homebrew/lib/libvulkan_kosmickrisp.dylib SPLIT=1 CPUS=3 MEM=3072 STATS=60" }
-          - { name: "on another Mac", on: macos-15, with: "VULKAN=/opt/homebrew/lib/libMoltenVK.dylib SPLIT=1 CPUS=3 MEM=3072 STATS=60" }
+          - { name: "as it is", on: ubuntu-24.04-arm, with: "STATS=60", minutes: 9 }
+          - { name: "quick", on: ubuntu-24.04-arm, with: "SLOW=2", minutes: 9 }
+          - { name: "Vulkan outside", on: ubuntu-24.04-arm, with: "VULKAN=/usr/lib/aarch64-linux-gnu/libvulkan_lvp.so LOOK=1,1.5,2.5,5,10", minutes: 10 }
+          - { name: "on a Mac", on: macos-26, with: "VULKAN=/opt/homebrew/lib/libvulkan_kosmickrisp.dylib SPLIT=1 CPUS=3 MEM=3072 STATS=60", minutes: 20 }
+          - { name: "on another Mac", on: macos-15, with: "VULKAN=/opt/homebrew/lib/libMoltenVK.dylib SPLIT=1 CPUS=3 MEM=3072 STATS=60", minutes: 20 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

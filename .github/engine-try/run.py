@@ -44,12 +44,27 @@ def look():
     if os.environ.get('VULKAN'):
         for x in ('hilog -x | grep -iE "mshvk|mshbuf|vulkan|MESA|C014|DFX_|cppcrash" | grep -v foundation | tail -n 150 | cut -c1-260', 'ls -lt /data/log/faultlog/faultlogger /data/log/faultlog/temp | head -40', 'for f in $(ls -t /data/log/faultlog/faultlogger/*-render_service-* | head -n 1); do echo "-- $f"; head -c 29000 $f | cut -c1-220; done', 'ls -la /vendor/lib64/passthrough/ /dev/dri/; cat /vendor/lib64/passthrough/rows'): print('== ' + x[:60], flush=True); print(ask(x, 90, 'C'), flush=True)
     print('== hilog', flush=True); print(ask('hilog -x | tail -n 60 | cut -c1-230', 90, 'C'), flush=True)
-marks = [float(x) * 60 for x in os.environ.get('LOOK', '4,12,25,39').split(',')]; before = cpu()
+def grid(n=20, m=36): # the last picture, very coarse: red, green and blue in 16 steps; to compare one way of drawing with another
+    try: b = open('shot.ppm', 'rb').read(); h, p = b.split(b'\n', 1); w, t = map(int, h.split()[1:3])
+    except (OSError, ValueError, IndexError) as e: return tell('no picture: %r' % e)
+    if len(p) < w * t * 3: return tell('no whole picture')
+    r = []
+    for y in range(m):
+        l = ''
+        for x in range(n):
+            c = [0, 0, 0]; k = 0
+            for v in range(y * t // m, (y + 1) * t // m, 5):
+                for u in range(x * w // n, (x + 1) * w // n, 5): o = (v * w + u) * 3; k += 1; c = [c[i] + p[o + i] for i in range(3)]
+            l += ' %x%x%x' % tuple(c[i] // max(k, 1) // 16 for i in range(3))
+        r.append(l)
+    tell('the picture, %dx%d' % (w, t)); print('\n'.join(r), flush=True)
+marks = [float(x) * 60 for x in os.environ.get('LOOK', '4,12,25,39').split(',')]; before = cpu(); minute = 3
 while time.time() - t0 < M * 60 and q.poll() is None:
     pump(20); now = cpu(); top = sorted((now[t] - before.get(t, 0) for t in now), reverse=True)[:8]; before = now
     try: rss = int(re.search(r'VmRSS:\s+(\d+)', open(f'/proc/{q.pid}/status').read())[1]) // 1024
     except (OSError, TypeError): rss = 0
     tell('%d MB, %s pictures, threads busy %s %%' % (rss, open('pictures').read().strip() if os.path.exists('pictures') else 0, ' '.join(str(x // 20) for x in top)))
+    if int((time.time() - t0) // 60) >= minute: minute += 2; grid()
     x = open('serial.log', errors='replace').read()
     if len(x) > seen: print('\n'.join(l for l in x[seen:].splitlines() if not re.search(r'\] x\d+ *:', l))[-3500:], flush=True); seen = len(x)
     if marks and time.time() - t0 > marks[0]:
