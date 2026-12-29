@@ -59,9 +59,10 @@ final class Machine: ObservableObject {
         if want > 0 { return (want, Settings.stored == 0 && want > room) }; if room >= 2048 || Settings.stored == 2 { return (max(1536, min(4096, room / 256 * 256)), false) }; return (3072, true) }
 
     private func launch() throws {
-        if !Files.has(Files.data) { try Files.makeData() }
-        let run = FileManager.default.temporaryDirectory.appendingPathComponent("vm"); Files.remove(run); try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
         for l in ["qemu.log", "machine.log"] { let u = Files.logs.appendingPathComponent(l), o = Files.logs.appendingPathComponent("last-" + l); if Files.has(u) { Files.remove(o); try? FileManager.default.moveItem(at: u, to: o) } }
+        Engine.write(to: Files.logs.appendingPathComponent("qemu.log")); Files.fm.createFile(atPath: Files.flag.path, contents: nil)
+        if !Files.has(Files.data) { print("making the data disk"); try Files.makeData() }
+        let run = FileManager.default.temporaryDirectory.appendingPathComponent("vm"); Files.remove(run); try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
         let kind: Engine.Kind = Engine.jit && !Settings.noJit ? .jit : .plain, (mb, stored) = memory(); note = "\(kind == .jit ? "JIT" : "TCTI") · \(Settings.cores) × CPU · \(mb) MB\(stored ? "*" : "")"
         func q(_ s: String) -> String { s.replacingOccurrences(of: ",", with: ",,") }
         var a = ["-L", Files.resource("qemu").path, "-nodefaults", "-no-user-config", "-name", "Droidmony", "-machine", "virt,gic-version=3" + (stored ? ",memory-backend=ram" : ""), "-cpu", "max,pauth=off,sve=off,sme=off,cntfrq=62500000", "-smp", "\(Settings.cores)", "-m", "\(mb)M",
@@ -72,8 +73,7 @@ final class Machine: ObservableObject {
         for p in Firmware.wanted where Files.has(Files.image(p)) { disk(p, Files.image(p), true) }; disk("guest", Files.resource("guest.erofs"), true); disk("data", Files.data, false)
         a += ["-device", "virtio-gpu-pci,xres=\(width),yres=\(height)", "-netdev", "user,id=net", "-device", "virtio-net-pci,netdev=net,romfile=", "-device", "virtio-rng-pci", "-device", "virtio-serial-pci"]
         for p in ["ctl", "snd"] { a += ["-chardev", "socket,id=\(p),path=\(p),server=on,wait=off", "-device", "virtserialport,chardev=\(p),name=moe.n4tsu.droidmony.\(p)"] }
-        Files.fm.createFile(atPath: Files.flag.path, contents: nil)
-        try Engine.run(kind, a, folder: run, log: Files.logs.appendingPathComponent("qemu.log")) { Files.remove(Files.flag); Files.remove(run); self.set(.ended) }
+        try Engine.run(kind, a, folder: run) { Files.remove(Files.flag); Files.remove(run); self.set(.ended) }
         let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); try screen.connect(Wire("v")); tellTime(); Thread.detachNewThread { self.listen(c) }
     }
     private func words() -> String { // %XX for what a word of the kernel's command line cannot hold
