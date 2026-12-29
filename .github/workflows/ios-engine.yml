@@ -16,8 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "as in the phone", patch: "" }
-          - { name: "goto_ptr", patch: "goto_ptr" }
+          - { name: "goto_ptr", patch: "goto_ptr", more: "" }
+          - { name: "goto_ptr, checked", patch: "goto_ptr", more: "--enable-debug-tcg" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,24 +30,36 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download 52498404034 --repo "$GITHUB_REPOSITORY" -n guest -D guest
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: qemu
         with:
           path: |
             q/build/qemu-system-aarch64
             q/pc-bios
-          key: engine-1-${{ matrix.patch }}-${{ hashFiles('.github/engine-try/*.patch') }}
+          key: engine-2-${{ matrix.patch }}${{ matrix.more }}-${{ hashFiles('.github/engine-try/*.patch') }}
       - name: QEMU
         if: steps.qemu.outputs.cache-hit != 'true'
         run: |
           curl -sSfL --retry 5 -o q.tar.xz https://github.com/utmapp/qemu/releases/download/v10.0.2-utm/qemu-10.0.2-utm.tar.xz; tar xJf q.tar.xz; rm q.tar.xz; mv qemu-10.0.2-utm q; cd q
           sed -i 's/bl _{slowpath_helper}/bl {slowpath_helper}/' tcg/aarch64-tcti/tcti-gadget-gen.py # Apple's names begin with _
           [ -z "${{ matrix.patch }}" ] || patch -p1 < "../.github/engine-try/${{ matrix.patch }}.patch"
-          ./configure --cc=clang --cxx=clang++ --target-list=aarch64-softmmu --disable-docs --disable-tools --disable-werror --disable-guest-agent --enable-slirp --enable-vnc --enable-tcg-threaded-interpreter > c.log 2>&1 || { tail -40 c.log; exit 1; }
+          ./configure --cc=clang --cxx=clang++ --target-list=aarch64-softmmu --disable-docs --disable-tools --disable-werror --disable-guest-agent --enable-slirp --enable-vnc --enable-tcg-threaded-interpreter ${{ matrix.more }} > c.log 2>&1 || { tail -40 c.log; exit 1; }
           (while sleep 30; do date +%T; free -m | sed -n 2,3p; tail -c 200 n.log | tail -1; done) & W=$!
           ninja -j3 -C build qemu-system-aarch64 > n.log 2>&1 || { grep -A5 error: n.log | head -60; tail -20 n.log; exit 1; }
           kill $W
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.qemu.outputs.cache-hit != 'true'
+        with:
+          path: |
+            q/build/qemu-system-aarch64
+            q/pc-bios
+          key: ${{ steps.qemu.outputs.cache-primary-key }}
+      - name: Linux alone
+        run: |
+          timeout 100 gdb -batch -ex 'handle SIGUSR1 nostop noprint pass' -ex 'handle SIGPIPE nostop noprint pass' -ex run -ex 'info registers' -ex 'x/8i $pc-16' -ex 'x/12gx $x28-48' -ex 'thread apply all bt 10' --args q/build/qemu-system-aarch64 -L q/pc-bios -nodefaults -machine virt,gic-version=3 -cpu max,pauth=off,sve=off,sme=off,cntfrq=62500000 -smp 6 -m 4096M -accel tcg,thread=multi,tb-size=256 -kernel guest/kernel -initrd guest/initrd -append 'console=ttyAMA0 panic=-1' -no-reboot -display none -serial file:s.log 2>&1 | tail -150; tail -30 s.log
       - name: The firmware
+        if: matrix.more == ''
         run: python3 .github/engine-try/firmware.py fw
       - name: The machine
+        if: matrix.more == ''
         run: python3 .github/engine-try/run.py "$PWD/q/build/qemu-system-aarch64" guest fw 40

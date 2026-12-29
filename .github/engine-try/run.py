@@ -22,11 +22,13 @@ def pump(sec, until=None):
     global s, said
     end = time.time() + sec; got = b''
     while time.time() < end:
+        if q.poll() is not None: return None
         if s is None:
             try: s = socket.socket(socket.AF_UNIX); s.connect('ctl')
             except OSError: s = None; time.sleep(.5); continue
         if select.select([s], [], [], .5)[0]:
-            b = s.recv(65536)
+            try: b = s.recv(65536)
+            except OSError: b = b''
             if not b: s = None; time.sleep(.5); continue
             said += b
             while b'\n' in said:
