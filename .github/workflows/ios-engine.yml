@@ -36,7 +36,7 @@ jobs:
       - name: QEMU and the firmware
         run: |
           python3 .github/engine-try/firmware.py fw > fw.log 2>&1 & P=$!
-          curl -sSfL --retry 5 -o q.tar.xz https://github.com/utmapp/qemu/releases/download/v10.0.2-utm/qemu-10.0.2-utm.tar.xz; tar xJf q.tar.xz; rm q.tar.xz; cd qemu-10.0.2-utm
+          curl -sSfL --retry 5 -o q.tar.xz https://github.com/utmapp/qemu/releases/download/v10.0.2-utm/qemu-10.0.2-utm.tar.xz; tar xJf q.tar.xz; rm q.tar.xz; cd qemu-10.0.2-utm; sed -i 's/bl _{slowpath_helper}/bl {slowpath_helper}/' tcg/aarch64-tcti/tcti-gadget-gen.py # Apple's names begin with _
           ./configure --cc=clang --cxx=clang++ --target-list=aarch64-softmmu --disable-docs --disable-tools --disable-werror --disable-guest-agent --enable-slirp --enable-vnc ${{ matrix.how }} > c.log 2>&1 || { tail -40 c.log; exit 1; }
           grep -i 'tcg' c.log || true; ninja -C build qemu-system-aarch64 > n.log 2>&1 || { grep -A5 error: n.log | head -60; tail -20 n.log; exit 1; }
           cd ..; wait $P || { cat fw.log; exit 1; }; cat fw.log; df -h / | tail -1
