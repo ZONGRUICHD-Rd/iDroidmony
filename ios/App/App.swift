@@ -61,6 +61,7 @@ struct Home: View {
         }.padding().frame(maxWidth: 560).frame(maxWidth: .infinity) }.background(Color(.systemGroupedBackground).ignoresSafeArea()).navigationTitle("Droidmony") }.navigationViewStyle(.stack)
         .fileImporter(isPresented: $pick, allowedContentTypes: [.zip, .data]) { r in if case .success(let u) = r { s.take { try FileSource(u) } } }
         .alert(t("Address of a full package", "完整固件包的网址"), isPresented: $ask) { TextField("https://update.dbankcdn.com/…", text: $address); Button(t("Download", "下载")) { let a = address; s.take { try NetSource(a) } }; Button(t("Cancel", "取消"), role: .cancel) {} }
+        .onAppear { if UserDefaults.standard.bool(forKey: "startNow"), s.installed { m.start(UIScreen.main.bounds.size) } } // for ios/tools/start.sh
         .sheet(item: $sheet) { p in switch p { case .settings: SettingsPage(); case .logs: LogsPage(); case .about: AboutPage() } }
     }
 }

@@ -1,0 +1,26 @@
+#!/bin/sh
+# start.sh IPA OUT [SECONDS]: does the virtual machine start? The IPA's own QEMU, marked as made for the simulator, in an iPhone simulator on a Mac with Apple's processor, with empty disks instead of HUAWEI's: the machine has to say so in its log. OUT gets the logs, reports of crashes and a picture.
+set -e; cd "$(dirname "$0")/../.."; I=$1; O=$2; T=${3:-90}; ID=moe.n4tsu.droidmony.ios; W=build/ios/start; rm -rf "$W"; mkdir -p "$W" "$O"
+SIMULATOR=1 sh ios/app.sh "$W/Droidmony.app"; unzip -qo "$I" -d "$W/ipa"; P=$W/ipa/Payload/Droidmony.app; A=$W/Droidmony.app; cp -R "$P/guest" "$A/"; mkdir -p "$A/Frameworks"; cp -R "$P"/Frameworks/*.framework "$A/Frameworks/"
+python3 - "$A"/Frameworks/*.framework <<'P'
+import os, struct, sys
+for d in sys.argv[1:]:
+    f = os.path.join(d, os.path.basename(d)[:-10]); b = bytearray(open(f, 'rb').read()); at = 32
+    for _ in range(struct.unpack_from('<I', b, 16)[0]):
+        c, n = struct.unpack_from('<II', b, at)
+        if c == 0x32: struct.pack_into('<I', b, at + 8, 7) # LC_BUILD_VERSION: iOS -> its simulator
+        at += n
+    open(f, 'wb').write(b)
+P
+for f in "$A"/Frameworks/*.framework; do codesign --force -s - "$f" 2> /dev/null; done; codesign --force -s - "$A"
+D=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for k,v in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if "iOS" in k for d in v if "Pro" in d["name"] and "iPhone" in d["name"]))'); xcrun simctl list devices | grep "$D"
+xcrun simctl boot "$D"; xcrun simctl bootstatus "$D" -b > /dev/null; xcrun simctl install "$D" "$A"; C=$(xcrun simctl get_app_container "$D" $ID data); H="$C/Library/Application Support/HarmonyOS"; mkdir -p "$H"
+for n in system chip_prod sys_prod vendor; do dd if=/dev/zero of="$H/$n.img" bs=1048576 count=4 2> /dev/null; done; echo test > "$H/firmware.txt"
+xcrun simctl launch "$D" $ID -startNow YES -memory 2048 -cores 3; N=0; R=1; while [ $N -lt "$T" ]; do sleep 3; N=$((N + 3)); xcrun simctl spawn "$D" launchctl list | grep -q "$ID" || { echo "the app has ended after $N s"; break; }; if grep -q 'Run /init' "$C/Documents/Logs/machine.log" 2> /dev/null && [ $N -ge 45 ]; then R=0; break; fi; done
+xcrun simctl io "$D" screenshot "$O/start.png" || true; cp "$C"/Documents/Logs/* "$O/" 2> /dev/null || true; sleep 5; cp ~/Library/Logs/DiagnosticReports/Droidmony* "$O/" 2> /dev/null || true
+for f in "$O"/qemu.log "$O"/machine.log; do echo "== $f"; tail -n 60 "$f" || true; done; for f in "$O"/*.ips; do [ ! -e "$f" ] || { echo "== $f"; python3 - "$f" <<'P'
+import json, sys
+r = json.loads(open(sys.argv[1]).read().split('\n', 1)[1]); im = r['usedImages']; print(r.get('exception'), r.get('termination'), r.get('asi')); t = r['threads'][r.get('faultingThread', 0)]; print(t.get('name'), t.get('queue'))
+for q in t['frames'][:40]: print(im[q['imageIndex']].get('name'), hex(q['imageOffset']), q.get('symbol'), q.get('symbolLocation'))
+P
+}; done; exit $R

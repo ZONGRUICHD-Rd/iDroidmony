@@ -19,10 +19,13 @@ enum Engine {
         started = true; let start = unsafeBitCast(a, to: Init.self), loop = unsafeBitCast(b, to: Loop.self), cleanup = unsafeBitCast(c, to: Cleanup.self)
         chdir(folder.path) // the sockets' names must be short
         let f = open(log.path, O_WRONLY | O_CREAT | O_TRUNC, 0o644); if f >= 0 { dup2(f, 1); dup2(f, 2); close(f); setvbuf(stdout, nil, _IOLBF, 0) }
+        for s in [SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGABRT, SIGFPE] { signal(s) { n in // where the app fell goes to the log too
+            var at = [UnsafeMutableRawPointer?](repeating: nil, count: 48); let c = backtrace(&at, 48); dprintf_(2, "signal \(n)\n"); backtrace_symbols_fd(&at, c, 2); signal(n, SIG_DFL); raise(n) } }
         let words = ["qemu-system-aarch64"] + args; print(words.joined(separator: " ")); let v = UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>.allocate(capacity: words.count + 1); for (i, w) in words.enumerated() { v[i] = strdup(w) }; v[words.count] = nil
         let th = Thread { start(Int32(words.count), v); let r = loop(); cleanup(r); ended() }; th.stackSize = 8 << 20; th.qualityOfService = .userInteractive; th.name = "QEMU"; th.start()
     }
 }
+private func dprintf_(_ f: Int32, _ s: String) { _ = s.utf8CString.withUnsafeBufferPointer { write(f, $0.baseAddress!, $0.count - 1) } }
 @_silgen_name("csops") private func csops(_ pid: pid_t, _ op: UInt32, _ p: UnsafeMutableRawPointer, _ n: Int) -> Int32
 
 /// One end of a unix socket on which QEMU listens.
