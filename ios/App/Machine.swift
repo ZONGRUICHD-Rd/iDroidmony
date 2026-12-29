@@ -1,4 +1,4 @@
-// The virtual machine: its files, how QEMU is started for it, and the line on which the app and the machine's first program (ios/guest/host.cc) talk.
+// The virtual machine: its files, how it is started, and the line on which the app and the machine's first program (ios/guest/host.cc) talk.
 import Foundation
 import UIKit
 import os
@@ -63,19 +63,34 @@ final class Machine: ObservableObject {
         Engine.write(to: Files.logs.appendingPathComponent("qemu.log")); Files.fm.createFile(atPath: Files.flag.path, contents: nil)
         if !Files.has(Files.data) { print("making the data disk"); try Files.makeData() }
         let run = FileManager.default.temporaryDirectory.appendingPathComponent("vm"); Files.remove(run); try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
-        let kind: Engine.Kind = Engine.jit && !Settings.noJit ? .jit : .plain, (mb, stored) = memory(); note = "\(kind == .jit ? "JIT" : "TCTI") · \(Settings.cores) × CPU · \(mb) MB\(stored ? "*" : "")"
+        if Engine.jit && !Settings.noJit { try fast(run); return }
+        let kind = Engine.Kind.plain, (mb, stored) = memory(); note = "QEMU · \(Settings.cores) × CPU · \(mb) MB\(stored ? "*" : "")"
         func q(_ s: String) -> String { s.replacingOccurrences(of: ",", with: ",,") }
         var a = ["-L", Files.resource("qemu").path, "-nodefaults", "-no-user-config", "-name", "Droidmony", "-machine", "virt,gic-version=3" + (stored ? ",memory-backend=ram" : ""), "-cpu", "max,pauth=off,sve=off,sme=off,cntfrq=62500000", "-smp", "\(Settings.cores)", "-m", "\(mb)M",
-                 "-accel", "tcg,thread=multi,tb-size=256" + (kind == .jit ? ",split-wx=on" : "")]
+                 "-accel", "tcg,thread=multi,tb-size=256"]
         if stored { a += ["-object", "memory-backend-file,id=ram,size=\(mb)M,mem-path=\(q(run.appendingPathComponent("ram").path)),share=on"] }
         a += ["-kernel", Files.resource("kernel").path, "-initrd", Files.resource("initrd").path, "-append", words(), "-no-reboot", "-display", "none", "-vnc", "unix:v", "-serial", "file:" + Files.logs.appendingPathComponent("machine.log").path]
         func disk(_ n: String, _ u: URL, _ ro: Bool) { a += ["-drive", "if=none,id=\(n),format=raw,file.locking=off,file=\(q(u.path))" + (ro ? ",readonly=on" : ",cache=writeback,discard=unmap"), "-device", "virtio-blk-pci,drive=\(n),serial=\(n)"] }
         for p in Firmware.wanted where Files.has(Files.image(p)) { disk(p, Files.image(p), true) }; disk("guest", Files.resource("guest.erofs"), true); disk("data", Files.data, false)
         a += ["-device", "virtio-gpu-pci,xres=\(width),yres=\(height)", "-netdev", "user,id=net", "-device", "virtio-net-pci,netdev=net,romfile=", "-device", "virtio-rng-pci", "-device", "virtio-serial-pci"]
         for p in ["ctl", "snd"] { a += ["-chardev", "socket,id=\(p),path=\(p),server=on,wait=off", "-device", "virtserialport,chardev=\(p),name=moe.n4tsu.droidmony.\(p)"] }
-        if kind == .jit { set(.starting(t("Preparing the memory for JIT. The app stands still meanwhile, for a minute at most.", "正在为JIT准备内存，期间应用会停住，最多约一分钟。"))); usleep(400_000) } // the debugger stops the whole app: this has to be on the screen by then
         try Engine.run(kind, a, folder: run) { Files.remove(Files.flag); Files.remove(run); self.set(.ended) }
-        let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); try screen.connect(Wire("v")); tellTime(); Thread.detachNewThread { self.listen(c) }
+        try join(); try screen.connect(Wire("v"))
+    }
+    private func join() throws { let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); tellTime(); Thread.detachNewThread { self.listen(c) } }
+    /// With JIT: Droidmony's own engine.
+    private func fast(_ run: URL) throws {
+        let e = try Engine.Own(), jit = 256 << 20; func own(_ s: String) -> UnsafePointer<CChar> { UnsafePointer(strdup(s)!) }
+        set(.starting(t("Preparing the memory for JIT. The app stands still meanwhile, for a minute at most.", "正在为JIT准备内存，期间应用会停住，最多约一分钟。"))); usleep(400_000) // the debugger stops the whole app: this has to be on the screen by then
+        var c = DmConfig(); if let no = e.jit(jit, &c.jit_rx, &c.jit_rw) { throw Trouble(String(cString: no)) }; c.jit = jit
+        // the machine's memory does not count for the app's limit if iOS allows it; the phone has to have it all the same
+        let has = Int(ProcessInfo.processInfo.physicalMemory >> 20); var mb = Settings.memory > 0 ? Settings.memory : has > 11000 ? 5120 : has > 7000 ? 4096 : 3072; c.ram = e.apart(mb << 20); if c.ram == nil { mb = min(mb, max(2048, (Int(os_proc_available_memory() >> 20) - 900) / 256 * 256)) }
+        let n = min(4, Settings.cores); c.cpus = Int32(n); c.memory = Int32(mb); c.width = UInt32(width); c.height = UInt32(height); c.kernel = own(Files.resource("kernel").path); c.initrd = own(Files.resource("initrd").path); c.words = own(words()); c.serial = own(Files.logs.appendingPathComponent("machine.log").path); c.ports = (own("ctl"), own("snd")); note = "JIT · \(n) × CPU · \(mb) MB"; print(note, c.ram == nil ? "counted" : "not counted", String(cString: c.words))
+        var disks: Int32 = 0; withUnsafeMutableBytes(of: &c.disk) { r in let d = r.bindMemory(to: DmDisk.self); var k = 0; func add(_ n: String, _ u: URL, _ ro: Bool) { d[k] = DmDisk(name: own(n), path: own(u.path), readonly: ro ? 1 : 0); k += 1 }
+            for p in Firmware.wanted where Files.has(Files.image(p)) { add(p, Files.image(p), true) }; add("guest", Files.resource("guest.erofs"), true); add("data", Files.data, false); disks = Int32(k) }; c.disks = disks
+        c.me = Unmanaged.passUnretained(screen).toOpaque(); c.picture = { me, p, w, h, row in guard let me, let p else { return }; Unmanaged<Screen>.fromOpaque(me).takeUnretainedValue().show(p, Int(w), Int(h), Int(row)) }
+        try Engine.run(e, c, folder: run) { r in print("end: \(r)"); Files.remove(run); if r == 2 { self.set(.failed(t("The engine has given up; the logs say more.", "引擎已停止运行，详情见日志。"))) } else { Files.remove(Files.flag); self.set(.ended) } }
+        try join()
     }
     private func words() -> String { // %XX for what a word of the kernel's command line cannot hold
         var ok = CharacterSet.alphanumerics; ok.insert(charactersIn: "-_./:+"); func e(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: ok.intersection(CharacterSet(charactersIn: Unicode.Scalar(33)...Unicode.Scalar(126)))) ?? "" }

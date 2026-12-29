@@ -1,12 +1,12 @@
-// QEMU inside the app: the emulator of UTM (ios/tools/engine.py) is a library here and runs on a thread of the app, since iOS lets an app start no other program. It can run once in the life of the app.
+// What runs the machine: a library in the app, on threads of the app, since iOS lets an app start no other program. It can run once in the life of the app. With JIT it is Droidmony's own engine (ios/engine), without it UTM's QEMU (ios/tools/engine.py).
 import Foundation
 
 enum Engine {
     enum Kind: String { case plain, jit }
-    /// CS_DEBUGGED: a debugger (StikDebug, SideStore...) has allowed this app to make programs of its own. Only then can QEMU translate the machine's program into the phone's own instructions; without it, it strings
-    /// ready pieces together (UTM's "TCTI"), which is several times slower.
-    /// From iOS 26 on the debugger also has to prepare the memory for it. UTM's engine asks for that when it starts (brk 0x69, answered by our script for StikDebug, jit.js), but only while the debugger is there.
-    static var jit: Bool { var f: UInt32 = 0; guard has(.jit), csops(getpid(), 0, &f, 4) == 0, f & 0x10000000 != 0 else { return false }; if #available(iOS 26, *) { return traced }; return true }
+    /// CS_DEBUGGED: a debugger (StikDebug, SideStore...) has allowed this app to make programs of its own. Only then can the engine run the machine's program nearly as it is; without it, QEMU strings
+    /// ready pieces together (UTM's "TCTI"), which is far too slow.
+    /// From iOS 26 on the debugger also has to prepare the memory for it. The engine asks for that when it starts (dm_jit in ios/engine/apple.c, answered by our script for StikDebug, jit.js), but only while the debugger is there.
+    static var jit: Bool { if UserDefaults.standard.bool(forKey: "jitAnyway") { return has(.jit) }; var f: UInt32 = 0; guard has(.jit), csops(getpid(), 0, &f, 4) == 0, f & 0x10000000 != 0 else { return false }; if #available(iOS 26, *) { return traced }; return true }
     /// Whether a debugger is attached at this moment.
     private static var traced: Bool { var i = kinfo_proc(), n = MemoryLayout<kinfo_proc>.stride, m: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]; return sysctl(&m, 4, &i, &n, nil, 0) == 0 && i.kp_proc.p_flag & P_TRACED != 0 }
     /// Has StikDebug (https://github.com/StikDebug/StikDebug) start this app again with JIT; from iOS 26 on with the script jit.js, which goes along in the link.
@@ -15,7 +15,7 @@ enum Engine {
         if #available(iOS 26, *) { guard let u = Bundle.main.url(forResource: "jit", withExtension: "js"), let d = try? Data(contentsOf: u) else { return nil }; c.queryItems?.append(URLQueryItem(name: "script-data", value: d.base64EncodedString())); c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B") }
         return c.url }
     static let helper = URL(string: "https://github.com/StikDebug/StikDebug#how-to-enable-jit")!
-    static func binary(_ k: Kind) -> URL { let n = k == .jit ? "qemu-aarch64-softmmu-jit" : "qemu-aarch64-softmmu"; return Bundle.main.bundleURL.appendingPathComponent("Frameworks/\(n).framework/\(n)") }
+    static func binary(_ k: Kind) -> URL { let n = k == .jit ? "machine" : "qemu-aarch64-softmmu"; return Bundle.main.bundleURL.appendingPathComponent("Frameworks/\(n).framework/\(n)") }
     static func has(_ k: Kind) -> Bool { FileManager.default.fileExists(atPath: binary(k).path) }
     private(set) static var started = false
 
@@ -25,6 +25,15 @@ enum Engine {
         let f = open(log.path, O_WRONLY | O_CREAT | O_TRUNC, 0o644); if f >= 0 { dup2(f, 1); dup2(f, 2); close(f); setvbuf(stdout, nil, _IOLBF, 0) }
         for s in [SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGABRT, SIGFPE] { signal(s) { n in // where the app fell goes to the log too
             var at = [UnsafeMutableRawPointer?](repeating: nil, count: 48); let c = backtrace(&at, 48); dprintf_(2, "signal \(n)\n"); backtrace_symbols_fd(&at, c, 2); signal(n, SIG_DFL); raise(n) } }
+    }
+    /// What of the engine's functions (ios/engine/board.h) is needed. It is not there in every app: the simulator's has none.
+    struct Own { let create: @convention(c) (UnsafePointer<DmConfig>?) -> UnsafePointer<CChar>?, run: @convention(c) () -> Int32, jit: @convention(c) (Int, UnsafeMutablePointer<UnsafeMutableRawPointer?>?, UnsafeMutablePointer<UnsafeMutableRawPointer?>?) -> UnsafePointer<CChar>?, apart: @convention(c) (Int) -> UnsafeMutableRawPointer?
+        init() throws { guard let h = dlopen(Engine.binary(.jit).path, RTLD_NOW | RTLD_LOCAL) else { throw Trouble(String(cString: dlerror())) }; func f(_ n: String) throws -> UnsafeMutableRawPointer { guard let p = dlsym(h, n) else { throw Trouble(n) }; return p }
+            create = unsafeBitCast(try f("dm_create"), to: (@convention(c) (UnsafePointer<DmConfig>?) -> UnsafePointer<CChar>?).self); run = unsafeBitCast(try f("dm_run"), to: (@convention(c) () -> Int32).self); jit = unsafeBitCast(try f("dm_jit"), to: (@convention(c) (Int, UnsafeMutablePointer<UnsafeMutableRawPointer?>?, UnsafeMutablePointer<UnsafeMutableRawPointer?>?) -> UnsafePointer<CChar>?).self); apart = unsafeBitCast(try f("dm_apart"), to: (@convention(c) (Int) -> UnsafeMutableRawPointer?).self) } }
+    /// Starts Droidmony's own engine. The strings and the structure live as long as the app.
+    static func run(_ e: Own, _ c: DmConfig, folder: URL, ended: @escaping (Int32) -> Void) throws {
+        precondition(!started); started = true; chdir(folder.path); let p = UnsafeMutablePointer<DmConfig>.allocate(capacity: 1); p.initialize(to: c); if let no = e.create(p) { throw Trouble(String(cString: no)) }
+        let th = Thread { ended(e.run()) }; th.stackSize = 8 << 20; th.qualityOfService = .userInitiated; th.name = "processor 0"; th.start()
     }
     /// Starts QEMU; `ended` is called when the machine is switched off. If it cannot start it ends the whole app (exit): the next start shows the log then.
     static func run(_ kind: Kind, _ args: [String], folder: URL, ended: @escaping () -> Void) throws {
@@ -40,10 +49,10 @@ enum Engine {
 private func dprintf_(_ f: Int32, _ s: String) { _ = s.utf8CString.withUnsafeBufferPointer { write(f, $0.baseAddress!, $0.count - 1) } }
 @_silgen_name("csops") private func csops(_ pid: pid_t, _ op: UInt32, _ p: UnsafeMutableRawPointer, _ n: Int) -> Int32
 
-/// One end of a unix socket on which QEMU listens.
+/// One end of a unix socket on which the engine listens.
 final class Wire {
     let fd: Int32; private let lock = NSLock()
-    /// QEMU opens its sockets while it starts: tried again for a while.
+    /// It opens its sockets while it starts: tried again for a while.
     init(_ name: String, patience: TimeInterval = 30) throws {
         let end = Date().addingTimeInterval(patience); while true {
             let s = socket(AF_UNIX, SOCK_STREAM, 0); var a = sockaddr_un(); a.sun_family = sa_family_t(AF_UNIX); withUnsafeMutableBytes(of: &a.sun_path) { p in p.copyBytes(from: name.utf8.prefix(p.count - 1)) }

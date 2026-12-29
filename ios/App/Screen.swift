@@ -12,6 +12,8 @@ final class Screen {
         w.send(Data([0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0])); w.send(Data([2, 0, 0, 2, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0x21])) // 32 bits, the lowest byte first; raw, and the size may change
         let th = Thread { self.ask(w, false); while self.next(w) {} }; th.qualityOfService = .userInteractive; th.name = "screen"; th.start()
     }
+    /// A picture of Droidmony's own engine.
+    func show(_ p: UnsafePointer<UInt8>, _ w: Int, _ h: Int, _ row: Int) { size(w, h); lock.lock(); if let q = pixels { if row == w * 4 { memcpy(q, p, row * h) } else { for y in 0 ..< h { memcpy(q + y * w * 4, p + y * row, w * 4) } } }; dirty = true; updates += 1; lock.unlock() }
     private func size(_ w: Int, _ h: Int) { lock.lock(); defer { lock.unlock() }; if w == width, h == height { return }; pixels?.deallocate(); width = w; height = h; pixels = .allocate(byteCount: max(4, w * h * 4), alignment: 16384); memset(pixels!, 0, w * h * 4); dirty = true }
     private func ask(_ w: Wire, _ more: Bool) { w.send(Data([3, more ? 1 : 0, 0, 0, 0, 0, UInt8(width >> 8), UInt8(width & 255), UInt8(height >> 8), UInt8(height & 255)])) }
     private func next(_ w: Wire) -> Bool {

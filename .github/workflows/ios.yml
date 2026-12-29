@@ -89,10 +89,13 @@ jobs:
       - name: QEMU, out of UTM's release
         if: env.IPA != 'there'
         run: |
-          mkdir -p build/ios/engine; cd build/ios/engine; for f in UTM-SE UTM; do curl -sSfL --retry 5 -O "$UTM/$f.ipa"; done
-          printf '%s  %s\n' fc827a6b54b0eb5d7fe4e004625380e679aedb9aabd8abeea3f8ab5b55c1e1ec UTM-SE.ipa 5d47da1d5eafc02191f39992624e1e51b0e9e7060785c431236f9ae304a20d22 UTM.ipa | shasum -a 256 -c
-          cd ../../..; python3 ios/tools/engine.py build/ios/engine/UTM-SE.ipa build/ios/engine/SE; python3 ios/tools/engine.py build/ios/engine/UTM.ipa build/ios/engine/JIT
+          mkdir -p build/ios/engine; cd build/ios/engine; curl -sSfL --retry 5 -O "$UTM/UTM-SE.ipa"
+          printf '%s  %s\n' fc827a6b54b0eb5d7fe4e004625380e679aedb9aabd8abeea3f8ab5b55c1e1ec UTM-SE.ipa | shasum -a 256 -c
+          cd ../../..; python3 ios/tools/engine.py build/ios/engine/UTM-SE.ipa build/ios/engine/SE
           unzip -qoj build/ios/engine/UTM-SE.ipa '*/qemu/keymaps/en-us' -d build/ios/engine/keymaps
+      - name: Droidmony's own engine
+        if: env.IPA != 'there'
+        run: sh ios/engine/engine.sh build/ios/engine/OWN ios
       - name: The IPA
         if: env.IPA != 'there'
         run: ENGINE=build/ios/engine GUEST=build/ios/guest KEYMAPS=build/ios/engine/keymaps BUILD=$GITHUB_RUN_NUMBER sh ios/app.sh "build/Droidmony-iOS-$(cat ios/VERSION)-unsigned.ipa" "$(cat ios/VERSION)" && python3 ios/tools/check.py build/*.ipa

@@ -3,7 +3,7 @@
 import plistlib, struct, sys, zipfile
 z = zipfile.ZipFile(sys.argv[1]); A = 'Payload/Droidmony.app/'; n = {i.filename: i.file_size for i in z.infolist()}; bad = z.testzip()
 if bad: raise SystemExit('damaged: ' + bad)
-for f in ['Droidmony', 'Info.plist', 'AppIcon60x60@2x.png', 'guest/kernel', 'guest/initrd', 'guest/guest.erofs', 'guest/data.sparse', 'guest/qemu/keymaps/en-us', 'Frameworks/qemu-aarch64-softmmu.framework/qemu-aarch64-softmmu', 'Frameworks/qemu-aarch64-softmmu-jit.framework/qemu-aarch64-softmmu-jit']:
+for f in ['Droidmony', 'Info.plist', 'AppIcon60x60@2x.png', 'guest/kernel', 'guest/initrd', 'guest/guest.erofs', 'guest/data.sparse', 'guest/qemu/keymaps/en-us', 'Frameworks/qemu-aarch64-softmmu.framework/qemu-aarch64-softmmu', 'Frameworks/machine.framework/machine', 'Frameworks/slirp.0.framework/slirp.0']:
     if not n.get(A + f): raise SystemExit('missing: ' + f)
 p = plistlib.loads(z.read(A + 'Info.plist')); assert p['CFBundleExecutable'] == 'Droidmony' and p['CFBundleIdentifier']
 def libraries(b):
