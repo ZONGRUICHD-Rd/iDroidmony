@@ -6,7 +6,7 @@ d = zlib.decompress(open(G + '/data.sparse', 'rb').read(), -15); n, = struct.unp
 with open('data.img', 'wb') as f:
     f.truncate(n)
     while i < len(d): a, l = struct.unpack_from('<QQ', d, i); i += 16; f.seek(a); f.write(d[i:i + l]); i += l
-words = 'console=ttyAMA0 loglevel=6 panic=-1 print-fatal-signals=1 drmy.apps=few drmy.battery=70 drmy.charging=2 drmy.dpi=213 drmy.h=1040 drmy.hz=30 drmy.slow=0 drmy.w=480 drmy.zone=Asia/Singapore ' + EXTRA
+words = 'console=ttyAMA0 loglevel=6 panic=-1 print-fatal-signals=1 drmy.apps=few drmy.battery=70 drmy.charging=2 drmy.dpi=213 drmy.h=1040 drmy.hz=30 drmy.slow=' + os.environ.get('SLOW', '0') + ' drmy.w=480 drmy.zone=Asia/Singapore ' + EXTRA
 c = [Q, G + '/kernel', G + '/initrd', '.', words] + [f'{p}={F}/{p}.img' for p in ('system', 'chip_prod', 'sys_prod', 'vendor', 'cust')] + [f'guest={G}/guest.erofs', 'data:=data.img']
 t0 = time.time(); q = subprocess.Popen(c, stdout=open('qemu.log', 'w'), stderr=subprocess.STDOUT); s = None; seen = 0; said = b''
 def tell(x): print('%5d s  %s' % (time.time() - t0, x), flush=True)

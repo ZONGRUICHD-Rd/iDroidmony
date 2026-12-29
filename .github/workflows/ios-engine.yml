@@ -18,10 +18,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "as it is", on: ubuntu-24.04-arm, with: "A=1" }
-          - { name: "with numbers", on: ubuntu-24.04-arm, with: "STATS=60" }
+          - { name: "as it is", on: ubuntu-24.04-arm, with: "STATS=60" }
+          - { name: "quick", on: ubuntu-24.04-arm, with: "SLOW=2" }
           - { name: "on a Mac", on: macos-26, with: "SPLIT=1 CPUS=3 MEM=3072 STATS=60" }
-          - { name: "on another Mac", on: macos-15, with: "SPLIT=1 CPUS=3 MEM=3072" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,7 +32,8 @@ jobs:
       - name: The guest
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download 52562025935 --repo "$GITHUB_REPOSITORY" -n guest -D guest
+        run: | # the workflow "iOS" makes it at the same time
+          for i in $(seq 90); do for r in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ios.yml/runs?head_sha=$GITHUB_SHA" --jq '.workflow_runs[].id'); do ! gh run download "$r" --repo "$GITHUB_REPOSITORY" -n guest -D guest 2> /dev/null || exit 0; done; sleep 20; done; exit 1
       - name: The firmware
         run: python3 .github/engine-try/firmware.py fw
       - name: The machine
