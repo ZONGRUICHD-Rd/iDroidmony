@@ -4,6 +4,7 @@
 #include "../../protocol/disp.h"
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
+#include <drm/virtgpu_drm.h>
 #include <linux/dma-heap.h>
 #include <linux/futex.h>
 #include <math.h>
@@ -42,7 +43,10 @@ static void flush(int y0,int y1){ if(panel.fd<0||y0>=y1)return; drm_clip_rect c{
 // ---- pictures ---- a dma-buf is known everywhere by the number of its file
 struct Pic{ uint8_t*p; size_t n; ~Pic(){ munmap(p,n); } }; typedef std::shared_ptr<Pic> P; static std::map<uint64_t,P> pics; static std::mutex bm;
 static P pic(uint64_t ino){ std::lock_guard<std::mutex> g(bm); auto i=pics.find(ino); return i==pics.end()?nullptr:i->second; }
-static int heap(size_t n){ static int h=open("/dev/dma_heap/system",O_RDONLY|O_CLOEXEC); dma_heap_allocation_data a{}; a.len=(n+4095)&~(size_t)4095; a.fd_flags=O_RDWR|O_CLOEXEC; return h<0||ioctl(h,(int)DMA_HEAP_IOCTL_ALLOC,&a)?-1:(int)a.fd; }
+/** Memory of the engine's that the graphics chip sees, too (ios/engine/gpu.c). Only programs of Venus may ask for some, so this passes for one. */
+static int shared(size_t n){ static int g=[]{ int f=open("/dev/dri/renderD128",O_RDWR|O_CLOEXEC); drm_virtgpu_context_set_param c{VIRTGPU_CONTEXT_PARAM_CAPSET_ID,4}; drm_virtgpu_context_init i{}; i.num_params=1; i.ctx_set_params=(uint64_t)&c; if(f>=0&&ioctl(f,(int)DRM_IOCTL_VIRTGPU_CONTEXT_INIT,&i)){ close(f); f=-1; } if(f<0)say("graphics: no memory: %s",strerror(errno)); return f; }(); if(g<0)return -1;
+  drm_virtgpu_resource_create_blob b{}; b.blob_mem=VIRTGPU_BLOB_MEM_HOST3D; b.blob_flags=VIRTGPU_BLOB_FLAG_USE_MAPPABLE|VIRTGPU_BLOB_FLAG_USE_SHAREABLE; b.size=(n+16383)&~(size_t)16383; if(xioctl(g,DRM_IOCTL_VIRTGPU_RESOURCE_CREATE_BLOB,&b))return -1; drm_prime_handle p{}; p.handle=b.bo_handle; p.flags=DRM_CLOEXEC|DRM_RDWR; p.fd=-1; int r=xioctl(g,DRM_IOCTL_PRIME_HANDLE_TO_FD,&p); drm_gem_close q{}; q.handle=b.bo_handle; xioctl(g,DRM_IOCTL_GEM_CLOSE,&q); return r?-1:p.fd; }
+static int heap(size_t n){ static bool chip=access("/dev/dma_heap/system",F_OK)!=0; if(chip)return shared(n); static int h=open("/dev/dma_heap/system",O_RDONLY|O_CLOEXEC); dma_heap_allocation_data a{}; a.len=(n+4095)&~(size_t)4095; a.fd_flags=O_RDWR|O_CLOEXEC; return h<0||ioctl(h,(int)DMA_HEAP_IOCTL_ALLOC,&a)?-1:(int)a.fd; }
 
 static inline uint32_t half(uint16_t h){ int e=h>>10&31; if(h&0x8000||!e)return 0; float f=ldexpf((float)((h&1023)|1024),e-25); f=f>=1?1:f<=.0031308f?f*12.92f:1.055f*powf(f,1/2.4f)-.055f; return (uint32_t)(f*255+.5f); }
 /** One dot as red, green, blue, opacity, from the lowest byte on. */

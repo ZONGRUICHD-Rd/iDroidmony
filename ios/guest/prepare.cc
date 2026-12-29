@@ -124,8 +124,11 @@ int input_device(int n,const char*name,const std::string&what){ std::string N=st
 static void inputs(const Conf&c){ for(auto d:{ROOT "/dev/input",ROOT "/sys/dev",ROOT "/sys/devices/virtual/input",ROOT "/sys/class/input"})wipe(d); for(auto d:{ROOT "/dev/input",ROOT "/sys/dev/char",ROOT "/sys/class/input"})mkdirs(d);
   for(int&f:input)if(f>=0){ close(f); f=-1; } input[0]=input_device(0,"msh touch screen","PROP=2\nEV=b\nKEY=400 0 0 0 0 0\nABS=260800000000003\n"); write_file(ROOT "/sys/devices/virtual/input/input0/size",c.get("w","720")+" "+c.get("h","1560")); input[1]=input_device(1,"msh keys","PROP=0\nEV=3\nKEY=40000000 1e000000000000 0\n"); }
 
+/** Where the engine can hand Vulkan to the graphics chip, the programs get the driver that does that (ios/guest/venus.sh) in place of the one that draws with the processor, and its length of rows (drivers/link.h). */
+static void graphics(const Conf&c){ std::string r=c.get("rows"),d=r.empty()?"":read_file("/g/venus.so"); if(d.empty())return; const std::string p="vendor/lib64/passthrough/"; if(!write_file(gen(p+"vulkan.tu.so"),d)||!write_file(gen(p+"rows"),r))say("graphics: %s",strerror(errno)); }
+
 /** Before every start of HarmonyOS. */
-bool prepare(const Conf&c){ static bool mounted; if(!mounted){ mkdirs(ROOT); wipe(BASE "/gen"); library(); texts(c); empty_dir("vendor/etc/init"); empty_dir("chip_prod/etc/init");
+bool prepare(const Conf&c){ static bool mounted; if(!mounted){ mkdirs(ROOT); wipe(BASE "/gen"); library(); texts(c); graphics(c); empty_dir("vendor/etc/init"); empty_dir("chip_prod/etc/init");
     for(auto p:PARTS){ std::string P=p,low; mkdirs(gen(P)); mkdirs(BASE "/up/"+P); mkdirs(BASE "/work/"+P); mkdirs(ROOT "/"+P); low=gen(P); if(is_dir("/g/files/"+P))low+=":/g/files/"+P; if(is_dir(fw(P+"/")))low+=":"+(P=="system"?std::string("/fw/system/system"):"/fw/"+P); else if(P!="cust"){ say("the firmware has no %s",p); return false; }
       std::string o="lowerdir="+low+",upperdir=" BASE "/up/"+P+",workdir=" BASE "/work/"+P+",index=off,xino=off,metacopy=off"; if(mount("overlay",(ROOT "/"+P).c_str(),"overlay",MS_NOATIME,o.c_str())){ say("%s: %s",p,strerror(errno)); return false; } } mounted=true; }
   for(auto&[n,t]:std::map<std::string,std::string>{{"bin","system/bin"},{"lib","system/lib"},{"etc","system/etc"},{"usr","system/usr"},{"init","system/bin/init"},{"chipset","vendor"}})link_to(ROOT "/"+n,t);

@@ -1,4 +1,5 @@
 // board.c: the virtual machine: the engine of Henge and WindowsiOS (ios/engine/engine.sh), which runs the guest's ARM code nearly as it is, with just the devices our Linux needs and no firmware: Linux is started directly.
+#include "venus.h"
 #include "board.h"
 #include "devices.h"
 #include "dispatch.h"
@@ -38,11 +39,11 @@ const char *dm_create(const DmConfig *c) {
     int r = c->jit_rx ? hv_machine_init_jit(&m, c->jit_rx, c->jit_rw, c->jit) : hv_machine_init(&m, c->jit ? c->jit : (size_t)384 << 20); if (r) return "no executable memory: is JIT on?"; signal(SIGPIPE, SIG_IGN); struct sigaction f = {.sa_flags = SA_SIGINFO | SA_ONSTACK, .sa_sigaction = fell}; sigaction(SIGSEGV, &f, &before[SIGSEGV]); sigaction(SIGBUS, &f, &before[SIGBUS]); sigaction(SIGILL, &f, &before[SIGILL]); m.stats_interval = c->stats; ncpus = c->cpus < 1 ? 1 : c->cpus > HV_MAX_CPUS ? HV_MAX_CPUS : c->cpus; if (c->serial) serial = fopen(c->serial, "a");
     uint64_t size = (uint64_t)c->memory << 20, end = DM_RAM + size, n; void *ram = c->ram ? c->ram : mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); if (ram == MAP_FAILED) return "not enough memory"; hv_machine_add_ram(&m, DM_RAM, size, ram, 0);
     uint64_t image = DM_RAM + (2u << 20), rd = 0, rdn = 0; const char *e = load(c->kernel, image, end, &n); if (e) return e; if (c->initrd) { struct stat s; if (stat(c->initrd, &s)) return "the first files of the machine are missing"; rd = (end - (16u << 20) - (uint64_t)s.st_size) & ~0xffffull; if ((e = load(c->initrd, rd, end, &rdn))) return e; }
-    char words[2048]; snprintf(words, sizeof words, "%s tlb_keeps", c->words); // our kernel would leave out what this TLB needs (ios/guest/kernel.patch)
+    uint32_t rows[3]; int venus = c->vulkan && dm_venus_driver(c->vulkan, rows); char words[2048], drawn[64] = ""; if (venus) snprintf(drawn, sizeof drawn, " drmy.rows=%u,%u,%u", rows[0], rows[1], rows[2]); /* for ios/guest/prepare.cc */ snprintf(words, sizeof words, "%s%s tlb_keeps", c->words, drawn); // our kernel would leave out what this TLB needs (ios/guest/kernel.patch)
     size_t tn; uint8_t *t = dm_tree(ncpus, DM_RAM, size, rd, rdn, words, &tn); uint64_t tree = end - (4u << 20); memcpy(m.main_ram->host + (tree - DM_RAM), t, tn); free(t);
     gic = hv_gicv3_create(&m, DM_GICD, DM_GICR); HvGicIts *its = hv_gicv3_its_create(&m, gic, DM_ITS); (void)its; HvPl011 *u = hv_pl011_create(&m, gic, DM_UART, DM_IRQ_UART); u->output = put; rtc = hv_pl031_create(&m, gic, DM_RTC, DM_IRQ_RTC);
     HvPcie *bus = hv_pcie_create(&m, gic, DM_ECAM, 0x100000, DM_MMIO, DM_MMIO_SIZE, DM_IRQ_PCI); hv_pcie_add_high_mmio(bus, DM_HIGH, DM_HIGH_SIZE);
-    for (int i = 0; i < c->disks; i++) if (!(blk[nblk++] = dm_blk(&m, bus, &c->disk[i]))) return "a disk of the machine cannot be opened"; if (!(gpu = dm_gpu(&m, bus, c->width, c->height, c->picture, c->me, c->vulkan))) return "no display";
+    for (int i = 0; i < c->disks; i++) if (!(blk[nblk++] = dm_blk(&m, bus, &c->disk[i]))) return "a disk of the machine cannot be opened"; if (!(gpu = dm_gpu(&m, bus, c->width, c->height, c->picture, c->me, venus))) return "no display";
     static const char *const names[2] = {"moe.n4tsu.droidmony.ctl", "moe.n4tsu.droidmony.snd"}; if (c->ports[0] && !(con = dm_console(&m, bus, names, c->ports))) return "no connection to the machine"; dm_rng(&m, bus); static const uint8_t mac[6] = {0x52, 0x54, 0, 0x12, 0x34, 0x56}; dm_net_attach(&m, hv_virtio_net_create(&m, bus, mac));
     m.tick = tick; for (int i = 0; i < ncpus; i++) { HvCpu *p = &cpus[i]; hv_cpu_reset_index(p, &m, (uint32_t)i); p->mpidr = 0x80000000ull | (uint32_t)i; p->off = i > 0; if (!i) p->pc = image, p->x[0] = tree; } return NULL;
 }

@@ -36,8 +36,9 @@ jobs:
         with:
           path: |
             build/ios/vulkan.tu.so
+            build/ios/vulkan.venus.so
             build/gles
-          key: ios-mesa-${{ hashFiles('drivers/mesa/**', 'tools/sysroot.sh', 'ios/guest/lavapipe.*', 'ios/guest/sysroot.sh', 'ios/guest/still.sh', 'ios/guest/drm.c') }}
+          key: ios-mesa-${{ hashFiles('drivers/mesa/**', 'tools/sysroot.sh', 'ios/guest/lavapipe.*', 'ios/guest/venus.sh', 'ios/guest/sysroot.sh', 'ios/guest/still.sh', 'ios/guest/drm.c') }}
       - name: Headers and libraries
         run: |
           [ -e build/sysroot/include ] || sh tools/sysroot.sh
@@ -51,10 +52,13 @@ jobs:
         run: "[ -e build/ios/Image ] || sh ios/guest/kernel.sh"
       - name: Mesa
         run: |
-          [ ! -e build/ios/vulkan.tu.so ] || exit 0
+          [ ! -e build/ios/vulkan.venus.so ] || exit 0
           C=$(sed -n 's/.*COMMIT=\([0-9a-f]\{40\}\).*/\1/p' drivers/mesa/mesa.sh); M=$RUNNER_TEMP/mesa; git init -q "$M"
           for i in 1 2 3; do git -C "$M" fetch -q --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git "$C" && break; sleep 20; done
           MESA=$M sh drivers/mesa/mesa.sh gles; MESA=$M sh ios/guest/lavapipe.sh
+          C=$(sed -n 's/.*COMMIT=\([0-9a-f]\{40\}\).*/\1/p' ios/guest/venus.sh); P=$RUNNER_TEMP/venus; git init -q "$P"
+          for i in 1 2 3; do git -C "$P" fetch -q --depth 1 https://gitlab.freedesktop.org/virgl/venus-protocol.git "$C" && break; sleep 20; done; git -C "$P" update-ref HEAD "$C"
+          VENUS=$P sh ios/guest/venus.sh
       - name: Images
         run: sh ios/guest/image.sh build/ios/guest
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -3,10 +3,10 @@
 #include <stddef.h>
 #include <stdint.h>
 enum { VENUS = 4 }; // the kind of virtio-gpu's contexts
-/// Starts it with the Vulkan driver at `path`; `reached`: the chip has come to a fence, told by any thread. 0: not possible
-int dm_venus(const char *path, void *me, void (*reached)(void *me, uint32_t ctx, uint32_t ring, uint64_t fence));
-/// The driver's rows of pictures the processor can read are multiples of so many bytes: for 8888, 565, 1010102 and half floats
-void dm_venus_rows(uint32_t rows[4]);
+/// Loads the Vulkan driver at `path`. Its rows of pictures that the processor can read are multiples of so many bytes: for 565, 8888 and half floats. 0: it is of no use
+int dm_venus_driver(const char *path, uint32_t rows[3]);
+/// Starts it with that driver; `reached`: the chip has come to a fence, told by any thread
+int dm_venus(void *me, void (*reached)(void *me, uint32_t ctx, uint32_t ring, uint64_t fence));
 uint32_t dm_venus_abilities(void *to); // NULL: only their length
 int dm_venus_context(uint32_t ctx, const char *name); void dm_venus_end(uint32_t ctx);
 int dm_venus_submit(uint32_t ctx, void *words, uint32_t bytes);

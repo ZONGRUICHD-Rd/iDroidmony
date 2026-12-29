@@ -42,6 +42,9 @@ static bool fences(){ if(X.tl)return true; Xl.lock(); if(!X.tl){ if(X.kgsl<0)X.k
 static int seq_fd(u64 seq){ if(__atomic_load_n(&X.done,__ATOMIC_ACQUIRE)>=seq||!fences())return -1; if(X.sw){ SwFence f={(u32)seq,"msh",-1}; return ioctl(X.kgsl,_IOWR('W',0,SwFence),&f)?-1:f.fd; } KtGet g={seq,X.tl,-1}; if(ioctl(X.kgsl,_IOWR(9,0x5C,KtGet),&g))return -1; return g.fd; }
 static void seq_done(u64 seq){ Xl.lock(); u64 was=X.done; bool on=seq>was; if(on)__atomic_store_n(&X.done,seq,__ATOMIC_RELEASE); u32 tl=X.tl; Xl.unlock(); if(on&&tl&&X.sw){ u32 n=(u32)(seq-was); ioctl(X.kgsl,_IOW('W',1,u32),&n); } else if(on&&tl){ KtVal v={seq,tl,0}; KtSignal s={(u64)&v,1,sizeof v}; ioctl(X.kgsl,_IOW(9,0x5B,KtSignal),&s); } }
 // ---- buffers ----
+// In the virtual machine on iOS the pictures belong to a driver that has no say in the length of rows but its own: multiples of so many bytes, for 2, 4 and 8 bytes per dot (ios/guest/prepare.cc has written them down)
+static u32 rows(u32 bpp){ static u32 r[3]; static bool ok=[]{ int f=open("/vendor/lib64/passthrough/rows",O_RDONLY|O_CLOEXEC); if(f<0)return false; char b[64]={}; ssize_t n=read(f,b,63); close(f); return n>0&&sscanf(b,"%u,%u,%u",r,r+1,r+2)==3; }(); return ok?r[bpp==8?2:bpp==2?0:1]:0; }
+static u32 row(u32 bytes,u32 bpp,bool plain){ u32 a=rows(bpp); return a?(bytes+a-1)/a*a:plain?d_tight(bytes,bpp):d_row(bytes,bpp); }
 struct HeapAlloc { u64 len; u32 fd,fd_flags; u64 heap_flags; };
 static int heap_alloc(u64 n){ static int h=-1; if(h<0)h=open("/dev/dma_heap/system",O_RDONLY|O_CLOEXEC); HeapAlloc a={(n+4095)&~4095ull,0,O_RDWR|O_CLOEXEC,0}; if(h<0||ioctl(h,_IOWR('H',0,HeapAlloc),&a))return -1; return (int)a.fd; }
 static int ask_alloc(DMsg&m){ if(!up())return -1; int fd=-1; static Lock l; l.lock(); bool ok=d_send(X.s,m,D_HEAD,nullptr,0)&&d_recv(X.s,m,&fd)&&fd>=0; l.unlock(); return ok?fd:-1; }
