@@ -696,6 +696,30 @@
     vkr_pipeline_destroy_and_remove(dispatch->data, args);
  }
  
+--- a/src/venus/vkr_queue.c
++++ b/src/venus/vkr_queue.c
+@@ -5,6 +5,10 @@
+ 
+ #include "vkr_queue.h"
+ 
++#ifdef __APPLE__
++#include <pthread/qos.h>
++#endif
++
+ #include "venus-protocol/vn_protocol_renderer_queue.h"
+ 
+ #include "vkr_context.h"
+@@ -159,6 +163,10 @@
+ 
+    snprintf(thread_name, ARRAY_SIZE(thread_name), "vkr-queue-%d", ctx->ctx_id);
+    u_thread_setname(thread_name);
++#ifdef __APPLE__
++   /* The guest waits for what this one tells. */
++   pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
++#endif
+ 
+    mtx_lock(&queue->sync_thread.mutex);
+    while (true) {
 --- a/src/venus/vkr_renderer.c
 +++ a/src/venus/vkr_renderer.c
 @@ -226,7 +226,7 @@
@@ -707,3 +731,26 @@
     assert(fd >= 0);
     assert(size);
  
+--- a/src/venus/vkr_ring.c
++++ b/src/venus/vkr_ring.c
+@@ -8,6 +8,9 @@
+ #include <stdio.h>
+ #include <sys/resource.h>
+ #include <time.h>
++#ifdef __APPLE__
++#include <pthread/qos.h>
++#endif
+ 
+ #include "venus-protocol/vn_protocol_renderer_dispatches.h"
+ 
+@@ -254,6 +257,10 @@
+ 
+    snprintf(thread_name, ARRAY_SIZE(thread_name), "vkr-ring-%d", ctx->ctx_id);
+    u_thread_setname(thread_name);
++#ifdef __APPLE__
++   /* Without this it comes after the guest's processors, which are all busy while an app opens. */
++   pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
++#endif
+    if (ring->prio_valid && setpriority(PRIO_PROCESS, 0, ring->prio)) {
+ #ifdef DEBUG
+       /* Currently venus doesn't forward the CAP_SYS_NICE request upon forking, so

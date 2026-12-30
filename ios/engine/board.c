@@ -60,10 +60,10 @@ static void ready(void) { static __thread int done; if (done) return; done = 1; 
 #endif
 }
 static void *other(void *p) { ready(); hv_run(p); return NULL; }
-/// A line every 5 s in which much was translated, or all of it thrown away and begun anew: whether pauses come from there.
+/// A line every 5 s in which much was translated or became invalid, or all of it was thrown away and begun anew: whether pauses come from there.
 static void work(void) {
     static HvStats old; static uint64_t at; uint64_t now = mach_absolute_time(); double s = (double)(now - at) / 24e6; /* the counter of all iPhones */ if (at && s < 5) return; HvStats n = m.stats;
-    if (at && (n.translations - old.translations > 5000 || n.block_flushes != old.block_flushes)) { time_t t = time(NULL); struct tm d; localtime_r(&t, &d); fprintf(stderr, "%02d:%02d:%02d translated %llu blocks in %.1f s, waited %.0f ms for it; room %zu of %zu MB; begun anew %llu times (full %llu); processors idle %.0f%%\n", d.tm_hour, d.tm_min, d.tm_sec, (unsigned long long)(n.translations - old.translations), s, (double)(n.tr_wait_ticks - old.tr_wait_ticks) / 24e3, m.jit.used >> 18, m.jit.capacity >> 18, (unsigned long long)n.block_flushes, (unsigned long long)n.flush_full, 100.0 * (double)(n.wfi_ticks - old.wfi_ticks) / (double)(now - at) / ncpus); }
+    if (at && (n.translations - old.translations > 5000 || n.flush_smc - old.flush_smc > 500 || n.block_flushes != old.block_flushes)) { time_t t = time(NULL); struct tm d; localtime_r(&t, &d); fprintf(stderr, "%02d:%02d:%02d translated %llu blocks in %.1f s, which took the processors %.0f ms, and %.0f ms of waiting for each other; %llu pages of code became invalid; room %zu of %zu MB; begun anew %llu times (full %llu); processors idle %.0f%%\n", d.tm_hour, d.tm_min, d.tm_sec, (unsigned long long)(n.translations - old.translations), s, (double)(n.translate_ticks - old.translate_ticks) / 24e3, (double)(n.tr_wait_ticks - old.tr_wait_ticks) / 24e3, (unsigned long long)(n.flush_smc - old.flush_smc), m.jit.used >> 18, m.jit.capacity >> 18, (unsigned long long)n.block_flushes, (unsigned long long)n.flush_full, 100.0 * (double)(n.wfi_ticks - old.wfi_ticks) / (double)(now - at) / ncpus); }
     old = n; at = now; }
 static void *kicks(void *p) { while (!over) { usleep(2000); hv_machine_kick_all(&m); work(); } return p; }
 int dm_run(void) {
