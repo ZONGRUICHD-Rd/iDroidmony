@@ -112,7 +112,9 @@ iOS asks for the camera and the microphone when HarmonyOS first uses them. Harmo
 | Drawing | "Metal: MoltenVK" (the default), used on an iPhone 18 Pro; choose "Processors" if HarmonyOS does not start or the picture is wrong |
 | Animations | on; off makes slow phones quicker |
 | Liquid glass | "As on the Pura 70" (the default); "Full" has more of it, "Least" is quicker |
-| Pictures per second | 60 (the default); 120 can be chosen on a phone whose screen has 120 Hz |
+| Pictures per second | 60 (the default); 120 can be chosen on a phone whose screen has 120 Hz, which makes it much warmer |
+| Keep the phone cool | for a phone that gets hot: 60 pictures in a second at most and more work for the efficient cores, a little slower |
+| Install all of HarmonyOS' apps | **not recommended**, leave it off: with all 200 many more programs run in the background, everything gets slower and the phone hotter. If they are there already: "Remove the additional apps" below it |
 | Width | 720 (the default); 480 is quicker, 1080 sharper |
 | Memory, Processor cores, Time in HarmonyOS | Automatic |
 
@@ -130,6 +132,7 @@ Change them before HarmonyOS is started.
 | It is very slow all the time | check that JIT is on and "Never use JIT" is off |
 | The last run ended unexpectedly | perhaps too little memory: close other apps, raise the limit as "More memory" on the first screen describes, or choose less memory in the settings |
 | HarmonyOS no longer reaches its desktop after an update | it is tried again with the older drivers by itself; otherwise switch Settings › Older drivers on |
+| The phone gets hot | switch on Settings › Keep the phone cool, choose a width of 720, and do not install all apps |
 | Opening apps stutters | known, and being worked on |
 
 Install new versions over the old one. **Do not delete iDroidmony first**: the firmware and HarmonyOS' data would go with it.

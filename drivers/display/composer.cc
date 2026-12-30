@@ -35,7 +35,7 @@ static void*show(void*){ pthread_mutex_lock(&M); for(;;){ while(qh==qt)pthread_c
   if(!d_send(X.s,m,D_HEAD+m.n*sizeof(DLayer),fds,nf))seq_done(f.seq); for(int i=0;i<nf;i++)close(fds[i]); pthread_mutex_lock(&M); qt++; pthread_cond_broadcast(&CV); } return nullptr; }
 static void tick(u64 t){ pthread_mutex_lock(&M); vsync_last=now(); auto f=vson?vb:nullptr; auto d=vbd; u32 s=++vseq; pthread_mutex_unlock(&M); if(f)f(s,t,d); }
 static void*answers(void*){ DMsg m; while(d_recv(X.s,m,nullptr)){ if(m.type==D_VSYNC)tick(m.seq); else if(m.type==D_DONE)seq_done(m.seq); } LOG(6,"the app is gone"); for(;;){ seq_done(X.submits); usleep(100000); } return nullptr; }
-static void*beat(void*){ for(;;){ usleep(50000); if(now()-vsync_last>200000000ull)tick(now()); } return nullptr; } // nothing on the screen: slowly on
+static void*beat(void*){ for(;;){ pthread_mutex_lock(&M); while(!vson)pthread_cond_wait(&CV,&M); pthread_mutex_unlock(&M); usleep(50000); if(now()-vsync_last>200000000ull)tick(now()); } return nullptr; } // nothing on the screen: slowly on
 static int start(){ pthread_mutex_lock(&M); for(int i=0;!started&&i<50;i++){ if(!up()||!fences()){ usleep(100000); continue; } DMsg m; memset(&m,0,D_HEAD); m.type=D_DISPLAY; if(!d_send(X.s,m,D_HEAD,nullptr,0)||!d_recv(X.s,m,nullptr)||m.type!=D_HELLO)break; SW=m.w; SH=m.h; HZ=m.hz; DPI=m.dpi; started=true; pthread_t t; pthread_create(&t,0,show,0); pthread_create(&t,0,answers,0); pthread_create(&t,0,beat,0); LOG(4,"display %{public}dx%{public}d at %{public}d Hz",SW,SH,HZ); } bool r=started; pthread_mutex_unlock(&M); if(!r)LOG(6,"no display: socket %{public}d, fences %{public}u",X.s,X.tl); return r?OK:FAIL; }
 #define DEV if(dev)return BAD
 #define LAY(i) if(dev||!(i)||(i)>64||!L[i].used)return BAD; Layer&l=L[i]
@@ -43,7 +43,9 @@ struct Guard { Guard(){ pthread_mutex_lock(&M); } ~Guard(){ pthread_mutex_unlock
 EXPORT int RegHotPlugCallback(hot_t cb,void*d){ if(start())return FAIL; if(cb)cb(0,true,d); return OK; }
 EXPORT int RegRefreshCallback(void*,void*){ return OK; } EXPORT int RegHwcEventCallback(void*,void*){ return OK; } EXPORT int RegSeamlessChangeCallback(void*,void*){ return OK; } EXPORT int RegDisplayVBlankIdleCallback(void*,void*){ return OK; }
 EXPORT int RegDisplayVBlankCallback(u32 dev,vblank_t cb,void*d){ DEV; Guard g; vb=cb; vbd=d; pthread_cond_broadcast(&CV); return OK; }
-EXPORT int SetDisplayVsyncEnabled(u32 dev,bool on){ DEV; Guard g; vson=on; pthread_cond_broadcast(&CV); return OK; }
+EXPORT int SetDisplayVsyncEnabled(u32 dev,bool on){ DEV; Guard g; const bool was=vson; vson=on; if(on&&!was)vsync_last=now(); pthread_cond_broadcast(&CV);
+ if(started&&on!=was){ DMsg m; memset(&m,0,D_HEAD); m.type=D_VSYNC; m.n=on; d_send(X.s,m,D_HEAD,nullptr,0); } // HarmonyOS listens to a few beats and then counts by itself: the rest would wake two programs each time for nothing
+ return OK; }
 EXPORT int WaitForVBlank(u32 dev,u64*ns){ DEV; if(ns)*ns=now(); return OK; }
 EXPORT int InitDisplay(u32 dev){ DEV; return start(); } EXPORT int DeinitDisplay(u32 dev){ DEV; return OK; }
 EXPORT int GetDisplayCapability(u32 dev,Cap&c){ DEV; c.type=1; c.phyw=(u32)(SW*254/(DPI*10)); c.phyh=(u32)(SH*254/(DPI*10)); c.layers=12; c.virt=0; c.wb=false; c.nprop=0; return OK; }

@@ -20,7 +20,9 @@ iPhone ─ Droidmony.app (Swift) ─ 引擎 ─ Linux 6.12 ─ host (ios/guest/h
 * **虚拟机内的时间走得比较慢。** HarmonyOS 会结束响应超时的服务，速度太慢时会不断重启。因此启动期间，虚拟机的时钟按处理器速度放慢到真实时间的 1/2 至 1/12；启动完成后会尽量加快，最高到真实速度。速度与 iPhone 18 Pro 相近的手机从一开始就使用真实速度，但首次启动要安装应用，仍会放慢；如果启动失败或超过两分钟，时间仍会放慢。动画也会相应变慢；日期、时间和声音不受影响。可在设置中修改。
 * **内存。** 占用过多内存的应用会被 iOS 结束。可用内存不足约 2.7 GB 时，虚拟机的内存会放进文件，速度更慢。IPA 中申请了 `increased-memory-limit` 权限，是否生效取决于签名方式。应用首页的“更多内存”会显示当前是否生效，以及如何用 [GetMoreRam](https://github.com/hugeBlack/GetMoreRam) 开启（在 LiveContainer 中运行时，要为 LiveContainer 开启）。
 * **画面经由 Metal**，共两处。一是 HarmonyOS 自己的绘制：它的 Vulkan 调用经 Mesa 的 Venus 交给引擎，再由 MoltenVK 或 KosmicKrisp（iOS 26 及以后，尚未在 iPhone 上试过）执行。二是屏幕合成：HarmonyOS 的各个画面（壁纸、窗口、状态栏等）不再在虚拟机里合成，引擎只告诉应用每个画面在哪里，由应用用 Metal 直接从虚拟机的内存合成（`protocol/layers.h`、`ios/guest/screen.cc`、`ios/engine/gpu.c`、`ios/App/Compose.swift`、`ios/App/Screen.swift`）。如果 Metal 有问题，可在“设置 › 图形绘制”中让 HarmonyOS 改用处理器绘制（Mesa 的 lavapipe），这时会关闭页面切换动画。
-* **正在用的应用优先。** HarmonyOS 会把程序分成前台应用、图形、后台等组。在 Android 上，这些分组只是没人读取的文件；在这里，它们接到了内核真正的处理器分组上（`ios/guest/groups.h`），后台程序不再和正在用的应用平分处理器。iPhone 的处理器核心有快有慢：虚拟机的前几个处理器以更高的优先级交给 iOS，并告诉虚拟机的内核它们是快核（`ios/engine/board.c`、`tree.c`）。
+* **正在用的应用优先。** HarmonyOS 会把程序分成前台应用、图形、后台等组。在 Android 上，这些分组只是没人读取的文件；在这里，它们接到了内核真正的处理器分组上（`ios/guest/groups.h`），后台程序不再和正在用的应用平分处理器。iPhone 的处理器核心有快有慢：虚拟机的前几个处理器以更高的优先级交给 iOS，并告诉虚拟机的内核它们是快核（`ios/engine/board.c`、`tree.c`）。HarmonyOS 没有分组的程序（装满应用时超过 170 个）由 Droidmony 分组：系统服务、没人在看的应用、正在启动的应用，以及只写日志的程序。
+* **没事做时真正休息。** 虚拟处理器空闲时一直睡到有事为止，引擎里负责定时唤醒的线程也一样；HarmonyOS 不需要屏幕节拍时，节拍也会停下（`ios/guest/screen.cc`）。手机过热或打开“降低发热”时，较慢的虚拟处理器只使用节能核心。
+* **翻译结果分段清理。** 存放翻译结果的内存满了以后，只清掉最旧的十六分之一，不再全部丢弃重来（`hv_next_part`，测试见 `ios/test/fill.c`）。
 * **开机动画由 iOS 播放。** 虚拟机把固件自带的动画文件交给应用（只传一次），由手机本机解码播放（`ios/App/Film.swift`）。动画只播放一遍，最后一帧会停留到 HarmonyOS 报告启动完成（`bootevent.boot.completed`）。
 * **安全芯片有自己的密钥**（`ios/guest/chip.h`、`ios/App/Chip.swift`），与 Android 上的 `Chip.kt` 相同。根密钥和令牌密钥在虚拟机内随机生成，不会离开虚拟机；认证密钥和证书由 iOS 生成，证书中注明“not a Huawei device”。首次发现没有密钥时生成，保存在数据盘中，之后不会更换。
 * **液态玻璃**：由图形芯片绘制时默认与 Pura 70 相同，由处理器绘制时为最低档（设置 › 液态玻璃）。

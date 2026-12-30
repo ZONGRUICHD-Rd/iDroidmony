@@ -35,8 +35,9 @@
 #endif
 static HvMachine m; static HvCpu cpus[HV_MAX_CPUS]; static int ncpus; static HvGic *gic; static HvPl031 *rtc; static DmBlk *blk[12]; static int nblk; static DmConsole *con; static DmGpu *gpu; static FILE *serial; static volatile int over;
 
-static volatile int held; void dm_hold(int on) { held = on; }
-static uint64_t tick(HvMachine *mm, HvCpu *c) { while (held && !over) usleep(5000); if (c->index) return hv_timer_update(gic, c); hv_dev_lock(mm); uint64_t t = hv_timer_update(gic, c); hv_pl031_tick(rtc); for (int i = 0; i < nblk; i++) dm_blk_poll(blk[i]); if (con) dm_console_poll(con); dm_net_poll(); hv_dev_unlock(mm); return t; }
+static volatile int held, heat; void dm_hold(int on) { held = on; } void dm_heat(int level) { heat = level; }
+static void urgency(int cpu);
+static uint64_t tick(HvMachine *mm, HvCpu *c) { while (held && !over) usleep(5000); static __thread int known; if (known != heat) known = heat, urgency((int)c->index); if (c->index) return hv_timer_update(gic, c); hv_dev_lock(mm); uint64_t t = hv_timer_update(gic, c); hv_pl031_tick(rtc); for (int i = 0; i < nblk; i++) dm_blk_poll(blk[i]); if (con) dm_console_poll(con); dm_net_poll(); hv_dev_unlock(mm); return t; }
 static void put(void *me, uint8_t c) { (void)me; if (serial) { fputc(c, serial); if (c == '\n') fflush(serial); } }
 static const char *load(const char *path, uint64_t at, uint64_t end, uint64_t *size) { FILE *f = path ? fopen(path, "rb") : NULL; if (!f) return "a file of the machine is missing"; struct stat s; fstat(fileno(f), &s); *size = (uint64_t)s.st_size; const char *e = NULL; if (at + *size > end || fread(m.main_ram->host + (at - DM_RAM), 1, *size, f) != *size) e = "a file of the machine cannot be read"; fclose(f); return e; }
 
@@ -68,27 +69,36 @@ const char *dm_create(const DmConfig *c) {
     static const char *const names[3] = {"moe.n4tsu.droidmony.ctl", "moe.n4tsu.droidmony.snd", "moe.n4tsu.droidmony.dev"}; if (c->ports[0] && !(con = dm_console(&m, bus, names, c->ports))) return "no connection to the machine"; dm_rng(&m, bus); static const uint8_t mac[6] = {0x52, 0x54, 0, 0x12, 0x34, 0x56}; dm_net_attach(&m, hv_virtio_net_create(&m, bus, mac));
     m.tick = tick; for (int i = 0; i < ncpus; i++) { HvCpu *p = &cpus[i]; hv_cpu_reset_index(p, &m, (uint32_t)i); p->mpidr = 0x80000000ull | (uint32_t)i; p->off = i > 0; if (!i) p->pc = image, p->x[0] = tree; } return NULL;
 }
-static void ready(int cpu) { static __thread int done; if (done) return; done = 1; stack_t s = {.ss_sp = malloc(1 << 16), .ss_size = 1 << 16}; sigaltstack(&s, NULL); sigset_t b; sigfillset(&b); sigdelset(&b, SIGSEGV); sigdelset(&b, SIGBUS); sigdelset(&b, SIGILL); sigdelset(&b, SIGTRAP); sigdelset(&b, SIGFPE); sigdelset(&b, SIGABRT); pthread_sigmask(SIG_BLOCK, &b, NULL);
+/// The efficient cores need a fraction of the power for the same work; threads for which "utility" is enough run nowhere else.
+static void urgency(int cpu) {
+    int h = heat; m.lax[cpu] = cpu < big && h < 3 ? 0 : cpu < big || h < 2 ? 1 : 2;
 #ifdef __APPLE__
-    if (cpu < big) pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, -10); else pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0); // still behind the threads that draw the screen
+    if (cpu < big && h < 3) pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, -10); /* still behind the threads that draw the screen */ else pthread_set_qos_class_self_np(cpu < big || h < 2 || !big ? QOS_CLASS_USER_INITIATED : QOS_CLASS_UTILITY, 0);
 #endif
+}
+static void ready(int cpu) { static __thread int done; if (done) return; done = 1; stack_t s = {.ss_sp = malloc(1 << 16), .ss_size = 1 << 16}; sigaltstack(&s, NULL); sigset_t b; sigfillset(&b); sigdelset(&b, SIGSEGV); sigdelset(&b, SIGBUS); sigdelset(&b, SIGILL); sigdelset(&b, SIGTRAP); sigdelset(&b, SIGFPE); sigdelset(&b, SIGABRT); pthread_sigmask(SIG_BLOCK, &b, NULL);
+    urgency(cpu);
 }
 static void *other(void *p) { ready((int)((HvCpu *)p - cpus)); hv_run(p); return NULL; }
 /// A line every 5 s in which much was translated or became invalid, or all of it was thrown away and begun anew: whether pauses come from there.
 static void work(void) {
     static HvStats old; static uint64_t at; uint64_t now = mach_absolute_time(); double s = (double)(now - at) / 24e6; /* the counter of all iPhones */ if (at && s < 5) return; HvStats n = m.stats;
-    if (at && (n.translations - old.translations > 5000 || n.flush_smc - old.flush_smc > 500 || n.block_flushes != old.block_flushes)) { time_t t = time(NULL); struct tm d; localtime_r(&t, &d); fprintf(stderr, "%02d:%02d:%02d translated %llu blocks in %.1f s, which took the processors %.0f ms, and %.0f ms of waiting for each other; %llu pages of code became invalid; room %zu of %zu MB; begun anew %llu times (full %llu); processors idle %.0f%%\n", d.tm_hour, d.tm_min, d.tm_sec, (unsigned long long)(n.translations - old.translations), s, (double)(n.translate_ticks - old.translate_ticks) / 24e3, (double)(n.tr_wait_ticks - old.tr_wait_ticks) / 24e3, (unsigned long long)(n.flush_smc - old.flush_smc), m.jit.used >> 18, m.jit.capacity >> 18, (unsigned long long)n.block_flushes, (unsigned long long)n.flush_full, 100.0 * (double)(n.wfi_ticks - old.wfi_ticks) / (double)(now - at) / ncpus); }
+    if (at && (n.translations - old.translations > 5000 || n.flush_smc - old.flush_smc > 500 || n.block_flushes != old.block_flushes)) { time_t t = time(NULL); struct tm d; localtime_r(&t, &d); fprintf(stderr, "%02d:%02d:%02d translated %llu blocks in %.1f s, which took the processors %.0f ms, and %.0f ms of waiting for each other; %llu pages of code became invalid; room %zu of %zu MB; begun anew %llu times (full %llu, %llu parts emptied in %.1f ms, the longest %.1f); processors idle %.0f%%, asleep %llu times\n", d.tm_hour, d.tm_min, d.tm_sec, (unsigned long long)(n.translations - old.translations), s, (double)(n.translate_ticks - old.translate_ticks) / 24e3, (double)(n.tr_wait_ticks - old.tr_wait_ticks) / 24e3, (unsigned long long)(n.flush_smc - old.flush_smc), m.jit.used >> 18, m.jit.capacity >> 18, (unsigned long long)n.block_flushes, (unsigned long long)n.flush_full, (unsigned long long)(n.parts_emptied - old.parts_emptied), (double)(n.part_ticks - old.part_ticks) / 24e3, (double)n.part_worst / 24e3, 100.0 * (double)(n.wfi_ticks - old.wfi_ticks) / (double)(now - at) / ncpus, (unsigned long long)(n.wfi - old.wfi)); }
     old = n; at = now; }
 /// Makes the processors look up from the code they run: all of them every 2 ms, and one whose timer is due within a quarter of a millisecond. This thread sleeps until then: each time it wakes it takes a fast core away from somebody.
+/// While none of them has anything to do it sleeps until one does (hv_kicker_wake): 500 times a second for nothing kept the phone from resting at all.
+static int active(void) { int n = 0; for (int k = 0; k < ncpus; k++) n |= __atomic_load_n(&m.percpu[k].active, __ATOMIC_SEQ_CST); return n; } 
 static void *kicks(void *p) {
 #ifdef __APPLE__
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 #endif
-    uint64_t all = 0; while (!over) { int busy = 0; for (int k = 0; k < ncpus; k++) busy |= __atomic_load_n(&m.percpu[k].active, __ATOMIC_RELAXED); uint64_t now = mach_absolute_time(), at = now + 48000 /* 2 ms */; if (now >= all) { all = at; hv_machine_kick_all(&m); work(); } else if (all < at) at = all;
+    uint64_t all = 0; int still = 0; while (!over) { int busy = active();
+        if (busy) still = 0; else if (++still > 1) { pthread_mutex_lock(&m.kicker_mu); __atomic_store_n(&m.kicker_sleeps, 1, __ATOMIC_SEQ_CST); if (!active() && !over) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t); t.tv_sec += 5; while (m.kicker_sleeps && !over && !pthread_cond_timedwait(&m.kicker_cv, &m.kicker_mu, &t)) {} } __atomic_store_n(&m.kicker_sleeps, 0, __ATOMIC_SEQ_CST); pthread_mutex_unlock(&m.kicker_mu); still = 0; busy = 1; }
+        uint64_t now = mach_absolute_time(), at = now + 48000 /* 2 ms */; if (now >= all) { all = at; hv_machine_kick_all(&m); work(); } else if (all < at) at = all;
         if (busy) for (int k = 0; k < ncpus; k++) { uint64_t due = __atomic_load_n(&cpus[k].timer_due, __ATOMIC_RELAXED); if (!due) continue; if (now < due) { if (due < at) at = due; } else if (!__atomic_load_n(&cpus[k].exit_req, __ATOMIC_RELAXED)) __atomic_store_n(&cpus[k].exit_req, 1, __ATOMIC_SEQ_CST); }
         uint64_t left = (at - now) / 24; usleep(left < 250 ? 250 : (useconds_t)left); } return p; }
 int dm_run(void) {
-    pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 8u << 20); pthread_t t[HV_MAX_CPUS], k; for (int i = 1; i < ncpus; i++) pthread_create(&t[i], &a, other, &cpus[i]); pthread_create(&k, NULL, kicks, NULL); ready(0); int r = hv_run(&cpus[0]), how = cpus[0].halted; over = 1;
+    pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 8u << 20); pthread_t t[HV_MAX_CPUS], k; for (int i = 1; i < ncpus; i++) pthread_create(&t[i], &a, other, &cpus[i]); pthread_create(&k, NULL, kicks, NULL); ready(0); int r = hv_run(&cpus[0]), how = cpus[0].halted; over = 1; hv_kicker_wake(&m);
     if (!how) fprintf(stderr, "the engine stopped: %d at %llx, level %u\n", r, (unsigned long long)cpus[0].pc, cpus[0].el); for (int i = 0; i < ncpus; i++) if (!cpus[i].halted) cpus[i].halted = 1; hv_machine_kick_all(&m); for (int i = 1; i < ncpus; i++) { hv_cpu_wake(&cpus[i]); pthread_join(t[i], NULL); } pthread_join(k, NULL); for (int i = 0; i < nblk; i++) dm_blk_sync(blk[i]); if (serial) fflush(serial); return !how ? 2 : how == 2;
 }
 void *dm_shared(uint32_t id, size_t *size) { return gpu ? dm_gpu_shared(gpu, id, size) : NULL; }

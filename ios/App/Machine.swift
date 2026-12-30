@@ -12,7 +12,7 @@ struct Settings {
     static var chip: Bool { graphics != 0 && !noJit && Engine.has(.jit) }
     static var width: Int { number("width", chip ? 720 : 480) }
     /// How many pictures in a second: 30, 60 or, where the panel has them, 120.
-    static var fps: Int { let n = number("fps", 0); return n <= 0 ? (chip ? 60 : 30) : min(max(n, 30), panel) }
+    static var fps: Int { let n = number("fps", 0); return n <= 0 ? (chip ? 60 : 30) : min(max(n, 30), d.bool(forKey: "cool") ? 60 : panel) }
     static let panel = max(60, UIScreen.main.maximumFramesPerSecond)
     static var moves: Bool { number("moves", 1) != 0 } // HarmonyOS' animations; never where the processors draw
     /// How much of HarmonyOS' liquid glass is drawn: 0 all of it, 1 what the Pura 70 has (the default), 2 the least. Always the least where the processors draw (ios/guest/prepare.cc).
@@ -23,6 +23,10 @@ struct Settings {
     static var graphics: Int { number("graphics", 1) } // 0: the processors draw, 1 MoltenVK, 2 KosmicKrisp
     static var noJit: Bool { d.bool(forKey: "noJit") }
     static var keepAll: Bool { d.bool(forKey: "allApps") }
+    /// The additional apps are to go at the next start (ios/guest/first.h); off again once HarmonyOS has come to its desktop.
+    static var trim: Bool { !keepAll && d.bool(forKey: "trim") }
+    /// Less heat and a longer battery: 60 pictures in a second at most, and the machine's slower processors stay on the efficient cores. The phone's own low power mode asks for the same.
+    static var cool: Bool { d.bool(forKey: "cool") || ProcessInfo.processInfo.isLowPowerModeEnabled }
     /// Which of several HarmonyOS on the same firmware: each has its own data disk (Boxes).
     static var box: Int { number("box", 0) }
     static var turns: Bool { number("turns", 1) != 0 } // HarmonyOS hears how the phone is held
@@ -117,6 +121,8 @@ final class Machine: ObservableObject {
         c.me = Unmanaged.passUnretained(screen).toOpaque(); c.picture = { me, p, w, h, row in guard let me, let p else { return }; Unmanaged<Screen>.fromOpaque(me).takeUnretainedValue().show(p, Int(w), Int(h), Int(row)) }
         c.layers = { me, n, l, k, w, h in guard let me else { return }; Unmanaged<Screen>.fromOpaque(me).takeUnretainedValue().show(n, UnsafeBufferPointer(start: l, count: Int(k)), Int(w), Int(h)) }; screen.shown = e.shown; screen.stay = 0.9 / Double(max(1, Settings.fps)) // a little less than one: the panel makes whole steps of it
         hold = e.hold; share = { e.shared($0, $1) }
+        var known = -1; func warmth() { let p = ProcessInfo.processInfo, h = max(p.thermalState.rawValue, Settings.cool ? 2 : 0); e.heat(Int32(h)); if h != known { known = h; print("heat: \(p.thermalState.rawValue), the engine is told \(h)") } }; warmth()
+        for n in [ProcessInfo.thermalStateDidChangeNotification, .NSProcessInfoPowerStateDidChange, UserDefaults.didChangeNotification] { NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { _ in warmth() } }
         try Engine.run(e, c, folder: run) { r in print("end: \(r)"); Files.remove(run); if r == 2 { Files.doing("gave up"); self.set(.failed(t("The engine has given up; the logs say more.", "引擎已停止运行，详情见日志。"))) } else { Files.remove(Files.flag); self.set(.ended) } }
         running = true; Thread.detachNewThread { var last = 0, k = 0; while true { let m = Memory.now; if abs(m.taken - last) > 200 || k % 6 == 0 { last = m.taken; print("memory: \(m.taken) MB taken, \(m.left) MB left") }; k += 1; sleep(5) } } // if iOS ends the app, the last log tells how much it had
         try join()
@@ -125,7 +131,7 @@ final class Machine: ObservableObject {
     func seen(_ on: Bool) { if running, state != .ended, Files.has(Files.flag) { Files.doing(on ? "run" : "rest") } }
     private func words() -> String { // %XX for what a word of the kernel's command line cannot hold
         var ok = CharacterSet.alphanumerics; ok.insert(charactersIn: "-_./:+"); func e(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: ok.intersection(CharacterSet(charactersIn: Unicode.Scalar(33)...Unicode.Scalar(126)))) ?? "" }
-        let (l, s) = Machine.battery(); var m = ["w": "\(width)", "h": "\(height)", "hz": "\(Settings.fps)", "dpi": "\(width * 160 / 360)", "zone": TimeZone.current.identifier, "battery": "\(l)", "charging": "\(s)", "apps": Settings.keepAll ? "all" : "few", "slow": "\(Settings.slow)", "anim": Settings.moves ? "" : "0", "glass": "\(Settings.glass)", "film": Films.word, "drivers": UserDefaults.standard.bool(forKey: "oldDrivers") ? "old" : ""]
+        let (l, s) = Machine.battery(); var m = ["w": "\(width)", "h": "\(height)", "hz": "\(Settings.fps)", "dpi": "\(width * 160 / 360)", "zone": TimeZone.current.identifier, "battery": "\(l)", "charging": "\(s)", "apps": Settings.keepAll ? "all" : Settings.trim ? "trim" : "few", "slow": "\(Settings.slow)", "anim": Settings.moves ? "" : "0", "glass": "\(Settings.glass)", "film": Films.word, "drivers": UserDefaults.standard.bool(forKey: "oldDrivers") ? "old" : ""]
         for (k, v) in ["device.name": "name", "device.model": "model", "device.serial": "serial"] { m[k] = Settings.text(v) }
         return "console=ttyAMA0 loglevel=6 panic=-1 " + m.filter { !$0.value.isEmpty }.map { "drmy.\($0.key)=\(e($0.value))" }.sorted().joined(separator: " ") }
     /// Android's numbers for the battery's state: 1 charging, 2 discharging, 4 full.
@@ -134,7 +140,7 @@ final class Machine: ObservableObject {
     private func listen(_ c: Wire) { var b = Data(); while let d = c.some(65536) { b.append(d); while let i = b.firstIndex(of: 10) { heard(String(decoding: b[b.startIndex ..< i], as: UTF8.self)); b = Data(b[(i + 1)...]) } } }
     private func heard(_ l: String) { let w = l.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false).map(String.init); DispatchQueue.main.async { self.boot.heard() }; switch w[0] {
         case "hello": tellTime(); set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS")))
-        case "state": switch w.count > 1 ? w[1] : "" { case "preparing": set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS"))); case "cleaning": DispatchQueue.main.async { self.boot.cleaned = true }; case "starting": set(.starting(t("HarmonyOS is starting", "HarmonyOS正在启动"))); DispatchQueue.main.async { self.boot.programs = 0; self.boot.apps = 0; self.boot.had = 0; self.boot.desktop = false }; case "running": set(.running); phone?.light.start(); case "stopping", "off": set(.stopping); default: break }
+        case "state": switch w.count > 1 ? w[1] : "" { case "preparing": set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS"))); case "cleaning": DispatchQueue.main.async { self.boot.cleaned = true }; case "starting": set(.starting(t("HarmonyOS is starting", "HarmonyOS正在启动"))); DispatchQueue.main.async { self.boot.programs = 0; self.boot.apps = 0; self.boot.had = 0; self.boot.desktop = false }; case "running": set(.running); UserDefaults.standard.removeObject(forKey: "trim"); phone?.light.start(); case "stopping", "off": set(.stopping); default: break }
         case "apps": if w.count == 3, let n = Int(w[1]), let all = Int(w[2]) { DispatchQueue.main.async { if n > self.boot.apps { self.boot.stuck = nil }; if self.boot.apps == 0 { self.boot.had = n }; self.boot.apps = n; self.boot.all = all } }
         case "installs": if w.count == 2, let n = Int(w[1]) { DispatchQueue.main.async { self.boot.installs = n } }
         case "boot": let k = l.split(separator: " ").compactMap { Int($0) }; if k.count == 5 { DispatchQueue.main.async { self.boot.programs = k[1]; self.boot.busy = k[2]; self.boot.desktop = k[4] == 1 } }

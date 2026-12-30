@@ -36,6 +36,8 @@ int dm_run(void);
 void dm_stop(void);
 /// Holds the processors still (or lets them go on): iOS lets no app in the background use the graphics chip
 void dm_hold(int on);
+/// How warm the phone is (iOS' thermalState, 0 to 3). When it is hot the machine's slower processors take the efficient cores only: otherwise iOS slows all of them down
+void dm_heat(int level);
 /// The program shows this frame now and has done with those before it: HarmonyOS may draw in their pictures again. kept 0: with this one, too
 void dm_shown(uint64_t frame, int kept);
 /// Memory that a program in the machine and the app both see: the resource of this number, or NULL. It stays from then on.
