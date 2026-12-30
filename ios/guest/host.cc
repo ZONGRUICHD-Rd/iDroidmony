@@ -13,6 +13,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <sys/personality.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
@@ -109,7 +110,8 @@ static bool once(){ app_event("state preparing"); if(!prepare(conf))fail("the fi
   if(!shown)brisk=false; up=false; kill(-1,SIGKILL); over(d,2000); down=0; screen_forget(); return code==43||stopping; }
 
 int main(int n,char**a){ if(n>1&&!strcmp(a[1],"--adjust"))return adjust_main(n,a); if(getpid()!=1){ fprintf(stderr,"this is the first program of a virtual machine\n"); return 2; }
-  umask(0); signal(SIGPIPE,SIG_IGN); mnt("proc","/proc","proc"); mnt("sys","/sys","sysfs"); mnt("dev","/dev","devtmpfs"); mkdir("/dev/pts",0755); mnt("devpts","/dev/pts","devpts",0,"mode=0620,ptmxmode=0666"); mkdir("/dev/shm",01777); mnt("shm","/dev/shm","tmpfs"); mnt("debugfs","/sys/kernel/debug","debugfs"); mnt("cgroup2","/sys/fs/cgroup","cgroup2"); if(!exists("/dev/fd"))(void)!symlink("/proc/self/fd","/dev/fd");
+  // the engine knows what it has translated by its address too: a library that lies at the same place in every program is translated once, not once for each
+  personality(ADDR_NO_RANDOMIZE); umask(0); signal(SIGPIPE,SIG_IGN); mnt("proc","/proc","proc"); mnt("sys","/sys","sysfs"); mnt("dev","/dev","devtmpfs"); mkdir("/dev/pts",0755); mnt("devpts","/dev/pts","devpts",0,"mode=0620,ptmxmode=0666"); mkdir("/dev/shm",01777); mnt("shm","/dev/shm","tmpfs"); mnt("debugfs","/sys/kernel/debug","debugfs"); mnt("cgroup2","/sys/fs/cgroup","cgroup2"); if(!exists("/dev/fd"))(void)!symlink("/proc/self/fd","/dev/fd");
   put("/proc/sys/kernel/printk_devkmsg","on\n"); std::thread(reaper).detach(); { std::string l=read_file("/proc/cmdline"),w; auto word=[&]{ if(w.rfind("drmy.",0)==0){ size_t q=w.find('='); std::string v,x=q==w.npos?"1":w.substr(q+1); for(size_t i=0;i<x.size();i++)if(x[i]=='%'&&i+2<x.size()){ v+=(char)strtol(x.substr(i+1,2).c_str(),nullptr,16); i+=2; } else v+=x[i]; conf.m[w.substr(5,q==w.npos?w.npos:q-5)]=v; } w.clear(); }; for(char c:l)if(isspace((unsigned char)c))word(); else w+=c; word(); }
   for(int i=0;i<50&&ctl<0;i++){ ctl=port("moe.n4tsu.droidmony.ctl"); if(ctl<0)usleep(50000); } snd=port("moe.n4tsu.droidmony.snd"); app_event("hello 1");
   // the fences of the pictures: a timeline that the processor moves (drivers/link.h)

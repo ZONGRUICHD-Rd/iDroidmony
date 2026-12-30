@@ -518,10 +518,12 @@
        else if (!strcmp(props->extensionName, "VK_EXT_external_memory_dma_buf"))
 --- a/src/venus/vkr_pipeline.c
 +++ a/src/venus/vkr_pipeline.c
-@@ -7,6 +7,82 @@
+@@ -7,6 +7,102 @@
  
  #include "vkr_pipeline_gen.h"
  
++#include <time.h>
++
 +/* What has become of the last pipelines, for the log when something is wrong with one. */
 +static struct {
 +   uint64_t id, more[4];
@@ -598,10 +600,28 @@
 +      tidy_code(i);
 +}
 +
++/* Compiling holds up whoever wants to draw: a line for what took long. */
++static uint64_t
++clock_ms(void)
++{
++   struct timespec t;
++   clock_gettime(CLOCK_MONOTONIC, &t);
++   return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
++}
++
++static void
++tell_slow(struct vkr_context *ctx, const char *what, uint32_t n, uint64_t since)
++{
++   static atomic_uint said;
++   const uint64_t took = clock_ms() - since;
++   if (took >= 50 && atomic_fetch_add(&said, 1) < 80)
++      vkr_log("context %u: %u %s took %u ms", ctx->ctx_id, n, what, (unsigned)took);
++}
++
  static void
  vkr_dispatch_vkCreateShaderModule(struct vn_dispatch_context *dispatch,
                                    struct vn_command_vkCreateShaderModule *args)
-@@ -41,6 +117,7 @@
+@@ -41,6 +137,7 @@
        return;
     }
  
@@ -609,7 +629,7 @@
     vkr_shader_module_create_and_add(dispatch->data, args);
  }
  
-@@ -114,7 +191,28 @@
+@@ -114,7 +211,30 @@
     struct vkr_device *dev = vkr_device_from_handle(args->device);
     struct object_array arr;
  
@@ -630,7 +650,9 @@
 +      for (uint32_t j = 0; j < args->pCreateInfos[i].stageCount; j++)
 +         tidy_stage(&args->pCreateInfos[i].pStages[j]);
 +
++   const uint64_t t = clock_ms();
 +   const VkResult ret = vkr_graphics_pipeline_create_array(ctx, args, &arr);
++   tell_slow(ctx, "graphics pipelines", args->createInfoCount, t);
 +   for (uint32_t i = 0; i < n; i++)
 +      tell(ctx, ids[i], 1, args->ret);
 +   if (args->ret != VK_SUCCESS)
@@ -639,7 +661,7 @@
        return;
  
     vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
-@@ -129,7 +227,22 @@
+@@ -129,7 +249,24 @@
     struct vkr_device *dev = vkr_device_from_handle(args->device);
     struct object_array arr;
  
@@ -654,7 +676,9 @@
 +   for (uint32_t i = 0; i < args->createInfoCount; i++)
 +      tidy_stage(&args->pCreateInfos[i].stage);
 +
++   const uint64_t t = clock_ms();
 +   const VkResult ret = vkr_compute_pipeline_create_array(ctx, args, &arr);
++   tell_slow(ctx, "compute pipelines", args->createInfoCount, t);
 +   for (uint32_t i = 0; i < n; i++)
 +      tell(ctx, ids[i], 1, args->ret);
 +   if (args->ret != VK_SUCCESS)
@@ -663,7 +687,7 @@
        return;
  
     vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
-@@ -139,6 +252,8 @@
+@@ -139,6 +276,8 @@
  vkr_dispatch_vkDestroyPipeline(struct vn_dispatch_context *dispatch,
                                 struct vn_command_vkDestroyPipeline *args)
  {
