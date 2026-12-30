@@ -45,18 +45,18 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 ### 第 2 步：安装 iDroidmony
 
 1. 从[发布页面](../../releases/latest)下载 `iDroidmony-…-unsigned.ipa`。标有 Pre-release 的是测试版，可能无法启动。
-2. 在 LiveContainer 里导入这个 IPA。安装后显示的名称是 **Droidmony**。
+2. 在 LiveContainer 里导入这个 IPA。安装后显示的名称是 **iDroidmony**（0.1.0 里还显示为 Droidmony）。
 3. 下载 JIT 脚本 [`jit.js`](https://raw.githubusercontent.com/ZONGRUICHD-Rd/iDroidmony/main/ios/App/jit.js)，保存到“文件”。
-4. 在 LiveContainer 里长按 Droidmony，进入“设置”，打开“以 JIT 启动”，再点“编辑 / 选择此游戏的 JIT 脚本”，选择刚才的 `jit.js`。
+4. 在 LiveContainer 里长按 iDroidmony，进入“设置”，打开“以 JIT 启动”，再点“编辑 / 选择此游戏的 JIT 脚本”，选择刚才的 `jit.js`。
 
 ### 第 3 步：下载 HarmonyOS
 
-1. 打开 Droidmony，点“下载”。固件直接来自 HUAWEI 的服务器；已有完整固件包时，可以点“从文件导入…”。
-2. 完成前让 Droidmony 保持在前台，切到后台会中断下载。
+1. 打开 iDroidmony，点“下载”。固件直接来自 HUAWEI 的服务器；已有完整固件包时，可以点“从文件导入…”。
+2. 完成前让 iDroidmony 保持在前台，切到后台会中断下载。
 
 ### 第 4 步：启动
 
-1. 完全关闭 Droidmony，再从 LiveContainer 打开。**请单独打开，不要用多任务窗口**，否则会卡死。
+1. 完全关闭 iDroidmony，再从 LiveContainer 打开。**请单独打开，不要用多任务窗口**，否则会卡死。
 2. 看到“JIT已启用”后，尽快点“启动”。准备内存时，应用会停住一分钟左右，这是正常的。
 3. 接上充电器，保持应用在前台。**首次启动耗时很长**，因为 HarmonyOS 要安装自带的应用，之后会快一些。
 
@@ -69,7 +69,7 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 | 打开菜单（键盘、返回、音量、电源、日志、关机） | 三指从屏幕顶部下滑 |
 | 唤醒已熄灭的屏幕 | 轻点屏幕 |
 | 关闭 HarmonyOS | 菜单 › 关机 |
-| 再次启动 | 关闭 Droidmony，重新打开并启用 JIT |
+| 再次启动 | 关闭 iDroidmony，重新打开并启用 JIT |
 
 ### 建议的设置
 
@@ -86,7 +86,7 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 
 | 现象 | 解决办法 |
 |---|---|
-| 提示调试器没有回应 | 重新选择 `jit.js`，完全关闭 Droidmony 后再打开 |
+| 提示调试器没有回应 | 重新选择 `jit.js`，完全关闭 iDroidmony 后再打开 |
 | ``missing field `public_key` `` | 配对文件是旧格式，请在 LiveContainer-Ultimate 里重新配对手机 |
 | 无法连接 `10.7.0.1` | 打开 LocalDevVPN，并关闭其他 VPN |
 | 提示缺少 `LiveProcess.appex` | 重新安装 LiveContainer-Ultimate，并选择保留扩展 |
@@ -94,7 +94,7 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 | 上次运行意外结束 | 可能是内存不足：关闭其他应用，或在设置里减少内存 |
 | 打开应用时卡顿 | 已知问题，正在改进 |
 
-更新时直接覆盖安装。**不要先删除 Droidmony**，否则固件和 HarmonyOS 里的数据会一起删除。
+更新时直接覆盖安装。**不要先删除 iDroidmony**，否则固件和 HarmonyOS 里的数据会一起删除。
 
 不使用 LiveContainer 时，也可以用 SideStore、AltStore 或 Sideloadly 签名安装，并用 [StikDebug](https://github.com/StikDebug/StikDebug#how-to-enable-jit) 启用 JIT。原理和更多细节见[技术说明](docs/ios.zh.md)。
 

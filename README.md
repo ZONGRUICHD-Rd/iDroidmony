@@ -45,18 +45,18 @@ iDroidmony starts HUAWEI's own HarmonyOS 7, the one of the Pura 70 Pro+, on an i
 ### Step 2: install iDroidmony
 
 1. Download `iDroidmony-…-unsigned.ipa` from the [releases](../../releases/latest). Those marked Pre-release are tests and may not start.
-2. Import the IPA in LiveContainer. The app is called **Droidmony** there.
+2. Import the IPA in LiveContainer. The app is called **iDroidmony** there (in 0.1.0 still Droidmony).
 3. Download the JIT script [`jit.js`](https://raw.githubusercontent.com/ZONGRUICHD-Rd/iDroidmony/main/ios/App/jit.js) and save it to Files.
-4. In LiveContainer hold Droidmony, open its settings, switch "Launch with JIT" on and choose that `jit.js` as its script.
+4. In LiveContainer hold iDroidmony, open its settings, switch "Launch with JIT" on and choose that `jit.js` as its script.
 
 ### Step 3: download HarmonyOS
 
-1. Open Droidmony and tap Download. The firmware comes from HUAWEI's server; if you have a full package already, use "From a file…".
-2. Keep Droidmony open until it is done: iOS stops the download in the background.
+1. Open iDroidmony and tap Download. The firmware comes from HUAWEI's server; if you have a full package already, use "From a file…".
+2. Keep iDroidmony open until it is done: iOS stops the download in the background.
 
 ### Step 4: start
 
-1. Close Droidmony completely and open it from LiveContainer again, **as the only app and not in a window**: in a window it freezes.
+1. Close iDroidmony completely and open it from LiveContainer again, **as the only app and not in a window**: in a window it freezes.
 2. When it says that JIT is on, tap Start soon after. The app stands still for about a minute while the memory is prepared; that is normal.
 3. Leave the phone on its charger and the app open. **The first start takes very long**, since HarmonyOS installs its own apps; later ones are quicker.
 
@@ -69,7 +69,7 @@ If it says that JIT is off, tap "Switch JIT on with StikDebug", which uses the S
 | open the menu (keyboard, back, volume, power, logs, switching off) | swipe down from the top with three fingers |
 | wake the screen | tap it |
 | switch HarmonyOS off | menu › Switch off |
-| start it again | close Droidmony, open it and switch JIT on again |
+| start it again | close iDroidmony, open it and switch JIT on again |
 
 ### Suggested settings
 
@@ -86,7 +86,7 @@ Change them before HarmonyOS is started.
 
 | What you see | What to do |
 |---|---|
-| The debugger has not answered | choose `jit.js` anew, close Droidmony completely and open it again |
+| The debugger has not answered | choose `jit.js` anew, close iDroidmony completely and open it again |
 | ``missing field `public_key` `` | the pairing file is of the old kind: pair the phone anew in LiveContainer-Ultimate |
 | `10.7.0.1` cannot be reached | switch LocalDevVPN on and other VPNs off |
 | `LiveProcess.appex` is missing | install LiveContainer-Ultimate again and keep the extensions |
@@ -94,7 +94,7 @@ Change them before HarmonyOS is started.
 | The last run ended unexpectedly | perhaps too little memory: close other apps, or choose less memory in the settings |
 | Opening apps stutters | known, and being worked on |
 
-Install new versions over the old one. **Do not delete Droidmony first**: the firmware and HarmonyOS' data would go with it.
+Install new versions over the old one. **Do not delete iDroidmony first**: the firmware and HarmonyOS' data would go with it.
 
 Without LiveContainer, the IPA can be signed and installed with SideStore, AltStore or Sideloadly, and [StikDebug](https://github.com/StikDebug/StikDebug#how-to-enable-jit) switches JIT on. How it all works: [technical notes](docs/ios.md).
 
