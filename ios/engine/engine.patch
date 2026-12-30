@@ -200,7 +200,17 @@
      uint64_t words_inline, words_ool, words_pool; /* translated code size by part */
      uint64_t refills;
      uint64_t ijc_light;       /* branch-cache misses resolved without the dispatcher (hv_ijc_resolve) */         /* TLB misses filled by the light path (hv_tlb_refill) */
-@@ -238,9 +240,11 @@
+@@ -189,6 +191,9 @@
+     uint64_t large_2m_bloom[64];
+     uint64_t large_big_bloom[8];
+     uint64_t last_refill_key;
++    /* A kernel mapping that belongs to one ASID (nG) has been walked. Until then what is kept of the
++       kernel half does not depend on the ASID, however often TTBR1 changes just that. */
++    int kernel_ng;
+ } HvPerCpu;
+ 
+ #define HV_REQ_TLB_ALL 1u   /* drop the whole TLB and branch cache */
+@@ -238,9 +243,11 @@
      /* Exits to another page (see put_branch_exit): the host addend the target
         page's TLB entry must hold for the exit to go straight to the chained
         block (0: a same-page exit), and once chained, the target's physical page
@@ -224,7 +234,45 @@
  
  /* VMSAv8-64 stage 1 translation for the EL1&0 regime, 4 KB, 16 KB and 64 KB
     granules, 48-bit VA and PA. There is no stage 2: HengeVM is the hypervisor. */
-@@ -1168,3 +1169,8 @@
+@@ -114,6 +115,7 @@
+             out->fsc = HV_FSC_ACCESS(level);
+             return;
+         }
++        if (hi && (desc >> 11 & 1) && cpu->pc_state && !cpu->pc_state->kernel_ng) cpu->pc_state->kernel_ng = 1;
+         int ap = (desc >> 6) & 3;
+         int uxn = ((desc >> 54) & 1) | uxn_table;
+         int pxn = ((desc >> 53) & 1) | pxn_table;
+@@ -175,6 +177,12 @@
+     return (int)((src >> 48) & mask);
+ }
+ 
++int hv_mmu_asid(const HvCpu *cpu) {
++    uint64_t tcr = __atomic_load_n(&cpu->tcr_el1, __ATOMIC_RELAXED);
++    uint64_t src = __atomic_load_n((tcr >> 22) & 1 ? &cpu->ttbr1_el1 : &cpu->ttbr0_el1, __ATOMIC_RELAXED);
++    return (int)((src >> 48) & (((tcr >> 36) & 1) ? 0xffffu : 0xffu));
++}
++
+ /* Active user address space key: (ASID << 48) | (TTBR0 & OA_MASK), regardless of
+    whether TCR.A1 places the ASID in TTBR0 or TTBR1. ASID 0 (including Windows 11's
+    intermediate KiSwapProcess transition) returns 0 so transient tables never stash
+@@ -219,6 +227,7 @@
+     for (; m->ucode[i]; i = (i + 1) & ((1u << HV_UCODE_BITS) - 1))
+         if (m->ucode[i] == key) return;
+     if (m->ucode_count >= (1u << HV_UCODE_BITS) / 2) { /* half full: start the user half over */
++        ucode_clear(m);
+         hv_ijc_reset(cpu, 0);
+         hv_ijc_switch(cpu);
+         cid = (uint32_t)(cpu->ijc_salt[0] >> 48);
+@@ -321,7 +330,7 @@
+     }
+     memset(cpu->asid_cid, 0, sizeof cpu->asid_cid);
+     cpu->asid0_used = 0;
+-    ucode_clear(cpu->pc_state); /* every user id is new now */
++    /* Every user id is new now, so what is in the set of (id, page) is nobody's: it is emptied (2 MB) when it is half full. */
+     hv_ijc_switch(cpu);
+ }
+ 
+@@ -1168,3 +1177,8 @@
      }
      walk_end(cpu);
  }
@@ -233,9 +281,74 @@
 +    memset(cpu->ret_tab, 0, sizeof cpu->ret_tab);
 +    cpu->ret_salt[0] = cpu->ret_salt[1] = 1ull << 48;
 +}
+--- a/core/mmu.h
++++ b/core/mmu.h
+@@ -39,6 +39,7 @@
+ void hv_tlb_flush_kernel_range(HvCpu *cpu, uint64_t va, uint64_t len);
+ void hv_tlb_flush_user_range(HvCpu *cpu, uint64_t va, uint64_t len);
+ uint64_t hv_mmu_ukey(const HvCpu *cpu);
++int hv_mmu_asid(const HvCpu *cpu); /* the present ASID; also of another CPU, as it is this moment */
+ void hv_tlb_switch_user(HvCpu *cpu, uint64_t old_ukey, uint64_t new_ukey); /* a process switch */
+ void hv_tlb_flush_kernel(HvCpu *cpu);
+ void hv_tlb_stash_drop(HvCpu *cpu, int asid); /* asid -1: all */
 --- a/core/sysreg.c
 +++ b/core/sysreg.c
-@@ -499,7 +499,8 @@
+@@ -176,6 +176,13 @@
+     return -1;
+ }
+ 
++/* This CPU has just gone to another address space: what others asked of it meanwhile comes first,
++   for the drop of a whole ASID that is not the present one is not waited for (hv_sysreg_sys). */
++static void asid_new(HvCpu *cpu) {
++    __atomic_thread_fence(__ATOMIC_SEQ_CST);
++    if (cpu->pc_state) hv_cpu_process_requests(cpu);
++}
++
+ static int write_reg(HvCpu *cpu, uint32_t reg, uint64_t v) {
+     HvMachine *m = cpu->m;
+     switch (reg) {
+@@ -212,12 +219,14 @@
+         if (old_ukey != new_ukey) hv_tlb_switch_user(cpu, old_ukey, new_ukey);
+         else if (old != v) hv_tlb_flush_user(cpu);
+         if (old != v) hv_ijc_switch(cpu);
++        asid_new(cpu);
+         return 0;
+     }
+     case R(3, 0, 2, 0, 1): { /* TTBR1: Windows switches TTBR1 per process (with TCR.A1 == 1) and on KVA shadow transitions */
+         uint64_t old = cpu->ttbr1_el1, old_ukey = hv_mmu_ukey(cpu);
+         cpu->ttbr1_el1 = v;
+-        if (old != v) {
++        /* Linux has the ASID here, so each process switch comes this way with the same tables: the kernel's entries stay. */
++        if ((old ^ v) & 0x0000fffffffffffeull || (old != v && cpu->pc_state && cpu->pc_state->kernel_ng)) {
+             hv_tlb_flush_kernel(cpu);
+             hv_ijc_switch_kernel(cpu, v);
+         }
+@@ -227,6 +236,7 @@
+             else if ((old ^ v) >> 48) hv_tlb_flush_user(cpu);
+             if ((old ^ v) >> 48) hv_ijc_switch(cpu);
+         }
++        asid_new(cpu);
+         return 0;
+     }
+     case R(3, 0, 2, 0, 2):
+@@ -405,10 +415,13 @@
+         int all_asids = op2 == 3 || op2 == 7; /* VAAE1, VAALE1 */
+         hv_tlb_flush_va_asid(cpu, va, all_asids ? -1 : tasid);
+     } else if (by_asid) {
+-        hv_tlb_flush_user(cpu);
++        int now = hv_mmu_asid(cpu);
++        if (now <= 0 || now == tasid) hv_tlb_flush_user(cpu); /* the entries in place are the present one's */
+         hv_tlb_stash_drop(cpu, tasid);
+-        hv_tlb_flush_kernel(cpu);
+-        hv_ijc_reset(cpu, 1);
++        if (!cpu->pc_state || cpu->pc_state->kernel_ng) {
++            hv_tlb_flush_kernel(cpu);
++            hv_ijc_reset(cpu, 1);
++        }
+         cpu->m->stats.reset_why[1]++;
+         hv_ijc_drop_asid(cpu, (uint16_t)tasid);
+     } else {
+@@ -499,7 +512,8 @@
                  /* Done from here entirely if it can be; else c does it, and we wait.
                     A drop that raced a page walk or cache fill of c's (they are
                     short) is tried again a few times first. */
@@ -245,6 +358,20 @@
                  for (uint64_t p = 0; done && p < npages; p++) {
                      uint64_t pva = va + (p << HV_TLB_PAGE_BITS);
                      int r = 0;
+@@ -511,6 +525,13 @@
+                 if (done) continue;
+                 if (m->stats_interval) m->stats.posted_kind[why]++;
+                 seq[i] = hv_cpu_post_tlbi(c, op1, crn, crm, op2, xt);
++                /* All of an address space that c is not in: nobody has to wait, c does it
++                   before it goes there (asid_new). */
++                if (crn == 8 && op1 == 0 && (crm == 1 || crm == 3) && op2 == 2 && !(c->pc_state && c->pc_state->kernel_ng)) {
++                    __atomic_thread_fence(__ATOMIC_SEQ_CST);
++                    int there = hv_mmu_asid(c);
++                    if (there > 0 && there != tlbi_asid(cpu, xt)) seq[i] = 0;
++                }
+             }
+             for (int i = 0; i < m->ncpus; i++)
+                 if (seq[i]) hv_cpu_sync(cpu, m->cpus[i], seq[i]);
 --- a/core/translate.c
 +++ b/core/translate.c
 @@ -1516,6 +1516,9 @@

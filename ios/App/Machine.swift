@@ -11,7 +11,9 @@ struct Settings {
     /// Whether the phone's graphics chip draws HarmonyOS: then more dots and pictures cost next to nothing.
     static var chip: Bool { graphics != 0 && !noJit && Engine.has(.jit) }
     static var width: Int { number("width", chip ? 720 : 480) }
-    static var fps: Int { number("fps", chip ? 60 : 30) }
+    /// As many pictures in a second as the panel can show, 120 on a Pro; 15 and 30 are for who wants the phone cooler, and 60, which versions before 0.1.1 test 9 kept, is as if nothing was chosen.
+    static var fps: Int { let n = number("fps", 0); return n == 15 || n == 30 ? n : chip ? panel : 30 }
+    static let panel = max(60, UIScreen.main.maximumFramesPerSecond)
     static var moves: Bool { number("moves", 1) != 0 } // HarmonyOS' animations; never where the processors draw
     /// How much of HarmonyOS' liquid glass is drawn: 0 all of it, 1 what the Pura 70 has (the default), 2 the least. Always the least where the processors draw (ios/guest/prepare.cc).
     static var glass: Int { number("glass", 1) }

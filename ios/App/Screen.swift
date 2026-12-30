@@ -22,6 +22,8 @@ final class Screen {
 
     /// A list of Droidmony's own engine.
     func show(_ n: UInt64, _ l: UnsafeBufferPointer<DmLayer>, _ w: Int, _ h: Int) { let a = Array(l); lock.lock(); frame = n; layers = a; size = (w, h); listed = true; new = true; came += 1; lock.signal(); lock.unlock() }
+    /// The engine's number of the latest list.
+    var number: UInt64 { lock.lock(); defer { lock.unlock() }; return frame }
     /// Where the pictures go from now on.
     func attach(_ p: CAMetalLayer) { lock.lock(); panel = p; new = true; let first = !going; going = true; lock.signal(); lock.unlock(); if first { let t = Thread { self.run() }; t.name = "screen"; t.qualityOfService = .userInteractive; t.start() } }
     /// iOS ends an app that uses the graphics chip in the background. When this returns, nothing is under way.
@@ -80,6 +82,9 @@ final class Screen {
 }
 private extension Data { func be16(_ o: Int) -> UInt16 { UInt16(self[startIndex + o]) << 8 | UInt16(self[startIndex + o + 1]) }; func be32(_ o: Int) -> UInt32 { UInt32(be16(o)) << 16 | UInt32(be16(o + 2)) } }
 
+/// The link holds what it calls, and must not hold the view.
+private final class Asks { weak var v: ScreenView?; init(_ v: ScreenView) { self.v = v }; @objc func step(_ l: CADisplayLink) { if let v { v.step(l) } else { l.invalidate() } } }
+
 /// Shows the picture and takes fingers and keys.
 final class ScreenView: UIView, UIKeyInput {
     private let machine: Machine; private var fingers: [UITouch: Int] = [:]; private var three: [UITouch: CGPoint] = [:], taken = false; var menu: () -> Void = {}
@@ -89,7 +94,11 @@ final class ScreenView: UIView, UIKeyInput {
     /// Where the picture lies in the view: as large as possible, never out of shape.
     private var place: CGRect { let w = CGFloat(machine.width), h = CGFloat(machine.height), k = min(bounds.width / w, bounds.height / h); return CGRect(x: (bounds.width - w * k) / 2, y: (bounds.height - h * k) / 2, width: w * k, height: h * k) }
     override func layoutSubviews() { super.layoutSubviews(); lay() }
-    override func didMoveToWindow() { super.didMoveToWindow(); lay() }
+    override func didMoveToWindow() { super.didMoveToWindow(); lay(); beat() }
+    // A panel of 120 pictures a second goes down to 60 and less by itself where nobody asks for more: this asks, as long as HarmonyOS sends pictures.
+    private var link: CADisplayLink?, seen: UInt64 = 0, still = 0.0, fast = false
+    private func beat() { link?.invalidate(); link = nil; guard window != nil, Settings.fps > 60 else { return }; let l = CADisplayLink(target: Asks(self), selector: #selector(Asks.step(_:))); fast = false; still = 0; l.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30); l.add(to: .main, forMode: .common); link = l }
+    fileprivate func step(_ l: CADisplayLink) { let n = machine.screen.number; if n != seen { seen = n; still = l.timestamp }; let f = l.timestamp - still < 0.5; guard f != fast else { return }; fast = f; let most = Float(Settings.fps); l.preferredFrameRateRange = f ? CAFrameRateRange(minimum: 80, maximum: most, preferred: most) : CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30) }
     private func lay() { guard bounds.width > 0, bounds.height > 0, let w = window else { return }; let l = layer as! CAMetalLayer, k = w.screen.nativeScale; l.contentsScale = k; l.drawableSize = CGSize(width: (bounds.width * k).rounded(), height: (bounds.height * k).rounded()); machine.screen.attach(l) }
 
     // ---- fingers ----  three from the top open Droidmony's menu; HarmonyOS no longer has them then
