@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include "pixel.h"
 #include "venus.h"
 #if __has_feature(objc_arc)
 #error "warm.m is written for manual retain and release"
@@ -37,6 +38,7 @@ static NSMutableDictionary *function_of; // the class of a library -> its own ne
 static int file = -1; static off_t length; static dispatch_queue_t writer; static const char KEY;
 static void (*text_was)(id, SEL, NSString *, MTLCompileOptions *, MTLNewLibraryCompletionHandler), (*made_was)(id, SEL, MTLRenderPipelineDescriptor *, MTLNewRenderPipelineStateCompletionHandler);
 static atomic_uint asked, ready;
+static bool hooked; bool dm_warm_reads(void) { return hooked; } // from then on every text goes through pixel_fetch
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 static NSData *data(const void *p, size_t n) { return [NSData dataWithBytes:p length:n]; }
 static Key digest(const void *a, size_t n, const void *b, size_t k) { uint8_t d[CC_SHA256_DIGEST_LENGTH]; CC_SHA256_CTX c; CC_SHA256_Init(&c); CC_SHA256_Update(&c, a, (CC_LONG)n); if (k) CC_SHA256_Update(&c, b, (CC_LONG)k); CC_SHA256_Final(d, &c); Key r; memcpy(r.b, d, 16); return r; }
@@ -105,7 +107,8 @@ static void know(id<MTLLibrary> l, NSData *key) { // its functions will say wher
     os_unfair_lock_lock(&mu); if (![function_of objectForKey:(id)c]) { Method m = class_getInstanceMethod(c, s); [function_of setObject:[NSValue valueWithPointer:method_getImplementation(m)] forKey:(id<NSCopying>)c]; class_replaceMethod(c, s, (IMP)function, method_getTypeEncoding(m)); } os_unfair_lock_unlock(&mu);
 }
 static void text(id self, SEL s, NSString *source, MTLCompileOptions *o, MTLNewLibraryCompletionHandler done) {
-    @autoreleasepool { Text t; NSData *words; if (!source || !done || !describe_text(source, o, &t, &words)) { text_was(self, s, source, o, done); return; }
+    @autoreleasepool { char *own = source && done && hooked ? pixel_fetch(source.UTF8String) : NULL; if (own) { NSString *w = [NSString stringWithUTF8String:own], *was = source; free(own); if (w) { source = w; MTLNewLibraryCompletionHandler then = [[done copy] autorelease]; done = [[^(id<MTLLibrary> l, NSError *no) { if (l) { then(l, nil); return; } fprintf(stderr, "shaders: not with the pixel at hand: %s\n", no.localizedDescription.UTF8String); text_was(self, s, was, o, then); } copy] autorelease]; } static atomic_uint n; if (!atomic_fetch_add(&n, 1)) fprintf(stderr, "shaders: the first that takes the pixel under it straight from the chip\n"); }
+        Text t; NSData *words; if (!source || !done || !describe_text(source, o, &t, &words)) { text_was(self, s, source, o, done); return; }
         NSData *k = data(&t.key, sizeof t.key), *how = data(&t, sizeof t); id l = find(libraries, k); put(TEXT, how, words, k);
         // Never at once: the driver holds the lock that its handler wants
         if (l) { dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{ done(l, nil); }); return; }
@@ -155,7 +158,7 @@ void dm_warm(void) {
         NSString *path = [folder stringByAppendingPathComponent:@"shaders.dm"], *mark = [folder stringByAppendingPathComponent:@"shaders.busy"]; NSString *m = [NSString stringWithContentsOfFile:mark encoding:NSUTF8StringEncoding error:nil]; int tries = m.intValue; if (tries >= 3) { unlink(path.fileSystemRepresentation); tries = 0; fprintf(stderr, "shaders: begun anew, three starts did not get to the end of them\n"); }
         const bool small = [NSProcessInfo processInfo].physicalMemory < 7ull << 30; NSMutableDictionary *texts = [NSMutableDictionary dictionary]; NSArray *list = before(path, texts, small ? 200 : 600);
         Class c = object_getClass(dev); SEL a = @selector(newLibraryWithSource:options:completionHandler:), b = @selector(newRenderPipelineStateWithDescriptor:completionHandler:); Method x = class_getInstanceMethod(c, a), y = class_getInstanceMethod(c, b); if (!x || !y) { fprintf(stderr, "shaders: this Metal is another one\n"); return; }
-        text_was = (void *)method_getImplementation(x); made_was = (void *)method_getImplementation(y); class_replaceMethod(c, a, (IMP)text, method_getTypeEncoding(x)); class_replaceMethod(c, b, (IMP)made, method_getTypeEncoding(y));
+        text_was = (void *)method_getImplementation(x); made_was = (void *)method_getImplementation(y); class_replaceMethod(c, a, (IMP)text, method_getTypeEncoding(x)); class_replaceMethod(c, b, (IMP)made, method_getTypeEncoding(y)); hooked = [dev supportsFamily:MTLGPUFamilyApple4] && !getenv("DM_PLAIN"); // only Apple's own chips have the pixel at hand
         fprintf(stderr, "shaders: %lu pipelines from before, %.1f MB\n", (unsigned long)list.count, (double)length / (1 << 20)); if (!list.count) return;
         [[NSString stringWithFormat:@"%d", tries + 1] writeToFile:mark atomically:YES encoding:NSUTF8StringEncoding error:nil]; dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ @autoreleasepool { warm(dev, texts, list, mark); } });
     } });

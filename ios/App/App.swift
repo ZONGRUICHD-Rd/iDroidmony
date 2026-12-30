@@ -10,12 +10,12 @@ let blue = Color(red: 0.043, green: 0.341, blue: 0.816)
 
 @main struct DroidmonyApp: App {
     @StateObject private var m = Machine(); @StateObject private var s = Setup(); @Environment(\.scenePhase) private var phase
-    var body: some Scene { WindowGroup { Root().environmentObject(m).environmentObject(s).tint(blue) }.onChange(of: phase) { p in m.seen(p == .active); if p == .active { m.rest(false); m.tellTime(); m.tellBattery() } else if p == .background { m.rest(true) } } }
+    var body: some Scene { WindowGroup { Root().environmentObject(m).environmentObject(s).tint(blue) }.onChange(of: phase) { p in m.seen(p == .active); if p == .active { m.rest(false); m.tellTime(); m.tellBattery(); Parcels.it.deliver(m) } else if p == .background { m.rest(true) } } }
 }
 
 struct Root: View {
     @EnvironmentObject var m: Machine
-    var body: some View { ZStack { if m.state == .off { Home() } else { Running().ignoresSafeArea() } }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in m.tellBattery() }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in m.tellBattery() } }
+    var body: some View { ZStack { if m.state == .off { Home() } else { Running().ignoresSafeArea() } }.onOpenURL { u in if u.isFileURL, Parcels.wanted(u) { Parcels.it.add([u], m) } }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in m.tellBattery() }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in m.tellBattery() } }
 }
 
 /// Getting the firmware onto the phone.
@@ -42,8 +42,8 @@ final class Setup: ObservableObject {
 func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
 struct Home: View {
-    @EnvironmentObject var m: Machine; @EnvironmentObject var s: Setup; @State private var pick = false; @State private var ask = false; @State private var address = ""; @State private var sheet: Page?; @State private var crashed = Files.has(Files.flag) && Files.before != "rest"; @State private var jit = Engine.jit; @State private var missing = false; @State private var slowly = false; @State private var newer = ""; @AppStorage("box") private var box = 0
-    enum Page: Identifiable { case settings, memory, logs, about, boxes, roots; var id: Self { self } }
+    @EnvironmentObject var m: Machine; @EnvironmentObject var s: Setup; @State private var pick = false; @State private var ask = false; @State private var address = ""; @State private var sheet: Page?; @State private var crashed = Files.has(Files.flag) && Files.before != "rest"; @State private var jit = Engine.jit; @State private var missing = false; @State private var slowly = false; @State private var newer = ""; @ObservedObject private var parcels = Parcels.it; @AppStorage("box") private var box = 0
+    enum Page: Identifiable { case install, settings, memory, logs, about, boxes, roots; var id: Self { self } }
     var body: some View {
         NavigationView { ScrollView { VStack(spacing: 16) {
             if crashed { Card { Label(t("The last run ended unexpectedly", "上次运行意外结束"), systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundColor(.orange); Text(LastRun.it.words).font(.subheadline).foregroundColor(.secondary); Text(LastRun.it.numbers).font(.caption.monospacedDigit()).foregroundColor(.secondary); Button(t("Show the logs", "查看日志")) { sheet = .logs } } }
@@ -61,15 +61,16 @@ struct Home: View {
                 Button { s.take { try NetSource(Firmware.offer.address) } } label: { Text(t("Download", "下载")).font(.headline).frame(maxWidth: .infinity).frame(height: 50).background(blue).foregroundColor(.white).clipShape(RoundedRectangle(cornerRadius: 14)) }
                 HStack { Button(t("From a file…", "从文件导入…")) { pick = true }; Spacer(); Button(t("From an address…", "从网址下载…")) { ask = true } }.font(.subheadline) } }
             if let e = s.trouble { Card { Label(e, systemImage: "xmark.octagon.fill").foregroundColor(.red).font(.subheadline) } }
+            Card { Row("plus.app", t("Install apps (HAP)", "安装HAP应用") + (parcels.items.isEmpty ? "" : t(" · \(parcels.items.count) waiting", " · \(parcels.items.count)个等待安装"))) { sheet = .install } }
             Card { Row("gearshape", t("Settings", "设置")) { sheet = .settings }; Divider(); Row("square.stack.3d.up", t("Several HarmonyOS", "多个HarmonyOS")) { sheet = .boxes }; Divider(); Row("checkmark.seal", t("Trusted publishers", "信任的发布者")) { sheet = .roots }; Divider(); Row("memorychip", t("More memory", "更多内存")) { sheet = .memory }; Divider(); Row("doc.text", t("Logs", "日志")) { sheet = .logs }; Divider(); Row("info.circle", t("About", "关于")) { sheet = .about } }
         }.padding().frame(maxWidth: 560).frame(maxWidth: .infinity) }.background(Color(.systemGroupedBackground).ignoresSafeArea()).navigationTitle("iDroidmony") }.navigationViewStyle(.stack)
         .fileImporter(isPresented: $pick, allowedContentTypes: [.zip, .data]) { r in if case .success(let u) = r { s.take { try FileSource(u) } } }
         .alert(t("Address of a full package", "完整固件包的网址"), isPresented: $ask) { TextField("https://update.dbankcdn.com/…", text: $address); Button(t("Download", "下载")) { let a = address; s.take { try NetSource(a) } }; Button(t("Cancel", "取消"), role: .cancel) {} }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in if jit != Engine.jit { jit.toggle() } } // the debugger comes when the app is already open
-        .onAppear { News.look { newer = $0 }; if UserDefaults.standard.bool(forKey: "startNow"), s.installed { m.start(UIScreen.main.bounds.size, plain: true) } } // for ios/tools/start.sh
+        .onAppear { parcels.look(); News.look { newer = $0 }; if UserDefaults.standard.bool(forKey: "startNow"), s.installed { m.start(UIScreen.main.bounds.size, plain: true) } } // for ios/tools/start.sh
         .confirmationDialog(t("Without JIT HarmonyOS takes hours to start, or never gets to its desktop.", "没有JIT时，HarmonyOS要几个小时才能启动，也可能一直进不了桌面。"), isPresented: $slowly, titleVisibility: .visible) {
             if jit { Button(t("Use JIT and start", "使用JIT启动")) { UserDefaults.standard.set(false, forKey: "noJit"); crashed = false; m.start(UIScreen.main.bounds.size) } } else { Button(t("Switch JIT on with StikDebug", "用StikDebug启用JIT"), action: ask4jit) }; Button(t("Start without JIT", "不用JIT，仍然启动"), role: .destructive) { crashed = false; m.start(UIScreen.main.bounds.size, plain: true) }; Button(t("Cancel", "取消"), role: .cancel) {} }
-        .sheet(item: $sheet) { p in switch p { case .settings: SettingsPage(); case .memory: MemoryPage(); case .logs: LogsPage(); case .about: AboutPage(); case .boxes: BoxesPage(); case .roots: RootsPage() } }
+        .sheet(item: $sheet) { p in switch p { case .install: InstallPage(); case .settings: SettingsPage(); case .memory: MemoryPage(); case .logs: LogsPage(); case .about: AboutPage(); case .boxes: BoxesPage(); case .roots: RootsPage() } }
     }
     private func ask4jit() { missing = false; guard let u = Engine.ask else { return }; UIApplication.shared.open(u, options: [:]) { ok in if !ok { missing = true } } }
 }
@@ -78,7 +79,7 @@ struct Row: View { let i, n: String, f: () -> Void; init(_ i: String, _ n: Strin
 struct Close: ViewModifier { @Environment(\.dismiss) var dismiss; let n: String; func body(content: Content) -> some View { NavigationView { content.navigationTitle(n).navigationBarTitleDisplayMode(.inline).toolbar { Button(t("Done", "完成")) { dismiss() } } }.navigationViewStyle(.stack) } }
 
 struct Running: View {
-    @EnvironmentObject var m: Machine; @State private var menu = false; @State private var typing = false; @State private var logs = false; @State private var hint = true; @State private var sheet: Tool?; @AppStorage("gauge") private var gauge = false
+    @EnvironmentObject var m: Machine; @State private var menu = false; @State private var typing = false; @State private var logs = false; @State private var hint = true; @State private var sheet: Tool?; @AppStorage("gauge") private var gauge = false; @ObservedObject private var parcels = Parcels.it
     enum Tool: Identifiable { case install, files, shell; var id: Self { self } }
     var body: some View {
         ZStack { Color.black; ScreenBox(machine: m, typing: $typing) { menu = true }
@@ -91,12 +92,13 @@ struct Running: View {
             case .failed(let e): VStack(spacing: 20) { Wait(t("HarmonyOS did not start", "HarmonyOS未能启动"), e, false); HStack { Button(t("Logs", "日志")) { logs = true }.buttonStyle(.bordered); Button(t("Close iDroidmony", "关闭iDroidmony")) { exit(0) }.buttonStyle(.borderedProminent) } }
             default: if hint { VStack { Text(t("Three fingers down from the top: menu", "三指从顶部下滑：打开菜单")).font(.footnote).padding(10).background(.ultraThinMaterial).clipShape(Capsule()).padding(.top, 70); Spacer() }.allowsHitTesting(false).onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 6) { withAnimation { hint = false } } } } }
             if gauge, m.state == .running { Gauge() }
+            if !parcels.note.isEmpty { VStack { Text(parcels.note).font(.footnote).multilineTextAlignment(.center).padding(10).background(.ultraThinMaterial).clipShape(RoundedRectangle(cornerRadius: 14)).padding(.top, 70).padding(.horizontal, 24); Spacer() }.allowsHitTesting(false) }
             if case .starting = m.state { VStack { HStack { Spacer(); Button { menu = true } label: { Image(systemName: "ellipsis.circle").font(.title2).padding(20) }.padding(.top, 36) }; Spacer() } }
         }
-        .statusBar(hidden: true).persistentHidden().onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .statusBar(hidden: true).persistentHidden().onAppear { UIApplication.shared.isIdleTimerDisabled = true }.onChange(of: m.state) { s in if s == .running { parcels.deliver(m) } }
         .sheet(isPresented: $logs) { LogsPage() }.sheet(item: $sheet) { p in switch p { case .install: InstallPage(); case .files: FilesPage(); case .shell: ShellPage() } }
         .confirmationDialog("iDroidmony · " + m.note, isPresented: $menu, titleVisibility: .visible) {
-            Button(typing ? t("Hide the keyboard", "收起键盘") : t("Keyboard", "键盘")) { typing.toggle() }; Button(t("Back", "返回")) { m.press(158) }; Button(t("Volume up", "音量加")) { m.press(115) }; Button(t("Volume down", "音量减")) { m.press(114) }; Button(t("Power button", "电源键")) { m.press(116) }; if m.state == .running { Button(t("Install apps", "安装应用")) { sheet = .install }; Button(t("Files", "文件")) { sheet = .files } }; Button(t("Shell", "终端")) { sheet = .shell }; Button(gauge ? t("Hide the figures", "隐藏性能信息") : t("Show the figures", "显示性能信息")) { gauge.toggle() }; Button(t("Logs", "日志")) { logs = true }
+            if m.state == .running { Button(t("Install apps (HAP)", "安装HAP应用")) { sheet = .install } }; Button(typing ? t("Hide the keyboard", "收起键盘") : t("Keyboard", "键盘")) { typing.toggle() }; Button(t("Back", "返回")) { m.press(158) }; Button(t("Volume up", "音量加")) { m.press(115) }; Button(t("Volume down", "音量减")) { m.press(114) }; Button(t("Power button", "电源键")) { m.press(116) }; if m.state == .running { Button(t("Files", "文件")) { sheet = .files } }; Button(t("Shell", "终端")) { sheet = .shell }; Button(gauge ? t("Hide the figures", "隐藏性能信息") : t("Show the figures", "显示性能信息")) { gauge.toggle() }; Button(t("Logs", "日志")) { logs = true }
             Button(t("Switch off", "关机"), role: .destructive) { m.off() }; Button(t("Pull the plug", "强制断电"), role: .destructive) { m.pull() }; Button(t("Cancel", "取消"), role: .cancel) {} }
     }
 }

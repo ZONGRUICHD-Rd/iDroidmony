@@ -27,6 +27,8 @@
 	<key>NSMotionUsageDescription</key><string>HarmonyOS learns how the phone is held and moved. 让HarmonyOS感知手机的姿态和运动。</string>
 	<key>UIFileSharingEnabled</key><true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key><true/>
+	<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeName</key><string>HarmonyOS app</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Default</string><key>LSItemContentTypes</key><array><string>moe.n4tsu.droidmony.hap</string></array></dict></array>
+	<key>UTImportedTypeDeclarations</key><array><dict><key>UTTypeIdentifier</key><string>moe.n4tsu.droidmony.hap</string><key>UTTypeDescription</key><string>HarmonyOS app</string><key>UTTypeConformsTo</key><array><string>public.data</string></array><key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>hap</string><string>hsp</string></array></dict></dict></array>
 	<key>ITSAppUsesNonExemptEncryption</key><false/>
 	<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array></dict></dict>
 	<key>CFBundleIcons~ipad</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string><string>AppIcon76x76</string><string>AppIcon83.5x83.5</string></array></dict></dict>

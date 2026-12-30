@@ -1,4 +1,5 @@
 // An app that stands still. HarmonyOS ends an app whose main thread has not come back for six seconds; here it may not (everything can take longer than on a phone, prepare.cc), so an app that waits for an answer that never comes would stay as it is for good.
+// Often it is not the main thread itself that has asked: it waits for another thread of the app, and that one for the answer. Then the same is done for all of the app's threads that have not moved in the meantime and wait for an answer.
 // This looks at the main thread of whoever is in front. What it waits for goes to the log after six seconds: the call, the service and what that is doing, and where in the program. After ten the call is told that it has failed, as if the service had ended: the app goes on without it.
 // Included by host.cc (which also runs it as a program of its own, --frozen PID, for the one that looks has to wait for the one it looks at) and by ios/test/frozen.cc
 #pragma once
@@ -16,7 +17,7 @@ static constexpr uint64_t WAITS=0x2101000000,WAITS_END=0x2104000000; // the thre
 /** The call into the kernel in which a thread is, and its first word; -1: it runs. */
 static long in_call(int pid,int tid,uint64_t&a){ std::string s=read_file("/proc/"+std::to_string(pid)+"/task/"+std::to_string(tid)+"/syscall"); if(s.empty()||!isdigit((unsigned char)s[0]))return -1; char*e; long n=strtol(s.c_str(),&e,10); a=strtoull(e,nullptr,16); return n; }
 /** How often a thread has given up its processor: the same number again, and it has not moved. */
-static long long moves(int pid){ std::string s=read_file("/proc/"+std::to_string(pid)+"/task/"+std::to_string(pid)+"/status"); long long n=-1; for(auto k:{"\nvoluntary_ctxt_switches:","\nnonvoluntary_ctxt_switches:"}){ size_t i=s.find(k); if(i!=s.npos)n+=atoll(s.c_str()+i+strlen(k)); } return n; }
+static long long moves(int pid,int tid){ std::string s=read_file("/proc/"+std::to_string(pid)+"/task/"+std::to_string(tid)+"/status"); long long n=-1; for(auto k:{"\nvoluntary_ctxt_switches:","\nnonvoluntary_ctxt_switches:"}){ size_t i=s.find(k); if(i!=s.npos)n+=atoll(s.c_str()+i+strlen(k)); } return n; }
 static std::string name_of(int pid){ std::string c=read_file("/proc/"+std::to_string(pid)+"/cmdline"); c=c.substr(0,c.find('\0')); if(c.empty()||c.find("/msh")!=c.npos){ c=read_file("/proc/"+std::to_string(pid)+"/comm"); while(!c.empty()&&c.back()=='\n')c.pop_back(); } return c; }
 
 // ---- where a thread is ----
@@ -41,10 +42,13 @@ static int frozen_main(int pid){ setvbuf(stdout,nullptr,_IOLBF,0); uint64_t a=0;
   Regs g{}; uint64_t own; if(look(pid,g,own))show_stack(pid,pid,g); return 0; }
 
 // ---- who stands still ----
-struct Still{ long long moves=-1; uint64_t at=0; int looks=0,seen=0; bool touched=false; }; // touched: it has been held for a look, which moves it once
+struct Still{ std::map<int,long long> others; /* those of its threads that waited for a message, when it was seen to stand still */ long long moves=-1; uint64_t at=0; int looks=0,seen=0; bool touched=false; }; // touched: it has been held for a look, which moves it once
 static std::map<int,Still> stills;
 /** One look, every two seconds. `tell` gives the log lines about a program, `give_up` ends the wait at that address. */
-template<class T,class G> static void frozen_look(const std::vector<int>&front,T tell,G give_up){ std::map<int,Still> now; for(int p:front){ Still s=stills.count(p)?stills[p]:Still{}; const long long m=moves(p); uint64_t a=0; const long n=in_call(p,p,a); s.seen++;
+template<class T,class G> static void frozen_look(const std::vector<int>&front,T tell,G give_up){ std::map<int,Still> now; for(int p:front){ Still s=stills.count(p)?stills[p]:Still{}; const long long m=moves(p,p); uint64_t a=0; const long n=in_call(p,p,a); s.seen++;
     // waiting for the next thing to do: epoll, poll, select; or asleep on purpose
     const bool idle=n<0||n==22||n==441||n==73||n==72||n==101||n==115; if(m<0)continue; const bool by_us=s.touched&&a==s.at&&m!=s.moves; if(by_us)s.touched=false; if(idle||(m!=s.moves&&!by_us)){ s.looks=0; s.touched=false; } else s.looks++; s.moves=m; s.at=a;
-    if(s.looks==3){ tell(p,n); s.touched=true; } else if(s.looks==5&&n==98&&a>=WAITS&&a<WAITS_END)give_up(p,a); if(s.seen==8)say("in front: %s %d, its main thread is in call %ld",name_of(p).c_str(),p,n); now[p]=s; } stills=now; }
+    const auto waits=[](long c,uint64_t at){ return c==98&&at>=WAITS&&at<WAITS_END; };
+    if(s.looks==3){ s.others.clear(); if(!waits(n,a))for(auto&t:list_dir("/proc/"+std::to_string(p)+"/task")){ const int k=atoi(t.c_str()); uint64_t b=0; if(k&&k!=p&&waits(in_call(p,k,b),b))s.others[k]=moves(p,k); } tell(p,n); s.touched=true; }
+    else if(s.looks==5){ if(waits(n,a))give_up(p,a); else for(auto&[k,was]:s.others){ uint64_t b=0; if(waits(in_call(p,k,b),b)&&moves(p,k)==was)give_up(p,b); } /* those that only wait for work are told apart by the runtime ("waits for no answer") */ }
+    else if(s.looks>5&&s.looks%5==0&&!waits(n,a))s.looks=2; /* it may wait for the next one now */ if(s.seen==8)say("in front: %s %d, its main thread is in call %ld",name_of(p).c_str(),p,n); now[p]=s; } stills=now; }

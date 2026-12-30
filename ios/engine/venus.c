@@ -56,12 +56,19 @@ static void *who; static void (*tell)(void *, uint32_t, uint32_t, uint64_t); sta
 static void words(enum virgl_log_level_flags level, const char *s, void *me) { (void)me; static int said; if (level >= VIRGL_LOG_LEVEL_INFO && said++ < 300) { size_t n = strlen(s); fprintf(stderr, "graphics: %s%s", s, n && s[n - 1] == '\n' ? "" : "\n"); } }
 static int look(uint32_t rows[5]);
 int dm_venus(void *me, void (*reached)(void *, uint32_t, uint32_t, uint64_t)) { who = me, tell = reached; static const struct vkr_renderer_callbacks c = {.debug_logger = words, .retire_fence = retire}; return vkr_renderer_init(VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB, &c); }
+static int reads; int dm_reads(void) { return reads; } // pixel.h: MoltenVK keeps the names of a shader, others do not
 int dm_venus_driver(const char *path, uint32_t rows[5]) {
 #ifdef __APPLE__
     dm_warm();
 #endif
     void *l = dlopen(path, RTLD_NOW | RTLD_LOCAL); if (!l) { fprintf(stderr, "graphics: %s\n", dlerror()); return 0; } driver = (PFN_vkGetInstanceProcAddr)dlsym(l, "vk_icdGetInstanceProcAddr"); if (!driver) driver = (PFN_vkGetInstanceProcAddr)dlsym(l, "vkGetInstanceProcAddr"); if (!driver) { fprintf(stderr, "graphics: no driver at %s\n", path); return 0; }
-    VkResult (*level)(uint32_t *) = (VkResult(*)(uint32_t *))dlsym(l, "vk_icdNegotiateLoaderICDInterfaceVersion"); uint32_t v = 5; if (level) level(&v); if (look(rows)) return 1; driver = NULL; return 0; }
+    VkResult (*level)(uint32_t *) = (VkResult(*)(uint32_t *))dlsym(l, "vk_icdNegotiateLoaderICDInterfaceVersion"); uint32_t v = 5; if (level) level(&v);
+#ifdef __APPLE__
+    reads = strstr(path, "MoltenVK") && dm_warm_reads();
+#else
+    reads = getenv("DM_READS") != NULL; // for a test: the names only, nothing makes use of them
+#endif
+    if (look(rows)) return 1; driver = NULL; return 0; }
 static int look(uint32_t rows[5]) {
     memset(rows, 0, 20); VkApplicationInfo a = {VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_1}; VkInstanceCreateInfo c = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &a}; VkInstance i; PFN_vkCreateInstance make = (PFN_vkCreateInstance)driver(NULL, "vkCreateInstance"); VkResult r = make ? make(&c, NULL, &i) : VK_ERROR_INITIALIZATION_FAILED; if (r) { fprintf(stderr, "graphics: no Vulkan: %d\n", r); return 0; }
 #define I(n) ((PFN_##n)driver(i, #n))

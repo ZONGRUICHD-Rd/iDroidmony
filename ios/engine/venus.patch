@@ -1,6 +1,6 @@
 --- a/src/venus/dm_mem.h
 +++ b/src/venus/dm_mem.h
-@@ -0,0 +1,8 @@
+@@ -0,0 +1,10 @@
 +/* The memory that the guest and the graphics chip share: this process' own, by number (ios/engine/venus.c of Droidmony). */
 +#pragma once
 +#include <stddef.h>
@@ -9,6 +9,8 @@
 +size_t dm_mem_size(int n);
 +int dm_mem_again(int n);
 +void dm_mem_done(int n);
++/* whether shaders read the pixel they draw over straight from the chip's own memory (ios/engine/pixel.h) */
++int dm_reads(void);
 --- a/src/venus/venus-protocol/vn_protocol_renderer_cs.h
 +++ b/src/venus/venus-protocol/vn_protocol_renderer_cs.h
 @@ -118,6 +118,13 @@
@@ -45,7 +47,143 @@
          vn_cs_decoder_set_fatal(ctx->decoder);
 --- a/src/venus/vkr_command_buffer.c
 +++ b/src/venus/vkr_command_buffer.c
-@@ -864,6 +864,7 @@
+@@ -5,6 +5,8 @@
+ 
+ #include "vkr_command_buffer.h"
+ 
++#include "dm_mem.h"
++#include "vkr_render_pass.h"
+ #include "vkr_command_buffer_gen.h"
+ 
+ #ifdef __clang__
+@@ -21,6 +23,34 @@
+       _vk->cmd_name(args->commandBuffer, ##__VA_ARGS__);                                 \
+    } while (0)
+ 
++/* Inside a pass whose inputs are its own targets, "what was drawn before what reads it" needs no words where the
++ * chip reads the pixel itself (ios/engine/pixel.h). MoltenVK would end the pass there and begin another one: the
++ * whole picture out to memory and in again. */
++static void
++begin_ordered(VkCommandBuffer handle, const VkRenderPassBeginInfo *begin)
++{
++   struct vkr_render_pass *pass = vkr_render_pass_from_handle(begin->renderPass);
++   vkr_command_buffer_from_handle(handle)->ordered = pass && dm_reads() ? pass->ordered : 0;
++}
++
++static bool
++only_pixels(VkAccessFlags2 from, VkAccessFlags2 to)
++{
++   const VkAccessFlags2 may = VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
++                              VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
++   return (to & VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT) && !((from | to) & ~may);
++}
++
++static bool
++spared(void)
++{
++   static atomic_uint n;
++   const unsigned k = atomic_fetch_add(&n, 1) + 1;
++   if (!(k & (k - 1)) && k >= 64)
++      vkr_log("%u times the picture did not have to go out to memory and back", k);
++   return true;
++}
++
+ static void
+ vkr_dispatch_vkCreateCommandPool(struct vn_dispatch_context *dispatch,
+                                  struct vn_command_vkCreateCommandPool *args)
+@@ -125,6 +155,7 @@
+    struct vkr_command_buffer *cmd = vkr_command_buffer_from_handle(args->commandBuffer);
+    struct vn_device_proc_table *vk = &cmd->device->proc_table;
+ 
++   cmd->ordered = 0;
+    vn_replace_vkBeginCommandBuffer_args_handle(args);
+    args->ret = vk->BeginCommandBuffer(args->commandBuffer, args->pBeginInfo);
+ }
+@@ -444,6 +475,17 @@
+ vkr_dispatch_vkCmdPipelineBarrier(UNUSED struct vn_dispatch_context *dispatch,
+                                   struct vn_command_vkCmdPipelineBarrier *args)
+ {
++   if (vkr_command_buffer_from_handle(args->commandBuffer)->ordered & 1) {
++      bool only = !args->bufferMemoryBarrierCount &&
++                  (args->memoryBarrierCount || args->imageMemoryBarrierCount);
++      for (uint32_t i = 0; only && i < args->memoryBarrierCount; i++)
++         only = only_pixels(args->pMemoryBarriers[i].srcAccessMask, args->pMemoryBarriers[i].dstAccessMask);
++      for (uint32_t i = 0; only && i < args->imageMemoryBarrierCount; i++)
++         only = args->pImageMemoryBarriers[i].oldLayout == args->pImageMemoryBarriers[i].newLayout &&
++                only_pixels(args->pImageMemoryBarriers[i].srcAccessMask, args->pImageMemoryBarriers[i].dstAccessMask);
++      if (only && spared())
++         return;
++   }
+    VKR_CMD_CALL(CmdPipelineBarrier, args, args->srcStageMask, args->dstStageMask,
+                 args->dependencyFlags, args->memoryBarrierCount, args->pMemoryBarriers,
+                 args->bufferMemoryBarrierCount, args->pBufferMemoryBarriers,
+@@ -501,6 +543,7 @@
+ vkr_dispatch_vkCmdBeginRenderPass(UNUSED struct vn_dispatch_context *dispatch,
+                                   struct vn_command_vkCmdBeginRenderPass *args)
+ {
++   begin_ordered(args->commandBuffer, args->pRenderPassBegin);
+    VKR_CMD_CALL(CmdBeginRenderPass, args, args->pRenderPassBegin, args->contents);
+ }
+ 
+@@ -508,6 +551,7 @@
+ vkr_dispatch_vkCmdNextSubpass(UNUSED struct vn_dispatch_context *dispatch,
+                               struct vn_command_vkCmdNextSubpass *args)
+ {
++   vkr_command_buffer_from_handle(args->commandBuffer)->ordered >>= 1;
+    VKR_CMD_CALL(CmdNextSubpass, args, args->contents);
+ }
+ 
+@@ -515,6 +559,7 @@
+ vkr_dispatch_vkCmdEndRenderPass(UNUSED struct vn_dispatch_context *dispatch,
+                                 struct vn_command_vkCmdEndRenderPass *args)
+ {
++   vkr_command_buffer_from_handle(args->commandBuffer)->ordered = 0;
+    VKR_CMD_CALL(CmdEndRenderPass, args);
+ }
+ 
+@@ -546,6 +591,7 @@
+ vkr_dispatch_vkCmdBeginRenderPass2(UNUSED struct vn_dispatch_context *dispatch,
+                                    struct vn_command_vkCmdBeginRenderPass2 *args)
+ {
++   begin_ordered(args->commandBuffer, args->pRenderPassBegin);
+    VKR_CMD_CALL(CmdBeginRenderPass2, args, args->pRenderPassBegin,
+                 args->pSubpassBeginInfo);
+ }
+@@ -554,6 +600,7 @@
+ vkr_dispatch_vkCmdNextSubpass2(UNUSED struct vn_dispatch_context *dispatch,
+                                struct vn_command_vkCmdNextSubpass2 *args)
+ {
++   vkr_command_buffer_from_handle(args->commandBuffer)->ordered >>= 1;
+    VKR_CMD_CALL(CmdNextSubpass2, args, args->pSubpassBeginInfo, args->pSubpassEndInfo);
+ }
+ 
+@@ -561,6 +608,7 @@
+ vkr_dispatch_vkCmdEndRenderPass2(UNUSED struct vn_dispatch_context *dispatch,
+                                  struct vn_command_vkCmdEndRenderPass2 *args)
+ {
++   vkr_command_buffer_from_handle(args->commandBuffer)->ordered = 0;
+    VKR_CMD_CALL(CmdEndRenderPass2, args, args->pSubpassEndInfo);
+ }
+ 
+@@ -811,6 +859,17 @@
+ vkr_dispatch_vkCmdPipelineBarrier2(UNUSED struct vn_dispatch_context *ctx,
+                                    struct vn_command_vkCmdPipelineBarrier2 *args)
+ {
++   if (vkr_command_buffer_from_handle(args->commandBuffer)->ordered & 1) {
++      const VkDependencyInfo *d = args->pDependencyInfo;
++      bool only = !d->bufferMemoryBarrierCount && (d->memoryBarrierCount || d->imageMemoryBarrierCount);
++      for (uint32_t i = 0; only && i < d->memoryBarrierCount; i++)
++         only = only_pixels(d->pMemoryBarriers[i].srcAccessMask, d->pMemoryBarriers[i].dstAccessMask);
++      for (uint32_t i = 0; only && i < d->imageMemoryBarrierCount; i++)
++         only = d->pImageMemoryBarriers[i].oldLayout == d->pImageMemoryBarriers[i].newLayout &&
++                only_pixels(d->pImageMemoryBarriers[i].srcAccessMask, d->pImageMemoryBarriers[i].dstAccessMask);
++      if (only && spared())
++         return;
++   }
+    VKR_CMD_CALL(CmdPipelineBarrier2, args, args->pDependencyInfo);
+ }
+ 
+@@ -864,6 +923,7 @@
  vkr_dispatch_vkCmdPushDescriptorSet(UNUSED struct vn_dispatch_context *dispatch,
                                      struct vn_command_vkCmdPushDescriptorSet *args)
  {
@@ -53,6 +191,18 @@
     VKR_CMD_CALL(CmdPushDescriptorSet, args, args->pipelineBindPoint, args->layout,
                  args->set, args->descriptorWriteCount, args->pDescriptorWrites);
  }
+--- a/src/venus/vkr_command_buffer.h
++++ b/src/venus/vkr_command_buffer.h
+@@ -21,6 +21,9 @@
+    struct vkr_object base;
+ 
+    struct vkr_device *device;
++
++   /* the subpasses of the pass that is being drawn, beginning with this one, whose inputs are all targets */
++   uint32_t ordered;
+ };
+ VKR_DEFINE_OBJECT_CAST(command_buffer, VK_OBJECT_TYPE_COMMAND_BUFFER, VkCommandBuffer)
+ 
 --- a/src/venus/vkr_common.h
 +++ b/src/venus/vkr_common.h
 @@ -192,6 +192,15 @@
@@ -334,7 +484,15 @@
  #include "vkr_queue.h"
  
  static VkResult
-@@ -348,6 +349,8 @@
+@@ -276,6 +277,7 @@
+          vk->DestroyImageView(device, obj->handle.image_view, NULL);
+          break;
+       case VK_OBJECT_TYPE_SHADER_MODULE:
++         vkr_shader_module_forget(ctx, dev, (struct vkr_shader_module *)obj);
+          vk->DestroyShaderModule(device, obj->handle.shader_module, NULL);
+          break;
+       case VK_OBJECT_TYPE_PIPELINE_CACHE:
+@@ -348,6 +350,8 @@
  void
  vkr_device_destroy(struct vkr_context *ctx, struct vkr_device *dev, bool destroy_vk)
  {
@@ -624,11 +782,14 @@
        else if (!strcmp(props->extensionName, "VK_EXT_external_memory_dma_buf"))
 --- a/src/venus/vkr_pipeline.c
 +++ b/src/venus/vkr_pipeline.c
-@@ -6,6 +6,440 @@
+@@ -6,6 +6,454 @@
  #include "vkr_pipeline.h"
  
  #include "vkr_pipeline_gen.h"
 +#include "vkr_render_pass.h"
++
++#include "dm_mem.h"
++#include "pixel.h"
 +
 +#include <pthread.h>
 +#include <time.h>
@@ -710,6 +871,17 @@
 +      vkr_find_struct(stage->pNext, VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
 +   if (i && i->codeSize % 4 == 0)
 +      tidy_code(i);
++}
++
++/* Whether a shader has inputs that are pictures of the pass it draws in (OpCapability InputAttachment) */
++static bool
++reads_pixels(const uint32_t *w, size_t n)
++{
++   if (n > 5 && w[0] == 0x07230203)
++      for (size_t at = 5; at + 1 < n && w[at] == (2u << 16 | 17); at += 2)
++         if (w[at + 1] == 40)
++            return true;
++   return false;
 +}
 +
 +/* Compiling holds up whoever wants to draw: a line for what took long. */
@@ -1065,27 +1237,132 @@
  
  static void
  vkr_dispatch_vkCreateShaderModule(struct vn_dispatch_context *dispatch,
-@@ -41,6 +475,7 @@
+@@ -41,13 +489,123 @@
        return;
     }
  
+-   vkr_shader_module_create_and_add(dispatch->data, args);
 +   tidy_code(args->pCreateInfo);
-    vkr_shader_module_create_and_add(dispatch->data, args);
++   const uint32_t *w = args->pCreateInfo->pCode;
++   const size_t n = args->pCreateInfo->codeSize / 4;
++   uint32_t *copy = dm_reads() && reads_pixels(w, n) ? malloc(n * 4) : NULL;
++   if (copy)
++      memcpy(copy, w, n * 4);
++   struct vkr_shader_module *obj = vkr_shader_module_create_and_add(dispatch->data, args);
++   if (obj && copy) {
++      obj->code = copy;
++      obj->words = n;
++   } else
++      free(copy);
++}
++
++void
++vkr_shader_module_forget(struct vkr_context *ctx, struct vkr_device *dev, struct vkr_shader_module *obj)
++{
++   struct vkr_later *now = NULL;
++   pthread_mutex_lock(&mk_mu);
++   while (obj->next) {
++      struct vkr_shader_module *v = obj->next;
++      struct vkr_later *l = malloc(sizeof(*l));
++      obj->next = v->next;
++      if (l) {
++         *l = (struct vkr_later){ .dev = dev, .type = VK_OBJECT_TYPE_SHADER_MODULE, .handle = v->base.handle.u64 };
++         struct vkr_later **to = ctx->making ? &ctx->later : &now;
++         l->next = *to;
++         *to = l;
++      }
++      free(v);
++   }
++   pthread_mutex_unlock(&mk_mu);
++   destroy_later(now);
++   free(obj->code);
++   obj->code = NULL;
++}
++
++/* A shader that reads the picture it draws is made once more, with names that say which of the targets it means:
++ * that depends on the pipeline (pixel.h). */
++static void
++mark_stage(struct vn_dispatch_context *dispatch,
++           struct vkr_device *dev,
++           const VkGraphicsPipelineCreateInfo *info,
++           VkPipelineShaderStageCreateInfo *stage)
++{
++   if (!dm_reads() || stage->stage != VK_SHADER_STAGE_FRAGMENT_BIT)
++      return;
++   uint32_t map = 0;
++   struct vkr_render_pass *pass =
++      info->renderPass ? vkr_render_pass_from_handle(info->renderPass) : NULL;
++   if (pass)
++      map = info->subpass < 4 ? pass->reads[info->subpass] : 0;
++   else if (!info->renderPass)
++      map = 0x87654321; /* without a pass the input of a number is the target of that number */
++
++   VkShaderModuleCreateInfo *in =
++      (VkShaderModuleCreateInfo *)vkr_find_struct(stage->pNext, VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
++   struct vkr_shader_module *obj =
++      stage->module ? vkr_shader_module_from_handle(stage->module) : NULL;
++   size_t n = 0;
++   static atomic_uint said;
++   if (!obj && in && in->codeSize % 4 == 0 && reads_pixels(in->pCode, in->codeSize / 4)) {
++      uint32_t *w = pixel_mark(in->pCode, in->codeSize / 4, map, &n);
++      uint32_t *to = w ? vkr_cs_decoder_alloc_temp((struct vkr_cs_decoder *)dispatch->decoder, n * 4) : NULL;
++      if (to) {
++         memcpy(to, w, n * 4);
++         in->pCode = to;
++         in->codeSize = n * 4;
++      }
++      free(w);
++   } else if (obj && obj->code) {
++      struct vkr_shader_module *v;
++      pthread_mutex_lock(&mk_mu);
++      for (v = obj->next; v && v->map != map; v = v->next)
++         ;
++      pthread_mutex_unlock(&mk_mu);
++      if (!v) {
++         uint32_t *w = pixel_mark(obj->code, obj->words, map, &n);
++         v = w ? calloc(1, sizeof(*v)) : NULL;
++         if (v) {
++            const VkShaderModuleCreateInfo c = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
++                                                 .codeSize = n * 4,
++                                                 .pCode = w };
++            v->base = obj->base;
++            v->map = map;
++            if (dev->proc_table.CreateShaderModule(dev->base.handle.device, &c, NULL,
++                                                   &v->base.handle.shader_module) != VK_SUCCESS) {
++               free(v);
++               v = NULL;
++            } else {
++               pthread_mutex_lock(&mk_mu);
++               v->next = obj->next;
++               obj->next = v;
++               pthread_mutex_unlock(&mk_mu);
++            }
++         }
++         free(w);
++         if (atomic_fetch_add(&said, 1) < 12)
++            vkr_log("a shader reads the picture it draws: inputs %x, %s", map,
++                    v ? "taken from the chip's own memory" : "left as it is");
++      }
++      if (v)
++         stage->module = (VkShaderModule)(uintptr_t)v;
++   }
  }
  
-@@ -48,6 +483,11 @@
+ static void
  vkr_dispatch_vkDestroyShaderModule(struct vn_dispatch_context *dispatch,
                                     struct vn_command_vkDestroyShaderModule *args)
  {
 +   struct vkr_device *dev = vkr_device_from_handle(args->device);
 +   struct vkr_shader_module *obj = vkr_shader_module_from_handle(args->shaderModule);
++   if (obj)
++      vkr_shader_module_forget(dispatch->data, dev, obj);
 +   if (obj && vkr_pipelines_later(dispatch->data, dev, &obj->base))
 +      return;
 +
     vkr_shader_module_destroy_and_remove(dispatch->data, args);
  }
  
-@@ -62,6 +502,11 @@
+@@ -62,6 +620,11 @@
  vkr_dispatch_vkDestroyPipelineLayout(struct vn_dispatch_context *dispatch,
                                       struct vn_command_vkDestroyPipelineLayout *args)
  {
@@ -1097,7 +1374,7 @@
     vkr_pipeline_layout_destroy_and_remove(dispatch->data, args);
  }
  
-@@ -114,7 +559,34 @@
+@@ -114,7 +677,37 @@
     struct vkr_device *dev = vkr_device_from_handle(args->device);
     struct object_array arr;
  
@@ -1115,8 +1392,11 @@
 +      tale[k].flags = args->pCreateInfos[i].flags;
 +   }
 +   for (uint32_t i = 0; i < args->createInfoCount; i++)
-+      for (uint32_t j = 0; j < args->pCreateInfos[i].stageCount; j++)
++      for (uint32_t j = 0; j < args->pCreateInfos[i].stageCount; j++) {
 +         tidy_stage(&args->pCreateInfos[i].pStages[j]);
++         mark_stage(dispatch, dev, &args->pCreateInfos[i],
++                    (VkPipelineShaderStageCreateInfo *)&args->pCreateInfos[i].pStages[j]);
++      }
 +   if (mk_hand_over(dispatch, dev, args, false))
 +      return;
 +
@@ -1133,7 +1413,7 @@
        return;
  
     vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
-@@ -129,7 +601,28 @@
+@@ -129,7 +722,28 @@
     struct vkr_device *dev = vkr_device_from_handle(args->device);
     struct object_array arr;
  
@@ -1163,7 +1443,7 @@
        return;
  
     vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
-@@ -139,6 +632,8 @@
+@@ -139,6 +753,8 @@
  vkr_dispatch_vkDestroyPipeline(struct vn_dispatch_context *dispatch,
                                 struct vn_command_vkDestroyPipeline *args)
  {
@@ -1174,7 +1454,19 @@
  
 --- a/src/venus/vkr_pipeline.h
 +++ b/src/venus/vkr_pipeline.h
-@@ -23,11 +23,21 @@
+@@ -10,6 +10,11 @@
+ 
+ struct vkr_shader_module {
+    struct vkr_object base;
++   /* only if it reads the picture it draws: its code, and what was made of it for other pipelines (pixel.h) */
++   uint32_t *code;
++   size_t words;
++   uint32_t map;
++   struct vkr_shader_module *next;
+ };
+ VKR_DEFINE_OBJECT_CAST(shader_module, VK_OBJECT_TYPE_SHADER_MODULE, VkShaderModule)
+ 
+@@ -23,11 +28,25 @@
  };
  VKR_DEFINE_OBJECT_CAST(pipeline_cache, VK_OBJECT_TYPE_PIPELINE_CACHE, VkPipelineCache)
  
@@ -1192,6 +1484,10 @@
 +/* a pipeline in the making may still use this object of the device: the driver destroys it afterwards. False: nobody does, and nothing has been done */
 +bool
 +vkr_pipelines_later(struct vkr_context *ctx, struct vkr_device *dev, struct vkr_object *obj);
++
++/* the module itself is destroyed by whoever calls this */
++void
++vkr_shader_module_forget(struct vkr_context *ctx, struct vkr_device *dev, struct vkr_shader_module *obj);
 +
  void
  vkr_context_init_shader_module_dispatch(struct vkr_context *ctx);
@@ -1222,15 +1518,58 @@
     while (true) {
 --- a/src/venus/vkr_render_pass.c
 +++ b/src/venus/vkr_render_pass.c
-@@ -5,6 +5,7 @@
+@@ -5,13 +5,41 @@
  
  #include "vkr_render_pass.h"
  
 +#include "vkr_pipeline.h"
  #include "vkr_render_pass_gen.h"
  
++/* the same for both kinds of VkSubpassDescription */
++#define LOOK_AT_SUBPASSES(info, reads, ordered)                                                    \
++   for (uint32_t s = 0; s < (info)->subpassCount && s < 4; s++) {                                  \
++      bool all = (info)->pSubpasses[s].inputAttachmentCount > 0;                                   \
++      for (uint32_t k = 0; k < (info)->pSubpasses[s].inputAttachmentCount; k++) {                  \
++         const uint32_t a = (info)->pSubpasses[s].pInputAttachments[k].attachment;                 \
++         uint32_t j = 0;                                                                           \
++         if (a == VK_ATTACHMENT_UNUSED)                                                            \
++            continue;                                                                              \
++         while (j < (info)->pSubpasses[s].colorAttachmentCount &&                                  \
++                (info)->pSubpasses[s].pColorAttachments[j].attachment != a)                        \
++            j++;                                                                                   \
++         if (j < (info)->pSubpasses[s].colorAttachmentCount && j < 8 && k < 8)                     \
++            (reads)[s] |= (j + 1) << 4 * k;                                                        \
++         else                                                                                      \
++            all = false;                                                                           \
++      }                                                                                            \
++      if (all)                                                                                     \
++         (ordered) |= 1u << s;                                                                     \
++   }
++
  static void
-@@ -44,6 +45,11 @@
+ vkr_dispatch_vkCreateRenderPass(struct vn_dispatch_context *dispatch,
+                                 struct vn_command_vkCreateRenderPass *args)
+ {
+-   vkr_render_pass_create_and_add(dispatch->data, args);
++   uint32_t reads[4] = { 0 }, ordered = 0;
++   LOOK_AT_SUBPASSES(args->pCreateInfo, reads, ordered)
++   struct vkr_render_pass *pass = vkr_render_pass_create_and_add(dispatch->data, args);
++   if (pass) {
++      memcpy(pass->reads, reads, sizeof(reads));
++      pass->ordered = ordered;
++   }
+ }
+ 
+ static void
+@@ -29,6 +57,7 @@
+       return;
+    }
+ 
++   LOOK_AT_SUBPASSES(args->pCreateInfo, pass->reads, pass->ordered)
+    vn_replace_vkCreateRenderPass2_args_handle(args);
+    args->ret = vk->CreateRenderPass2(args->device, args->pCreateInfo, NULL,
+                                      &pass->base.handle.render_pass);
+@@ -44,6 +73,11 @@
  vkr_dispatch_vkDestroyRenderPass(struct vn_dispatch_context *dispatch,
                                   struct vn_command_vkDestroyRenderPass *args)
  {
@@ -1241,6 +1580,19 @@
 +
     vkr_render_pass_destroy_and_remove(dispatch->data, args);
  }
+ 
+--- a/src/venus/vkr_render_pass.h
++++ b/src/venus/vkr_render_pass.h
+@@ -10,6 +10,10 @@
+ 
+ struct vkr_render_pass {
+    struct vkr_object base;
++   /* for each of the first subpasses: which target an input is, four bits for each (ios/engine/pixel.h), and
++    * whether all of its inputs are targets */
++   uint32_t reads[4];
++   uint32_t ordered;
+ };
+ VKR_DEFINE_OBJECT_CAST(render_pass, VK_OBJECT_TYPE_RENDER_PASS, VkRenderPass)
  
 --- a/src/venus/vkr_renderer.c
 +++ b/src/venus/vkr_renderer.c

@@ -32,7 +32,7 @@ Since version 0.2.0 the app has an engine of its own for phones with JIT. On an 
 * **Drivers:** those of this repository lie in the machine's first file system (`ios/guest/files.sh`) over those of release 0.2.2. If HarmonyOS does not reach its desktop with them, the older ones are used.
 * **Not there:** SIM, the desktop firmware, and what the [README](../README.md#what-is-missing) lists with its reasons.
 * Only the firmware of the Pura 70 Pro+ is known to the app. It takes about 8 GB; the app asks for 9.5 GB, with room for HarmonyOS' data.
-* **Known faults:** some symbols, such as those beside the setup guide's button, are drawn as dark squares.
+* **Icons that are missing or incomplete:** from v0.1.3-test6 on the graphics chip reads the pixels itself ([pixel.h](../ios/engine/pixel.h)). That should cure it; not confirmed on a phone yet.
 
 ## Installing
 

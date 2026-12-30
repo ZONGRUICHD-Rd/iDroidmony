@@ -23,18 +23,6 @@ enum Install {
     struct Refused: Error { let text: String, foreign: Bool }
 }
 
-struct InstallPage: View {
-    @EnvironmentObject var m: Machine; @State private var pick = false; @State private var anew = false; @State private var busy = false; @State private var step = ""; @State private var part = 0.0; @State private var good = ""; @State private var bad = ""; @State private var last: [URL] = []; @State private var again = false; @State private var apps: [String] = []; @State private var gone: String?
-    var body: some View { Form {
-        Section { Button(t("Choose HAP or APP files…", "选择HAP或APP文件…")) { pick = true }.disabled(busy || m.state != .running); Toggle(t("Sign signed packages anew, too", "已签名的包也重新签名"), isOn: $anew); if busy { ProgressView(step, value: part) }; if !good.isEmpty { Label(t("Installed: ", "已安装：") + good, systemImage: "checkmark.circle.fill").foregroundColor(.green).font(.subheadline) }; if !bad.isEmpty { Text(bad).font(.footnote).foregroundColor(.red).textSelection(.enabled); if again { Button(t("Sign it anew and try again", "重新签名后再试")) { go(last, true) } } } }
-            footer: { Text(t("Packages nobody has signed are signed on this phone with a key that only it has; HarmonyOS trusts it from its next start on. Apps that need HUAWEI's services or another device's certificate may not run.", "没有签名的安装包会用本机独有的密钥在手机上签名；HarmonyOS从下一次启动起信任这个密钥。依赖华为服务或绑定了其他设备证书的应用可能无法运行。")) }
-        Section(t("Installed by you", "自行安装的应用")) { if apps.isEmpty { Text(t("None", "无")).foregroundColor(.secondary) }; ForEach(apps, id: \.self) { a in HStack { Text(a).font(.subheadline); Spacer(); Button(t("Remove", "卸载"), role: .destructive) { gone = a }.buttonStyle(.borderless) } } }
-        }.fileImporter(isPresented: $pick, allowedContentTypes: [.data, .item], allowsMultipleSelection: true) { r in if case .success(let l) = r { go(l, anew) } }.confirmationDialog(t("Remove \(gone ?? "") with its data?", "卸载\(gone ?? "")并删除其数据？"), isPresented: Binding(get: { gone != nil }, set: { if !$0 { gone = nil } }), titleVisibility: .visible) { Button(t("Remove", "卸载"), role: .destructive) { if let a = gone { m.run("bm uninstall -n \(a)", inside: true) { _ in DispatchQueue.main.async { UserDefaults.standard.set((UserDefaults.standard.stringArray(forKey: "installed-\(Settings.box)") ?? []).filter { $0 != a }, forKey: "installed-\(Settings.box)"); list() } } } } }
-        .onAppear(perform: list).modifier(Close(n: t("Install apps", "安装应用"))) }
-    private func list() { apps = UserDefaults.standard.stringArray(forKey: "installed-\(Settings.box)") ?? [] }
-    private func go(_ l: [URL], _ new: Bool) { busy = true; good = ""; bad = ""; again = false; last = l; DispatchQueue.global(qos: .userInitiated).async { do { let n = try Install.run(m, l, anew: new) { s, p in DispatchQueue.main.async { step = s; part = p } }; DispatchQueue.main.async { busy = false; good = n; let k = "installed-\(Settings.box)"; UserDefaults.standard.set(Array(Set((UserDefaults.standard.stringArray(forKey: k) ?? []) + n.components(separatedBy: ", "))).sorted(), forKey: k); list() } } catch let e as Install.Refused { DispatchQueue.main.async { busy = false; bad = t("HarmonyOS does not take it:\n", "HarmonyOS拒绝安装：\n") + e.text; again = e.foreign } } catch { DispatchQueue.main.async { busy = false; bad = error.localizedDescription } } } }
-}
-
 /// The folder "Download" that HarmonyOS' file manager shows.
 struct FilesPage: View {
     private static let place = "/data/service/el2/100/hmdfs/account/files/Docs/Download"

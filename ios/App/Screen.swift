@@ -17,6 +17,8 @@ final class Screen {
     private var panel: CAMetalLayer?, rests = false, going = false; private let device = MTLCreateSystemDefaultDevice()
     /// The shortest time one picture stays: so they come evenly, though HarmonyOS is done with one sooner and with another later.
     var stay = 0.0
+    /// Pictures in a second, at most: what is set, or fewer while the phone is too hot (Machine.swift).
+    var most = 0 { didSet { if most != oldValue { stay = 0.9 / Double(max(1, most)) } } } // a little less than one picture's time: the panel makes whole steps of it
     /// Tells the engine what is on the screen, so that HarmonyOS gets its other pictures back (dm_shown).
     var shown: ((UInt64, Int32) -> Void)?; private var reading: [UInt64: Int] = [:], taken: UInt64 = 0, asking = 0.0 /* since when the panel has nothing to draw on; 0: it has */, told: (UInt64, Int32) = (0, 0)
 
@@ -97,9 +99,9 @@ final class ScreenView: UIView, UIKeyInput {
     override func layoutSubviews() { super.layoutSubviews(); lay() }
     override func didMoveToWindow() { super.didMoveToWindow(); lay(); beat() }
     // A panel of 120 pictures a second goes down to 60 and less by itself where nobody asks for more: this asks, as long as HarmonyOS sends pictures. For 60 and 30 as well: else the panel follows the pictures, the pictures wait for the panel, and both stay at 10 to 20.
-    private var link: CADisplayLink?, seen: UInt64 = 0, still = 0.0, fast = false
+    private var link: CADisplayLink?, seen: UInt64 = 0, still = 0.0, fast = false, rate = 0
     private func beat() { link?.invalidate(); link = nil; guard let w = window, w.screen.maximumFramesPerSecond > 60 else { return }; let l = CADisplayLink(target: Asks(self), selector: #selector(Asks.step(_:))); fast = false; still = 0; l.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30); l.add(to: .main, forMode: .common); link = l }
-    fileprivate func step(_ l: CADisplayLink) { let n = machine.screen.number; if n != seen { seen = n; still = l.timestamp }; let f = l.timestamp - still < 0.5; guard f != fast else { return }; fast = f; let most = Float(Settings.fps); l.preferredFrameRateRange = f ? CAFrameRateRange(minimum: most > 60 ? 80 : most, maximum: most, preferred: most) : CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30) }
+    fileprivate func step(_ l: CADisplayLink) { let n = machine.screen.number; if n != seen { seen = n; still = l.timestamp }; let f = l.timestamp - still < 0.5; let now = machine.screen.most > 0 ? machine.screen.most : Settings.fps; guard f != fast || now != rate else { return }; fast = f; rate = now; let most = Float(now); l.preferredFrameRateRange = f ? CAFrameRateRange(minimum: most > 60 ? 80 : most, maximum: most, preferred: most) : CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30) }
     private func lay() { guard bounds.width > 0, bounds.height > 0, let w = window else { return }; let l = layer as! CAMetalLayer, k = w.screen.nativeScale; l.contentsScale = k; l.drawableSize = CGSize(width: (bounds.width * k).rounded(), height: (bounds.height * k).rounded()); machine.screen.attach(l) }
 
     // ---- fingers ----  three from the top open Droidmony's menu; HarmonyOS no longer has them then
