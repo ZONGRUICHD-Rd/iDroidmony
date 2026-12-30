@@ -1,85 +1,69 @@
-<p align="center">
-  <img src="docs/header.svg" alt="Droidmony" width="880">
-</p>
-
-<p align="center">
-  An app that runs HarmonyOS on Android phones, without root or a virtual machine.
-</p>
-
-<p align="center">
-  <a href="#getting-started">Getting started</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="docs/building.md">Build</a> ·
-  <a href="README.ja.md">日本語</a> ·
-  <a href="README.zh.md">简体中文</a>
-</p>
+<p align="center"><img src="ios/App/icon.png" alt="" width="120"></p>
+<h1 align="center">Droidmony for iPhone</h1>
+<p align="center">HarmonyOS 7 on an iPhone, in an app. By <a href="https://github.com/ZONGRUICHD-Rd">ZONGRUICHD-Rd</a>.</p>
+<p align="center"><a href="../../releases">Download</a> · <a href="docs/ios.md">Guide</a> · <a href="#building">Build</a> · <a href="#built-on">Built on</a> · <a href="README.zh.md">简体中文</a></p>
 
 ---
 
-Droidmony starts HUAWEI's own HarmonyOS 7 on your Android phone. Its programs run directly on the phone's CPU, and Droidmony's runtime takes the kernel's place. Besides the HarmonyOS of the Pura 70 Pro+, it also runs the desktop one of the MateBook Pro.
+This app starts HUAWEI's own HarmonyOS 7, the one of the Pura 70 Pro+, on an iPhone. iOS has no Linux kernel and lets no app start other programs, so the app brings a small Linux in a virtual machine along and runs HarmonyOS in it.
 
-> **Work in progress.** Expect rough edges. Only Snapdragon phones are supported for now.
+> **An early version.** It has reached HarmonyOS' desktop on one phone: an iPhone 18 Pro with iOS 27.3, in LiveContainer-Ultimate, with JIT. Opening apps still stutters. No other model has been tried.
 
-## What it can do
+## What it does
 
-- **Several containers.** Keep the phone's and the desktop's HarmonyOS side by side, each with its own apps and data.
-- **GPU graphics.** The interface, its glass effects and WebGL are drawn by the phone's GPU, on 120 Hz screens too.
-- **Sound and cameras.** HarmonyOS uses the phone's speaker, microphone and cameras.
-- **In step with your phone.** Network, SIM status, battery, clock and time zone follow Android.
-- **Install `.hap` apps.** Unsigned ones too: Droidmony signs them on the phone.
-- **Change what is inside.** Edit the model and serial number, open a root shell, read the logs, or start HUAWEI's own recovery.
-- **Three-finger menu.** Swipe down for the on-screen PC keyboard, the performance overlay and power options. A button on the screen can open it too.
+- **An engine for JIT.** iPhone and HarmonyOS have the same kind of processor, so most instructions are taken over as they are.
+- **Drawing with the phone's GPU**, as a trial: HarmonyOS' Vulkan goes to Metal through MoltenVK or KosmicKrisp.
+- **The firmware from HUAWEI's server**, fetched and prepared by the app itself. None of it is in this repository.
+- **JIT with one button**, by StikDebug or the one inside LiveContainer-Ultimate.
+- **Touch, on-screen keyboard, power and volume buttons, logs.**
 
 ## Not supported yet
 
-These are the next things to work on, in no fixed order. Help is welcome.
-
-- **GPUs other than Adreno.** The graphics driver only knows Qualcomm's Adreno, so phones with Mali, Immortalis, Xclipse or PowerVR cannot run HarmonyOS yet.
-- **Downloads from AppGallery.** It asks for a certificate that only HUAWEI's own devices carry. Signing in with a HUAWEI ID works, and `.hap` files can be installed from Droidmony.
-- **Calls and SMS.** The SIM's status is shown, but HarmonyOS cannot use it to call or text.
-- **Bluetooth, NFC and location.**
-- **Motion sensors, vibration and fingerprint.**
-- **USB.** HarmonyOS does not see devices on the USB port; only keyboards and mice are passed on by Android. Debugging works over Wi-Fi only, and has not been tried in full.
-- **Alarms while the phone sleeps.** HarmonyOS cannot wake Android.
-- **System updates from inside HarmonyOS.** They have not been confirmed to work.
-- **Camera modes.** Portrait, night and pro mode take the same picture as photo mode.
-- **HDR.** It can be switched on, but is still on trial.
-- **Several containers running at once.** You can keep many, but only one runs at a time.
-- **Other models.** Only the firmware of the Pura 70 Pro+ and the MateBook Pro has been tried.
-
-## How it works
-
-Each HarmonyOS process is an ordinary Linux process inside the app. What Android's kernel lacks, and the system calls an app may not make, are handled by Droidmony's runtime.
-
-Graphics go to the phone's GPU through Mesa's Turnip driver, with a layer added for HarmonyOS. Drivers of Droidmony's own connect the display, touch, sound, video, cameras, Wi-Fi and SIM to Android.
-
-More in [docs/how-it-works.md](docs/how-it-works.md).
+- Camera, microphone, video decoding, SIM card, Bluetooth
+- Installing `.hap` files from the app, several containers, the desktop's HarmonyOS
+- Use without JIT: the app starts, but is far too slow
+- Sound and switching off are there, but have not been checked on a phone
 
 ## Getting started
 
-1. Download the APK from the [releases](https://github.com/NarYuki/Droidmony/releases/latest) and install it, or [build it yourself](docs/building.md).
-2. Open Droidmony and lift the limits on battery and processes in its setup. HarmonyOS runs more than 100 processes.
-3. Create a container. The app downloads the firmware from HUAWEI's server (7 GB, or 12 GB for the desktop), or takes an update package you already have.
-4. Start it, and go through the setup guide.
+You need iOS 16 or later, a way to switch JIT on, and 9.5 GB of free storage.
 
-Android 12 and Linux 4.19 or newer are needed. Making a container needs 13 GB of free storage, or 22 GB for the desktop.
+1. Download the IPA from the [releases](../../releases). It is **not signed**: install it with SideStore, AltStore, Sideloadly or LiveContainer.
+2. Open it and download the firmware (7 GB).
+3. Switch JIT on, then press Start soon after. The first start takes by far the longest.
 
-There is also an experimental version for iPhone and iPad. It needs a virtual machine and is far slower: see [docs/ios.md](docs/ios.md).
+The [guide](docs/ios.md) has the details on JIT, LiveContainer, memory and the settings.
 
-## Taking part
+## Building
 
-Faults, requests and reports on phones are welcome as [issues](https://github.com/NarYuki/Droidmony/issues/new/choose), questions in the [discussions](https://github.com/NarYuki/Droidmony/discussions). [CONTRIBUTING.md](CONTRIBUTING.md) says how, also for pull requests. Translations into your language are welcome: [how to translate](docs/translating.md). Please report security problems [in private](SECURITY.md).
+On a Mac with Xcode 26, Intel or Apple's chip:
 
-## Legal
+```
+sh ios/mac.sh
+```
 
-Droidmony is an independent project, not affiliated with or endorsed by Huawei or Google. HarmonyOS, HUAWEI, Pura, MateBook and AppGallery are trademarks of Huawei; Android is a trademark of Google LLC. This repository contains no HUAWEI firmware.
+It compiles the app and its engine and takes the parts that need Linux to be made from release 0.2.2. How every part is made: [docs/ios.md](docs/ios.md#building).
 
-The Android robot is reproduced or modified from work created and shared by Google and used according to terms described in the [Creative Commons 3.0 Attribution License](https://creativecommons.org/licenses/by/3.0/).
+## Built on
+
+This is a changed version of **[Droidmony](https://github.com/NarYuki/Droidmony) by [NarYuki](https://github.com/NarYuki)**, the app that runs HarmonyOS on Android without a virtual machine. Its runtime, its drivers, the name and the lower half of the icon are from there; the iPhone version (`ios/`) was added from December 2026 on. The Android app's source is still in this repository; for Android, please use the original.
+
+| Project | What it does here | Licence |
+|---|---|---|
+| [Droidmony](https://github.com/NarYuki/Droidmony) | the runtime and drivers that run HarmonyOS' programs | AGPL-3.0 |
+| [WindowsiOS](https://github.com/ammaarreshi/WindowsiOS), made from [Henge](https://github.com/Leviidev/Henge) | the engine that translates the machine's program | GPL-2.0 or later |
+| [QEMU](https://www.qemu.org), from [UTM](https://github.com/utmapp/UTM) | the machine without JIT | GPL-2.0 |
+| [Linux](https://kernel.org), [BusyBox](https://busybox.net) | the machine's system | GPL-2.0 |
+| [Mesa](https://mesa3d.org), [virglrenderer](https://gitlab.freedesktop.org/virgl/virglrenderer) | OpenGL ES and Vulkan | MIT |
+| [MoltenVK](https://github.com/KhronosGroup/MoltenVK) | Vulkan on Metal | Apache-2.0 |
+| [OpenHarmony](https://gitee.com/openharmony) | security chip and interfaces of drivers | Apache-2.0 |
+
+The full list is in [THIRD_PARTY.md](THIRD_PARTY.md). JIT is switched on by [StikDebug](https://github.com/StikDebug/StikDebug) or [LiveContainer-Ultimate](https://github.com/123huaiyy/LiveContainer-Ultimate), which are not part of the app. The original was inspired by [iDroid](https://github.com/tiann/iDroid). Thanks to all of them. Much of the iPhone version's code was written with Claude Code.
 
 ## License
 
-[AGPL-3.0](LICENSE). Other people's work stays under its own license: [THIRD_PARTY.md](THIRD_PARTY.md).
+[AGPL-3.0](LICENSE), like the original. Whoever passes on the app or a changed version has to offer its source under the same licence and keep these notices. Other people's work stays under its own licence.
 
-## Acknowledgements
+## Legal
 
-Droidmony was inspired by [iDroid](https://github.com/tiann/iDroid). Our heartfelt thanks to its authors.
+An independent project, not affiliated with or endorsed by Huawei, Apple or Google. HarmonyOS, HUAWEI and Pura are trademarks of Huawei; iPhone and iOS are trademarks of their owners; Android is a trademark of Google LLC. The icon of the Android app (`app/`) is modified from the Android robot, work created and shared by Google and used according to the [Creative Commons 3.0 Attribution License](https://creativecommons.org/licenses/by/3.0/).
