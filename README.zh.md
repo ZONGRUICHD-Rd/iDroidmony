@@ -93,7 +93,7 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 | 无法连接 `10.7.0.1` | 打开 LocalDevVPN，并关闭其他 VPN |
 | 提示缺少 `LiveProcess.appex` | 重新安装 LiveContainer-Ultimate，并选择保留扩展 |
 | 一直很慢 | 确认 JIT 已启用，并且没有打开“不使用JIT” |
-| 上次运行意外结束 | 可能是内存不足：关闭其他应用，或在设置里减少内存 |
+| 上次运行意外结束 | 可能是内存不足：关闭其他应用，在首页“更多内存”里按步骤提高上限，或在设置里减少内存 |
 | 打开应用时卡顿 | 已知问题，正在改进 |
 
 更新时直接覆盖安装。**不要先删除 iDroidmony**，否则固件和 HarmonyOS 里的数据会一起删除。

@@ -93,7 +93,7 @@ Change them before HarmonyOS is started.
 | `10.7.0.1` cannot be reached | switch LocalDevVPN on and other VPNs off |
 | `LiveProcess.appex` is missing | install LiveContainer-Ultimate again and keep the extensions |
 | It is very slow all the time | check that JIT is on and "Never use JIT" is off |
-| The last run ended unexpectedly | perhaps too little memory: close other apps, or choose less memory in the settings |
+| The last run ended unexpectedly | perhaps too little memory: close other apps, raise the limit as "More memory" on the first screen describes, or choose less memory in the settings |
 | Opening apps stutters | known, and being worked on |
 
 Install new versions over the old one. **Do not delete iDroidmony first**: the firmware and HarmonyOS' data would go with it.
