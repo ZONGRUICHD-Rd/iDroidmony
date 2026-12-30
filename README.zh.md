@@ -1,7 +1,7 @@
 <p align="center"><img src="ios/App/icon.png" alt="" width="120"></p>
 <h1 align="center">iDroidmony</h1>
 <p align="center">在 iPhone 上用一个应用运行 HarmonyOS 7。作者：<a href="https://github.com/ZONGRUICHD-Rd">ZONGRUICHD-Rd</a></p>
-<p align="center"><a href="../../releases">下载</a> · <a href="docs/ios.zh.md">使用说明</a> · <a href="#构建">构建</a> · <a href="#基于的项目">基于的项目</a> · <a href="README.md">English</a></p>
+<p align="center"><a href="../../releases">下载</a> · <a href="#使用教程">使用教程</a> · <a href="#构建">构建</a> · <a href="#基于的项目">基于的项目</a> · <a href="README.md">English</a></p>
 
 ---
 
@@ -24,15 +24,79 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 - 不启用 JIT 时可以启动，但慢到无法使用
 - 声音和关机功能已经写好，但还没有在手机上验证
 
-## 开始使用
+## 使用教程
 
-需要 iOS 16 或更高版本、能启用 JIT 的方法，以及 9.5 GB 可用空间。
+**建议使用 [LiveContainer-Ultimate](https://github.com/123huaiyy/LiveContainer-Ultimate)**（LiveContainer 增强版）：它内置 SideStore 和 StikDebug，安装应用和启用 JIT 都能在手机上完成。目前唯一成功进入桌面的手机用的就是它。
 
-1. 从[发布页面](../../releases)下载 IPA，安装后在手机上显示的名称是 Droidmony。它**没有签名**，请用 SideStore、AltStore、Sideloadly 或 LiveContainer 安装。
-2. 打开应用，下载固件（7 GB）。
-3. 启用 JIT，然后尽快点“启动”。首次启动最慢。
+### 准备
 
-JIT、LiveContainer、内存和各项设置见[使用说明](docs/ios.zh.md)。
+- iPhone，至少 9.5 GB 可用空间。iDroidmony 需要 iOS 16 或更高版本，LiveContainer-Ultimate 需要 iOS 17.4 或更高版本
+- 已打开“设置 › 隐私与安全性 › 开发者模式”
+- 充电器和稳定的 Wi-Fi（固件有 7 GB）
+
+### 第 1 步：安装 LiveContainer-Ultimate
+
+1. 从它的[发布页面](https://github.com/123huaiyy/LiveContainer-Ultimate/releases/latest)下载 IPA。选名称以 `Ultimate.ipa` 结尾的即可，`ThemeMod` 是带主题的版本。
+2. 已有 LiveContainer 和 SideStore 时，用 SideStore 覆盖安装；第一次安装时，用电脑上的 AltServer 安装。
+3. 安装时如果询问是否保留扩展，**一定要选“保留扩展（Keep App Extensions）”**，否则无法启用 JIT。
+4. 按它的 [JIT 配置教程](https://github.com/123huaiyy/LiveContainer-Ultimate/blob/main/docs/JIT%E9%85%8D%E7%BD%AE%E6%95%99%E7%A8%8B.md)配对手机并设置 LocalDevVPN。iOS 27 可以直接在手机上配对，不需要电脑。
+5. 在“设置 › 性能与 JIT 中心”点“测试内置 JIT / 检查并准备 DDI”，确认 JIT 可用。
+
+### 第 2 步：安装 iDroidmony
+
+1. 从[发布页面](../../releases/latest)下载 `iDroidmony-…-unsigned.ipa`。标有 Pre-release 的是测试版，可能无法启动。
+2. 在 LiveContainer 里导入这个 IPA。安装后显示的名称是 **Droidmony**。
+3. 下载 JIT 脚本 [`jit.js`](https://raw.githubusercontent.com/ZONGRUICHD-Rd/iDroidmony/main/ios/App/jit.js)，保存到“文件”。
+4. 在 LiveContainer 里长按 Droidmony，进入“设置”，打开“以 JIT 启动”，再点“编辑 / 选择此游戏的 JIT 脚本”，选择刚才的 `jit.js`。
+
+### 第 3 步：下载 HarmonyOS
+
+1. 打开 Droidmony，点“下载”。固件直接来自 HUAWEI 的服务器；已有完整固件包时，可以点“从文件导入…”。
+2. 完成前让 Droidmony 保持在前台，切到后台会中断下载。
+
+### 第 4 步：启动
+
+1. 完全关闭 Droidmony，再从 LiveContainer 打开。**请单独打开，不要用多任务窗口**，否则会卡死。
+2. 看到“JIT已启用”后，尽快点“启动”。准备内存时，应用会停住一分钟左右，这是正常的。
+3. 接上充电器，保持应用在前台。**首次启动耗时很长**，因为 HarmonyOS 要安装自带的应用，之后会快一些。
+
+如果显示“JIT未启用”，可以点“用StikDebug启用JIT”，它会使用 LiveContainer-Ultimate 内置的 StikDebug。每次重新打开应用都要重新启用 JIT。
+
+### 日常操作
+
+| 想做什么 | 怎么做 |
+|---|---|
+| 打开菜单（键盘、返回、音量、电源、日志、关机） | 三指从屏幕顶部下滑 |
+| 唤醒已熄灭的屏幕 | 轻点屏幕 |
+| 关闭 HarmonyOS | 菜单 › 关机 |
+| 再次启动 | 关闭 Droidmony，重新打开并启用 JIT |
+
+### 建议的设置
+
+| 设置 | 建议 |
+|---|---|
+| 图形绘制 | “GPU（试验）：MoltenVK”，已在 iPhone 18 Pro 上用过；画面异常时改回“处理器” |
+| 每秒帧数 | 使用 GPU 时选 60 |
+| 宽度 | 480；数值越大越清晰，也越慢 |
+| 内存、处理器核心、HarmonyOS内的时间 | 保持“自动” |
+
+请在启动 HarmonyOS 之前修改。
+
+### 常见问题
+
+| 现象 | 解决办法 |
+|---|---|
+| 提示调试器没有回应 | 重新选择 `jit.js`，完全关闭 Droidmony 后再打开 |
+| ``missing field `public_key` `` | 配对文件是旧格式，请在 LiveContainer-Ultimate 里重新配对手机 |
+| 无法连接 `10.7.0.1` | 打开 LocalDevVPN，并关闭其他 VPN |
+| 提示缺少 `LiveProcess.appex` | 重新安装 LiveContainer-Ultimate，并选择保留扩展 |
+| 一直很慢 | 确认 JIT 已启用，并且没有打开“不使用JIT” |
+| 上次运行意外结束 | 可能是内存不足：关闭其他应用，或在设置里减少内存 |
+| 打开应用时卡顿 | 已知问题，正在改进 |
+
+更新时直接覆盖安装。**不要先删除 Droidmony**，否则固件和 HarmonyOS 里的数据会一起删除。
+
+不使用 LiveContainer 时，也可以用 SideStore、AltStore 或 Sideloadly 签名安装，并用 [StikDebug](https://github.com/StikDebug/StikDebug#how-to-enable-jit) 启用 JIT。原理和更多细节见[技术说明](docs/ios.zh.md)。
 
 ## 构建
 
@@ -44,7 +108,7 @@ cd iDroidmony
 sh ios/mac.sh
 ```
 
-它会编译应用和引擎；需要在 Linux 上制作的部分取自[测试版 0.2.2](https://github.com/ZONGRUICHD-Rd/Droidmony/releases/tag/ios-v0.2.2)。各部分的制作方法见[使用说明](docs/ios.zh.md)。
+它会编译应用和引擎；需要在 Linux 上制作的部分取自[测试版 0.2.2](https://github.com/ZONGRUICHD-Rd/Droidmony/releases/tag/ios-v0.2.2)。各部分的制作方法见[技术说明](docs/ios.md#building)。
 
 ## 基于的项目
 
