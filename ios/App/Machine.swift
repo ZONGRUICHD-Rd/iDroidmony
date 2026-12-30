@@ -63,12 +63,14 @@ final class Machine: ObservableObject {
     private(set) var width = 720, height = 1560; let screen = Screen(); private var ctl: Wire?, sound: Sound?; private(set) var phone: Phone?; private var share: ((UInt32, UnsafeMutablePointer<Int>) -> UnsafeMutableRawPointer?)?, turned = -1, waiting: [String: (String) -> Void] = [:], n = 0; private let lock = NSLock()
     private(set) var note = ""
 
-    func start(_ size: CGSize) {
-        guard state == .off else { return }; let w = min(size.width, size.height), h = max(size.width, size.height); width = Settings.width / 8 * 8; height = Int(CGFloat(width) * min(max(h / w, 1.6), 2.3)) / 8 * 8
+    let boot = Boot(); private var plain = false, closing = false
+    /// `plain`: also without JIT, which takes hours.
+    func start(_ size: CGSize, plain: Bool = false) {
+        guard state == .off else { return }; self.plain = plain; let w = min(size.width, size.height), h = max(size.width, size.height); width = Settings.width / 8 * 8; height = Int(CGFloat(width) * min(max(h / w, 1.6), 2.3)) / 8 * 8
         state = .starting(t("Starting the virtual machine", "正在启动虚拟机")); UIDevice.current.isBatteryMonitoringEnabled = true; film = Films.here
         DispatchQueue.global(qos: .userInitiated).async { do { try self.launch() } catch { self.set(.failed(error.localizedDescription)) } }
     }
-    private func set(_ s: State) { DispatchQueue.main.async { if case .failed = self.state { return }; if s == .running, self.film != nil { withAnimation(.easeOut(duration: 0.5)) { self.state = s } } else { self.state = s } } }
+    private func set(_ s: State) { DispatchQueue.main.async { if case .failed = self.state { return }; if s == .ended, self.closing { exit(0) }; if s == .running, self.film != nil { withAnimation(.easeOut(duration: 0.5)) { self.state = s } } else { self.state = s } } }
 
     /// How much memory the machine gets. iOS ends an app that takes more than it may; memory that lies in a file of the app does not count, but it wears the storage and is slower.
     private func memory() -> (Int, Bool) { let may = Int(os_proc_available_memory() >> 20), room = may - 700, want = Settings.memory; if Settings.stored == 1 { return (want > 0 ? want : 4096, true) }
@@ -80,6 +82,7 @@ final class Machine: ObservableObject {
         if !Files.has(Files.data) { print("making the data disk"); try Files.makeData() }
         let run = FileManager.default.temporaryDirectory.appendingPathComponent("vm"); Files.remove(run); try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
         if Engine.jit && !Settings.noJit { try fast(run); return }
+        guard plain else { Files.remove(Files.flag); throw Trouble(t("JIT has just gone off, before HarmonyOS could start. Close iDroidmony, switch JIT on again and tap Start at once.", "启动前JIT刚好失效了。请关闭iDroidmony，重新启用JIT，然后马上点“启动”。")) }; DispatchQueue.main.async { self.boot.slowly = true }
         let kind = Engine.Kind.plain, (mb, stored) = memory(); note = "QEMU · \(Settings.cores) × CPU · \(mb) MB\(stored ? "*" : "")"
         func q(_ s: String) -> String { s.replacingOccurrences(of: ",", with: ",,") }
         var a = ["-L", Files.resource("qemu").path, "-nodefaults", "-no-user-config", "-name", "Droidmony", "-machine", "virt,gic-version=3" + (stored ? ",memory-backend=ram" : ""), "-cpu", "max,pauth=off,sve=off,sme=off,cntfrq=62500000", "-smp", "\(Settings.cores)", "-m", "\(mb)M",
@@ -105,7 +108,7 @@ final class Machine: ObservableObject {
         var c = DmConfig(); if let no = e.jit(jit, &c.jit_rx, &c.jit_rw) { let s = String(cString: no), alone = s.contains("no debugger") || s.contains("nobody"); throw Trouble((alone ? t("The debugger has not answered. In LiveContainer choose this app's script for JIT anew (jit.js), close the app and start it again.", "调试器没有回应。请在LiveContainer的应用设置里重新选择JIT脚本（jit.js），完全关闭应用后再启动。") : t("The memory for JIT did not get ready. Please report the line below.", "JIT内存没有准备好。请把下面这行反馈给我们。")) + "\n" + s) }; c.jit = jit
         // the machine's memory does not count for the app's limit if iOS allows it; the phone has to have it all the same
         var mb = Settings.memory > 0 ? Settings.memory : has > 11000 ? 5120 : has > 7000 ? 4096 : 3072; c.ram = e.apart(mb << 20); if c.ram == nil { mb = min(mb, max(2048, (Int(os_proc_available_memory() >> 20) - 900) / 256 * 256)) }
-        let n = min(4, Settings.cores); c.cpus = Int32(n); c.memory = Int32(mb); c.width = UInt32(width); c.height = UInt32(height); c.kernel = own(Files.resource("kernel").path); c.initrd = own(Files.resource("initrd").path); c.words = own(words()); let d = Engine.drivers; if !d.isEmpty { setenv("MVK_CONFIG_LOG_LEVEL", "1", 1); setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "0", 1); /* a frame is made into Metal orders by a thread of its own while the machine goes on with the next one */ setenv("MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION", "1", 1); setenv("MVK_CONFIG_RESUME_LOST_DEVICE", "1", 1); c.apart = c.ram != nil && Memory.metal(e.apart(1 << 20), 1 << 20) ? 1 : 0; c.vulkan = own(d.joined(separator: "\n")) }; c.serial = own(Files.logs.appendingPathComponent("machine.log").path); c.ports = (own("ctl"), own("snd"), own("dev")); note = "JIT · \(n) × CPU · \(mb) MB · \(Engine.drivers.isEmpty ? "CPU" : "GPU")"; print(note, c.ram == nil ? "counted" : "not counted", c.apart != 0 ? "graphics not counted" : "graphics counted", "limit \(Memory.now)", "rights \(Memory.wanted.map { Memory.has($0.name).map { $0 ? 1 : 0 } ?? -1 })", String(cString: c.words))
+        let n = min(4, Settings.cores); c.cpus = Int32(n); c.memory = Int32(mb); c.width = UInt32(width); c.height = UInt32(height); c.kernel = own(Files.resource("kernel").path); c.initrd = own(Files.resource("initrd").path); c.words = own(words() + " drmy.jit=1"); let d = Engine.drivers; if !d.isEmpty { setenv("MVK_CONFIG_LOG_LEVEL", "1", 1); setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "0", 1); /* a frame is made into Metal orders by a thread of its own while the machine goes on with the next one */ setenv("MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION", "1", 1); setenv("MVK_CONFIG_RESUME_LOST_DEVICE", "1", 1); c.apart = c.ram != nil && Memory.metal(e.apart(1 << 20), 1 << 20) ? 1 : 0; c.vulkan = own(d.joined(separator: "\n")) }; c.serial = own(Files.logs.appendingPathComponent("machine.log").path); c.ports = (own("ctl"), own("snd"), own("dev")); note = "JIT · \(n) × CPU · \(mb) MB · \(Engine.drivers.isEmpty ? "CPU" : "GPU")"; print(note, c.ram == nil ? "counted" : "not counted", c.apart != 0 ? "graphics not counted" : "graphics counted", "limit \(Memory.now)", "rights \(Memory.wanted.map { Memory.has($0.name).map { $0 ? 1 : 0 } ?? -1 })", String(cString: c.words))
         var disks: Int32 = 0; withUnsafeMutableBytes(of: &c.disk) { r in let d = r.bindMemory(to: DmDisk.self); var k = 0; func add(_ n: String, _ u: URL, _ ro: Bool) { d[k] = DmDisk(name: own(n), path: own(u.path), readonly: ro ? 1 : 0); k += 1 }
             for p in Firmware.wanted where Files.has(Files.image(p)) { add(p, Files.image(p), true) }; add("guest", Files.resource("guest.erofs"), true); add("data", Files.data, false); disks = Int32(k) }; c.disks = disks
         c.me = Unmanaged.passUnretained(screen).toOpaque(); c.picture = { me, p, w, h, row in guard let me, let p else { return }; Unmanaged<Screen>.fromOpaque(me).takeUnretainedValue().show(p, Int(w), Int(h), Int(row)) }
@@ -123,10 +126,12 @@ final class Machine: ObservableObject {
     static func battery() -> (Int, Int) { let d = UIDevice.current; let l = d.batteryLevel < 0 ? 100 : Int(d.batteryLevel * 100 + 0.5); return (l, d.batteryState == .full ? 4 : d.batteryState == .charging ? 1 : d.batteryState == .unknown ? 4 : 2) }
 
     private func listen(_ c: Wire) { var b = Data(); while let d = c.some(65536) { b.append(d); while let i = b.firstIndex(of: 10) { heard(String(decoding: b[b.startIndex ..< i], as: UTF8.self)); b = Data(b[(i + 1)...]) } } }
-    private func heard(_ l: String) { let w = l.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false).map(String.init); switch w[0] {
+    private func heard(_ l: String) { let w = l.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false).map(String.init); DispatchQueue.main.async { self.boot.heard() }; switch w[0] {
         case "hello": tellTime(); set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS")))
-        case "state": switch w.count > 1 ? w[1] : "" { case "preparing": set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS"))); case "starting": set(.starting(t("HarmonyOS is starting", "HarmonyOS正在启动"))); case "running": set(.running); phone?.light.start(); case "stopping", "off": set(.stopping); default: break }
-        case "apps": if w.count == 3, let n = Int(w[1]), let all = Int(w[2]), n < all { set(.starting(t("HarmonyOS is starting · \(n) of about \(all) apps installed", "HarmonyOS正在启动 · 已安装\(n)个应用（共约\(all)个）"))) }
+        case "state": switch w.count > 1 ? w[1] : "" { case "preparing": set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS"))); case "cleaning": DispatchQueue.main.async { self.boot.cleaned = true }; case "starting": set(.starting(t("HarmonyOS is starting", "HarmonyOS正在启动"))); DispatchQueue.main.async { self.boot.programs = 0; self.boot.apps = 0; self.boot.desktop = false }; case "running": set(.running); phone?.light.start(); case "stopping", "off": set(.stopping); default: break }
+        case "apps": if w.count == 3, let n = Int(w[1]), let all = Int(w[2]) { DispatchQueue.main.async { if n > self.boot.apps { self.boot.stuck = nil }; self.boot.apps = n; self.boot.all = all } }
+        case "boot": let k = l.split(separator: " ").compactMap { Int($0) }; if k.count == 5 { DispatchQueue.main.async { self.boot.programs = k[1]; self.boot.busy = k[2]; self.boot.desktop = k[4] == 1 } }
+        case "stuck": let c = w.dropFirst().joined(separator: " "); DispatchQueue.main.async { self.boot.stuck = c }
         case "chip?": if !chipping { chipping = true; DispatchQueue.global(qos: .userInitiated).async { do { for (n, d) in try Chip.make() { self.say("Q \(n) \(d.base64EncodedString())") }; self.say("Q.") } catch { print("the security chip's certificates: \(error)") }; DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.chipping = false } } }
         case "film": if w.count == 3 { let k = w[2].split(separator: " ").map(String.init); if k.count == 2, ["mp4", "zip"].contains(k[0]), let n = Int(k[1]), n > 0, n < 100 << 20 { coming = (w[1], k[0], n, Data(capacity: n)) } }
         case "film+": if w.count == 2, let d = Data(base64Encoded: w[1]) { coming?.all.append(d) }
@@ -147,5 +152,7 @@ final class Machine: ObservableObject {
     /// The machine's clock stands still while iOS lets the app sleep.
     func tellTime() { say("N \(Int64(Date().timeIntervalSince1970 * 1000))") }
     func tellBattery() { let (l, s) = Machine.battery(); say("B \(l) \(s)") }
+    /// Out of a start that gets nowhere: the machine writes what it still has, then the app ends.
+    func close() { closing = true; Files.remove(Files.flag); say("H"); DispatchQueue.main.asyncAfter(deadline: .now() + 5) { exit(0) } }
     func off() { say("OFF") }; func pull() { say("H"); DispatchQueue.main.asyncAfter(deadline: .now() + 15) { Files.remove(Files.flag); exit(0) } } // if it does not even do that
 }

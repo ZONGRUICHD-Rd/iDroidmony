@@ -18,10 +18,10 @@ final class Screen {
     /// The shortest time one picture stays: so they come evenly, though HarmonyOS is done with one sooner and with another later.
     var stay = 0.0
     /// Tells the engine what is on the screen, so that HarmonyOS gets its other pictures back (dm_shown).
-    var shown: ((UInt64, Int32) -> Void)?; private var reading: [UInt64: Int] = [:], taken: UInt64 = 0, told: (UInt64, Int32) = (0, 0)
+    var shown: ((UInt64, Int32) -> Void)?; private var reading: [UInt64: Int] = [:], taken: UInt64 = 0, asking = 0.0 /* since when the panel has nothing to draw on; 0: it has */, told: (UInt64, Int32) = (0, 0)
 
     /// A list of Droidmony's own engine.
-    func show(_ n: UInt64, _ l: UnsafeBufferPointer<DmLayer>, _ w: Int, _ h: Int) { let a = Array(l); lock.lock(); frame = n; layers = a; size = (w, h); listed = true; new = true; came += 1; lock.signal(); lock.unlock() }
+    func show(_ n: UInt64, _ l: UnsafeBufferPointer<DmLayer>, _ w: Int, _ h: Int) { let a = Array(l); lock.lock(); frame = n; layers = a; size = (w, h); listed = true; new = true; came += 1; lock.signal(); let slow = asking > 0; lock.unlock(); if slow { report() } }
     /// The engine's number of the latest list.
     var number: UInt64 { lock.lock(); defer { lock.unlock() }; return frame }
     /// Where the pictures go from now on.
@@ -32,9 +32,9 @@ final class Screen {
     private func run() {
         guard let device, let queue = device.makeCommandQueue(), let c = Composer(device, .bgra8Unorm) else { print("screen: no Metal"); return }; var turn = 0, copies: [MTLTexture?] = [nil, nil, nil], count = 0, short = 0, long = 0, last = 0.0, waited = 0.0, since = CACurrentMediaTime()
         while true { autoreleasepool {
-            lock.lock(); while !new { lock.wait() }; new = false; let p = rests ? nil : panel; lock.unlock()
-            let asked = CACurrentMediaTime(), d = p?.nextDrawable(); waited += CACurrentMediaTime() - asked // waits while the panel still has enough: what has come in the meantime is shown at once then
-            drawing.lock(); defer { drawing.unlock() }; lock.lock(); new = false; let away = rests, list = listed, n = frame, ls = layers, s = list ? size : (w: width, h: height); if list { taken = n }; var t: MTLTexture?
+            lock.lock(); while !new { lock.wait() }; new = false; let p = rests ? nil : panel, asked = CACurrentMediaTime(); asking = p == nil ? 0 : asked; lock.unlock()
+            let d = p?.nextDrawable(); waited += CACurrentMediaTime() - asked // waits while the panel still has enough: what has come in the meantime is shown at once then
+            drawing.lock(); defer { drawing.unlock() }; lock.lock(); new = false; asking = 0; let away = rests, list = listed, n = frame, ls = layers, s = list ? size : (w: width, h: height); if list { taken = n }; var t: MTLTexture?
             if !list, !away, d != nil, let q = pixels, s.w > 0 { turn = (turn + 1) % 3; if copies[turn]?.width != s.w || copies[turn]?.height != s.h { let m = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: s.w, height: s.h, mipmapped: false); m.usage = .shaderRead; copies[turn] = device.makeTexture(descriptor: m) }; t = copies[turn]; t?.replace(region: MTLRegionMake2D(0, 0, s.w, s.h), mipmapLevel: 0, withBytes: q, bytesPerRow: s.w * 4) }
             lock.unlock(); report(); guard !away, let d, s.w > 0, s.h > 0, list || t != nil else { if !away, p != nil, d == nil { again() }; return }
             let r = MTLRenderPassDescriptor(), a = r.colorAttachments[0]!; a.texture = d.texture; a.loadAction = .clear; a.storeAction = .store; a.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1); guard let b = queue.makeCommandBuffer(), let e = b.makeRenderCommandEncoder(descriptor: r) else { return }
@@ -49,12 +49,13 @@ final class Screen {
             b.commit(); latest = b // only rest() has to wait for it: here the next picture would be late
             // for the log: how even it is
             let now = CACurrentMediaTime(), gap = now - last; last = now; count += 1; if gap > 0.025, gap < 0.2 { if gap < 0.05 { short += 1 } else { long += 1 } }; if now - since > 10 { lock.lock(); let (k, g, m) = (came, chip, done); came = 0; chip = 0; done = 0; lock.unlock()
-                if count > 20 { let s = now - since; print(String(format: "screen: %.0f pictures in a second of %.0f that came, %d after 25 ms or more, %d after 50 or more; waited %.1f ms for the panel, the chip took %.1f ms each; %d copied, %.0f MB/s", Double(count) / s, Double(k) / s, short, long, waited * 1000 / Double(count), g * 1000 / Double(max(1, m)), c.copies.n, Double(c.copies.bytes) / 1048576 / s)) }; c.copies = (0, 0); waited = 0; count = 0; short = 0; long = 0; since = now } } }
+                if count > 20 { let s = now - since; print(String(format: "screen: %.0f pictures in a second of %.0f that came, %d after 25 ms or more, %d after 50 or more; waited %.1f ms for the panel, the chip took %.1f ms each; %d copied, %.0f MB/s", Double(count) / s, Double(k) / s, short, long, waited * 1000 / Double(count), g * 1000 / Double(max(1, m)), c.copies.n, Double(c.copies.bytes) / 1048576 / s) + ", heat \(ProcessInfo.processInfo.thermalState.rawValue)") }; c.copies = (0, 0); waited = 0; count = 0; short = 0; long = 0; since = now } } }
     }
     /// The panel gave nothing to draw on: once more, a little later.
     private func again() { DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.05) { [self] in lock.lock(); new = true; lock.signal(); lock.unlock() } }
-    /// Frames before the one that was taken last are free, but for those the chip still reads.
-    private func report() { lock.lock(); defer { lock.unlock() }; guard taken > 0 else { return }; let low = reading.keys.min(), x: (UInt64, Int32) = low.map { ($0, 1) } ?? (taken, listed ? 1 : 0); if x.0 > told.0 || (x.0 == told.0 && x.1 < told.1) { told = x; shown?(x.0, x.1) } }
+    /// Frames before the one that was taken last are free, but for those the chip still reads. Where the panel makes the app wait, so are those that a later one has overtaken: they are never shown, and HarmonyOS would draw as slowly as the panel, which
+    /// then stays slow because so little comes.
+    private func report() { lock.lock(); defer { lock.unlock() }; guard taken > 0 else { return }; let low = reading.keys.min(), late = listed && asking > 0 && frame > taken && CACurrentMediaTime() - asking > 0.04, x: (UInt64, Int32) = low.map { ($0, 1) } ?? (late ? (frame - 1, 0) : (taken, listed ? 1 : 0)); if x.0 > told.0 || (x.0 == told.0 && x.1 < told.1) { told = x; shown?(x.0, x.1) } }
 
     func connect(_ w: Wire) throws {
         let no = Trouble(t("QEMU does not show the screen.", "QEMU没有提供画面。")); guard w.read(12) != nil else { throw no }; w.send(Data("RFB 003.008\n".utf8)); guard let n = w.read(1), n[0] > 0, w.read(Int(n[0])) != nil else { throw no }; w.send(Data([1])); guard let r = w.read(4), r.u32(0) == 0 else { throw no }; w.send(Data([1])); guard let i = w.read(24), let _ = w.read(Int(i.be32(20))) else { throw no }
@@ -95,10 +96,10 @@ final class ScreenView: UIView, UIKeyInput {
     private var place: CGRect { let w = CGFloat(machine.width), h = CGFloat(machine.height), k = min(bounds.width / w, bounds.height / h); return CGRect(x: (bounds.width - w * k) / 2, y: (bounds.height - h * k) / 2, width: w * k, height: h * k) }
     override func layoutSubviews() { super.layoutSubviews(); lay() }
     override func didMoveToWindow() { super.didMoveToWindow(); lay(); beat() }
-    // A panel of 120 pictures a second goes down to 60 and less by itself where nobody asks for more: this asks, as long as HarmonyOS sends pictures.
+    // A panel of 120 pictures a second goes down to 60 and less by itself where nobody asks for more: this asks, as long as HarmonyOS sends pictures. For 60 and 30 as well: else the panel follows the pictures, the pictures wait for the panel, and both stay at 10 to 20.
     private var link: CADisplayLink?, seen: UInt64 = 0, still = 0.0, fast = false
-    private func beat() { link?.invalidate(); link = nil; guard window != nil, Settings.fps > 60 else { return }; let l = CADisplayLink(target: Asks(self), selector: #selector(Asks.step(_:))); fast = false; still = 0; l.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30); l.add(to: .main, forMode: .common); link = l }
-    fileprivate func step(_ l: CADisplayLink) { let n = machine.screen.number; if n != seen { seen = n; still = l.timestamp }; let f = l.timestamp - still < 0.5; guard f != fast else { return }; fast = f; let most = Float(Settings.fps); l.preferredFrameRateRange = f ? CAFrameRateRange(minimum: 80, maximum: most, preferred: most) : CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30) }
+    private func beat() { link?.invalidate(); link = nil; guard let w = window, w.screen.maximumFramesPerSecond > 60 else { return }; let l = CADisplayLink(target: Asks(self), selector: #selector(Asks.step(_:))); fast = false; still = 0; l.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30); l.add(to: .main, forMode: .common); link = l }
+    fileprivate func step(_ l: CADisplayLink) { let n = machine.screen.number; if n != seen { seen = n; still = l.timestamp }; let f = l.timestamp - still < 0.5; guard f != fast else { return }; fast = f; let most = Float(Settings.fps); l.preferredFrameRateRange = f ? CAFrameRateRange(minimum: most > 60 ? 80 : most, maximum: most, preferred: most) : CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30) }
     private func lay() { guard bounds.width > 0, bounds.height > 0, let w = window else { return }; let l = layer as! CAMetalLayer, k = w.screen.nativeScale; l.contentsScale = k; l.drawableSize = CGSize(width: (bounds.width * k).rounded(), height: (bounds.height * k).rounded()); machine.screen.attach(l) }
 
     // ---- fingers ----  three from the top open Droidmony's menu; HarmonyOS no longer has them then

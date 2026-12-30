@@ -77,7 +77,7 @@ Compared with the original Droidmony for Android.
 
 1. Close iDroidmony completely and open it from LiveContainer again, **as the only app and not in a window**: in a window it freezes.
 2. When it says that JIT is on, tap Start soon after. The app stands still for about a minute while the memory is prepared; that is normal.
-3. Leave the phone on its charger and the app open. **The first start takes very long**, since HarmonyOS installs its own apps; later ones are quicker.
+3. Leave the phone on its charger and the app open. **The first start takes very long**, since HarmonyOS starts its services and then installs its own apps; later ones are quicker. The waiting page shows the time and how far it is. Do not close the app before the desktop is there.
 
 If it says that JIT is off, tap "Switch JIT on with StikDebug", which uses the StikDebug inside LiveContainer-Ultimate. JIT has to be switched on again each time the app is opened.
 
@@ -126,6 +126,7 @@ Change them before HarmonyOS is started.
 | ``missing field `public_key` `` | the pairing file is of the old kind: pair the phone anew in LiveContainer-Ultimate |
 | `10.7.0.1` cannot be reached | switch LocalDevVPN on and other VPNs off |
 | `LiveProcess.appex` is missing | install LiveContainer-Ultimate again and keep the extensions |
+| It stays at "0 apps", or the waiting page does not move | make sure that JIT is on: without it the start takes hours. Then close the app and start again: a first start that was not finished is cleaned up and begun anew by itself. "Install all of HarmonyOS' apps" makes it longer; better leave it off at first |
 | It is very slow all the time | check that JIT is on and "Never use JIT" is off |
 | The last run ended unexpectedly | perhaps too little memory: close other apps, raise the limit as "More memory" on the first screen describes, or choose less memory in the settings |
 | HarmonyOS no longer reaches its desktop after an update | it is tried again with the older drivers by itself; otherwise switch Settings › Older drivers on |

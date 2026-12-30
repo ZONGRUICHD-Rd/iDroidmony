@@ -77,7 +77,7 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 
 1. 完全关闭 iDroidmony，再从 LiveContainer 打开。**请单独打开，不要用多任务窗口**，否则会卡死。
 2. 看到“JIT已启用”后，尽快点“启动”。准备内存时，应用会停住一分钟左右，这是正常的。
-3. 接上充电器，保持应用在前台。**首次启动耗时很长**，因为 HarmonyOS 要安装自带的应用，之后会快一些。
+3. 接上充电器，保持应用在前台。**首次启动耗时很长**，因为 HarmonyOS 要先启动系统服务，再安装自带的应用，之后会快一些。等待页会显示已用时间和进度；出现桌面之前请不要关闭应用。
 
 如果显示“JIT未启用”，可以点“用StikDebug启用JIT”，它会使用 LiveContainer-Ultimate 内置的 StikDebug。每次重新打开应用都要重新启用 JIT。
 
@@ -126,6 +126,7 @@ HarmonyOS 第一次使用相机和麦克风时，iOS 会询问是否允许。Har
 | ``missing field `public_key` `` | 配对文件是旧格式，请在 LiveContainer-Ultimate 里重新配对手机 |
 | 无法连接 `10.7.0.1` | 打开 LocalDevVPN，并关闭其他 VPN |
 | 提示缺少 `LiveProcess.appex` | 重新安装 LiveContainer-Ultimate，并选择保留扩展 |
+| 停在“0个应用”或等待页不动 | 先确认 JIT 已启用；没有 JIT 时要几个小时。然后关闭应用，重新启动：没完成的首次启动会自动清理并重来。打开“安装HarmonyOS的全部应用”会更慢，建议先关闭 |
 | 一直很慢 | 确认 JIT 已启用，并且没有打开“不使用JIT” |
 | 上次运行意外结束 | 可能是内存不足：关闭其他应用，在首页“更多内存”里按步骤提高上限，或在设置里减少内存 |
 | 更新后 HarmonyOS 进不了桌面 | 应用会自动改用旧版驱动重试；仍不行时，打开“设置 › 使用旧版驱动” |
