@@ -518,11 +518,15 @@
        else if (!strcmp(props->extensionName, "VK_EXT_external_memory_dma_buf"))
 --- a/src/venus/vkr_pipeline.c
 +++ b/src/venus/vkr_pipeline.c
-@@ -7,6 +7,102 @@
+@@ -7,6 +7,155 @@
  
  #include "vkr_pipeline_gen.h"
  
++#include <pthread.h>
 +#include <time.h>
++#ifdef __APPLE__
++#include <pthread/qos.h>
++#endif
 +
 +/* What has become of the last pipelines, for the log when something is wrong with one. */
 +static struct {
@@ -609,11 +613,60 @@
 +   return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
 +}
 +
++/* Making shaders keeps a processor busy for long: meanwhile the thread stands behind those that run HarmonyOS
++ * and show its pictures. True if it has to be put back. */
++static bool
++stand_back(void)
++{
++#ifdef __APPLE__
++   qos_class_t q = QOS_CLASS_UNSPECIFIED;
++   int below = 0;
++   return !pthread_get_qos_class_np(pthread_self(), &q, &below) && q == QOS_CLASS_USER_INTERACTIVE &&
++          !pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
++#else
++   return false;
++#endif
++}
++
++static void
++come_forward(bool back)
++{
++#ifdef __APPLE__
++   if (back)
++      pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
++#else
++   (void)back;
++#endif
++}
++
++/* For the log: what all programs together have had made in the last seconds. */
++static void
++sum_up(uint32_t n, uint64_t took)
++{
++   static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
++   static uint64_t from, all, most;
++   static uint32_t made;
++   pthread_mutex_lock(&mu);
++   const uint64_t now = clock_ms();
++   if (made && now - from > 10000) {
++      vkr_log("%u pipelines took %u ms, one call %u at most", made, (unsigned)all, (unsigned)most);
++      made = 0;
++   }
++   if (!made)
++      from = now, all = most = 0;
++   made += n;
++   all += took;
++   if (took > most)
++      most = took;
++   pthread_mutex_unlock(&mu);
++}
++
 +static void
 +tell_slow(struct vkr_context *ctx, const char *what, uint32_t n, uint64_t since)
 +{
 +   static atomic_uint said;
 +   const uint64_t took = clock_ms() - since;
++   sum_up(n, took);
 +   if (took >= 50 && atomic_fetch_add(&said, 1) < 80)
 +      vkr_log("context %u: %u %s took %u ms", ctx->ctx_id, n, what, (unsigned)took);
 +}
@@ -621,7 +674,7 @@
  static void
  vkr_dispatch_vkCreateShaderModule(struct vn_dispatch_context *dispatch,
                                    struct vn_command_vkCreateShaderModule *args)
-@@ -41,6 +137,7 @@
+@@ -41,6 +190,7 @@
        return;
     }
  
@@ -629,7 +682,7 @@
     vkr_shader_module_create_and_add(dispatch->data, args);
  }
  
-@@ -114,7 +211,30 @@
+@@ -114,7 +264,32 @@
     struct vkr_device *dev = vkr_device_from_handle(args->device);
     struct object_array arr;
  
@@ -651,7 +704,9 @@
 +         tidy_stage(&args->pCreateInfos[i].pStages[j]);
 +
 +   const uint64_t t = clock_ms();
++   const bool back = stand_back();
 +   const VkResult ret = vkr_graphics_pipeline_create_array(ctx, args, &arr);
++   come_forward(back);
 +   tell_slow(ctx, "graphics pipelines", args->createInfoCount, t);
 +   for (uint32_t i = 0; i < n; i++)
 +      tell(ctx, ids[i], 1, args->ret);
@@ -661,7 +716,7 @@
        return;
  
     vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
-@@ -129,7 +249,24 @@
+@@ -129,7 +304,26 @@
     struct vkr_device *dev = vkr_device_from_handle(args->device);
     struct object_array arr;
  
@@ -677,7 +732,9 @@
 +      tidy_stage(&args->pCreateInfos[i].stage);
 +
 +   const uint64_t t = clock_ms();
++   const bool back = stand_back();
 +   const VkResult ret = vkr_compute_pipeline_create_array(ctx, args, &arr);
++   come_forward(back);
 +   tell_slow(ctx, "compute pipelines", args->createInfoCount, t);
 +   for (uint32_t i = 0; i < n; i++)
 +      tell(ctx, ids[i], 1, args->ret);
@@ -687,7 +744,7 @@
        return;
  
     vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
-@@ -139,6 +276,8 @@
+@@ -139,6 +333,8 @@
  vkr_dispatch_vkDestroyPipeline(struct vn_dispatch_context *dispatch,
                                 struct vn_command_vkDestroyPipeline *args)
  {

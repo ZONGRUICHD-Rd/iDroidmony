@@ -9,6 +9,10 @@ final class Screen {
     private(set) var width = 0, height = 0, pixels: UnsafeMutableRawPointer?; private let lock = NSCondition(), drawing = NSLock()
     // what is to be shown: the engine's latest list, or `pixels`
     private var layers: [DmLayer] = [], size = (w: 0, h: 0), frame: UInt64 = 0, listed = false, new = false
+    // for the log: how many lists have come, and how long the chip was busy with those that are done
+    private var came = 0, chip = 0.0, done = 0
+    /// What was given to the chip last (behind `drawing`).
+    private var latest: MTLCommandBuffer?
     // where to
     private var panel: CAMetalLayer?, rests = false, going = false; private let device = MTLCreateSystemDefaultDevice()
     /// The shortest time one picture stays: so they come evenly, though HarmonyOS is done with one sooner and with another later.
@@ -17,32 +21,33 @@ final class Screen {
     var shown: ((UInt64, Int32) -> Void)?; private var reading: [UInt64: Int] = [:], taken: UInt64 = 0, told: (UInt64, Int32) = (0, 0)
 
     /// A list of Droidmony's own engine.
-    func show(_ n: UInt64, _ l: UnsafeBufferPointer<DmLayer>, _ w: Int, _ h: Int) { let a = Array(l); lock.lock(); frame = n; layers = a; size = (w, h); listed = true; new = true; lock.signal(); lock.unlock() }
+    func show(_ n: UInt64, _ l: UnsafeBufferPointer<DmLayer>, _ w: Int, _ h: Int) { let a = Array(l); lock.lock(); frame = n; layers = a; size = (w, h); listed = true; new = true; came += 1; lock.signal(); lock.unlock() }
     /// Where the pictures go from now on.
     func attach(_ p: CAMetalLayer) { lock.lock(); panel = p; new = true; let first = !going; going = true; lock.signal(); lock.unlock(); if first { let t = Thread { self.run() }; t.name = "screen"; t.qualityOfService = .userInteractive; t.start() } }
     /// iOS ends an app that uses the graphics chip in the background. When this returns, nothing is under way.
-    func rest(_ on: Bool) { drawing.lock(); lock.lock(); rests = on; new = true; lock.signal(); lock.unlock(); drawing.unlock() }
+    func rest(_ on: Bool) { drawing.lock(); lock.lock(); rests = on; new = true; lock.signal(); lock.unlock(); if on { latest?.waitUntilScheduled(); latest = nil }; drawing.unlock() }
 
     private func run() {
-        guard let device, let queue = device.makeCommandQueue(), let c = Composer(device, .bgra8Unorm) else { print("screen: no Metal"); return }; var turn = 0, copies: [MTLTexture?] = [nil, nil, nil], count = 0, short = 0, long = 0, last = 0.0, since = CACurrentMediaTime()
+        guard let device, let queue = device.makeCommandQueue(), let c = Composer(device, .bgra8Unorm) else { print("screen: no Metal"); return }; var turn = 0, copies: [MTLTexture?] = [nil, nil, nil], count = 0, short = 0, long = 0, last = 0.0, waited = 0.0, since = CACurrentMediaTime()
         while true { autoreleasepool {
             lock.lock(); while !new { lock.wait() }; new = false; let p = rests ? nil : panel; lock.unlock()
-            let d = p?.nextDrawable() // waits while the panel still has enough: what has come in the meantime is shown at once then
+            let asked = CACurrentMediaTime(), d = p?.nextDrawable(); waited += CACurrentMediaTime() - asked // waits while the panel still has enough: what has come in the meantime is shown at once then
             drawing.lock(); defer { drawing.unlock() }; lock.lock(); new = false; let away = rests, list = listed, n = frame, ls = layers, s = list ? size : (w: width, h: height); if list { taken = n }; var t: MTLTexture?
             if !list, !away, d != nil, let q = pixels, s.w > 0 { turn = (turn + 1) % 3; if copies[turn]?.width != s.w || copies[turn]?.height != s.h { let m = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: s.w, height: s.h, mipmapped: false); m.usage = .shaderRead; copies[turn] = device.makeTexture(descriptor: m) }; t = copies[turn]; t?.replace(region: MTLRegionMake2D(0, 0, s.w, s.h), mipmapLevel: 0, withBytes: q, bytesPerRow: s.w * 4) }
             lock.unlock(); report(); guard !away, let d, s.w > 0, s.h > 0, list || t != nil else { if !away, p != nil, d == nil { again() }; return }
             let r = MTLRenderPassDescriptor(), a = r.colorAttachments[0]!; a.texture = d.texture; a.loadAction = .clear; a.storeAction = .store; a.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1); guard let b = queue.makeCommandBuffer(), let e = b.makeRenderCommandEncoder(descriptor: r) else { return }
             let target = MTLSize(width: d.texture.width, height: d.texture.height, depth: 1), tw = Float(target.width) / Float(s.w), th = Float(target.height) / Float(s.h), f = SIMD2(min(tw, th) / tw, min(tw, th) / th) // as large as possible, never out of shape
             if list { c.draw(ls, s.w, s.h, e, target: target, scale: f) } else if let t { c.draw(t, e, target: target, scale: f) }; e.endEncoding()
-            if list { lock.lock(); reading[n, default: 0] += 1; lock.unlock(); b.addCompletedHandler { [self] _ in lock.lock(); reading[n]! -= 1; if reading[n] == 0 { reading[n] = nil }; lock.unlock(); report() } }
+            if list { lock.lock(); reading[n, default: 0] += 1; lock.unlock(); b.addCompletedHandler { [self] b in lock.lock(); chip += b.gpuEndTime - b.gpuStartTime; done += 1; reading[n]! -= 1; if reading[n] == 0 { reading[n] = nil }; lock.unlock(); report() } }
             #if targetEnvironment(simulator)
             b.present(d)
             #else
             if stay > 0 { b.present(d, afterMinimumDuration: stay) } else { b.present(d) }
             #endif
-            b.commit(); b.waitUntilScheduled()
+            b.commit(); latest = b // only rest() has to wait for it: here the next picture would be late
             // for the log: how even it is
-            let now = CACurrentMediaTime(), gap = now - last; last = now; count += 1; if gap > 0.025, gap < 0.2 { if gap < 0.05 { short += 1 } else { long += 1 } }; if now - since > 10 { if count > 100 { print(String(format: "screen: %.0f pictures in a second, %d after 25 ms or more, %d after 50 or more", Double(count) / (now - since), short, long)) }; count = 0; short = 0; long = 0; since = now } } }
+            let now = CACurrentMediaTime(), gap = now - last; last = now; count += 1; if gap > 0.025, gap < 0.2 { if gap < 0.05 { short += 1 } else { long += 1 } }; if now - since > 10 { lock.lock(); let (k, g, m) = (came, chip, done); came = 0; chip = 0; done = 0; lock.unlock()
+                if count > 20 { let s = now - since; print(String(format: "screen: %.0f pictures in a second of %.0f that came, %d after 25 ms or more, %d after 50 or more; waited %.1f ms for the panel, the chip took %.1f ms each; %d copied, %.0f MB/s", Double(count) / s, Double(k) / s, short, long, waited * 1000 / Double(count), g * 1000 / Double(max(1, m)), c.copies.n, Double(c.copies.bytes) / 1048576 / s)) }; c.copies = (0, 0); waited = 0; count = 0; short = 0; long = 0; since = now } } }
     }
     /// The panel gave nothing to draw on: once more, a little later.
     private func again() { DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.05) { [self] in lock.lock(); new = true; lock.signal(); lock.unlock() } }

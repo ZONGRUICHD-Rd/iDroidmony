@@ -40,8 +40,10 @@ final class Composer {
         guard let b = device.makeBuffer(bytesNoCopy: at, length: l.size, options: .storageModeShared), let t = b.makeTexture(descriptor: d, offset: 0, bytesPerRow: row) else { Composer.complain("no view of \(l.size) bytes: copied"); return copy(l, f, bytes) }; known[n] = (t, turn); return t
         #endif
     }
+    /// For the log.
+    var copies = (n: 0, bytes: 0)
     /// Where the chip can not read the picture where it lies: slower, but it is there.
-    private func copy(_ l: DmLayer, _ f: MTLPixelFormat, _ bytes: Int) -> MTLTexture? { let w = min(16384, Int(l.row) / bytes), h = min(16384, l.size / Int(l.row)), d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: f, width: w, height: h, mipmapped: false); d.usage = .shaderRead; let t = device.makeTexture(descriptor: d); t?.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: l.at, bytesPerRow: Int(l.row)); return t }
+    private func copy(_ l: DmLayer, _ f: MTLPixelFormat, _ bytes: Int) -> MTLTexture? { let w = min(16384, Int(l.row) / bytes), h = min(16384, l.size / Int(l.row)), d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: f, width: w, height: h, mipmapped: false); d.usage = .shaderRead; let t = device.makeTexture(descriptor: d); copies.n += 1; copies.bytes += h * Int(l.row); t?.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: l.at, bytesPerRow: Int(l.row)); return t }
     private static var said = 0; private static func complain(_ s: String) { if said < 20 { said += 1; print("screen: \(s)") } }
 
     /// One picture that fills the screen, from where the processors have put it together.
