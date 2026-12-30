@@ -10,7 +10,7 @@ let blue = Color(red: 0.043, green: 0.341, blue: 0.816)
 
 @main struct DroidmonyApp: App {
     @StateObject private var m = Machine(); @StateObject private var s = Setup(); @Environment(\.scenePhase) private var phase
-    var body: some Scene { WindowGroup { Root().environmentObject(m).environmentObject(s).tint(blue) }.onChange(of: phase) { p in if p == .active { m.rest(false); m.tellTime(); m.tellBattery() } else if p == .background { m.rest(true) } } }
+    var body: some Scene { WindowGroup { Root().environmentObject(m).environmentObject(s).tint(blue) }.onChange(of: phase) { p in m.seen(p == .active); if p == .active { m.rest(false); m.tellTime(); m.tellBattery() } else if p == .background { m.rest(true) } } }
 }
 
 struct Root: View {
@@ -42,11 +42,11 @@ final class Setup: ObservableObject {
 func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
 struct Home: View {
-    @EnvironmentObject var m: Machine; @EnvironmentObject var s: Setup; @State private var pick = false; @State private var ask = false; @State private var address = ""; @State private var sheet: Page?; @State private var crashed = Files.has(Files.flag); @State private var jit = Engine.jit; @State private var missing = false; @State private var slowly = false; @State private var newer = ""; @AppStorage("box") private var box = 0
+    @EnvironmentObject var m: Machine; @EnvironmentObject var s: Setup; @State private var pick = false; @State private var ask = false; @State private var address = ""; @State private var sheet: Page?; @State private var crashed = Files.has(Files.flag) && Files.before != "rest"; @State private var jit = Engine.jit; @State private var missing = false; @State private var slowly = false; @State private var newer = ""; @AppStorage("box") private var box = 0
     enum Page: Identifiable { case settings, memory, logs, about, boxes, roots; var id: Self { self } }
     var body: some View {
         NavigationView { ScrollView { VStack(spacing: 16) {
-            if crashed { Card { Label(t("The last run ended unexpectedly", "上次运行意外结束"), systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundColor(.orange); Text(t("iOS may have ended the app because it took too much memory. Choose less memory in the settings; the logs may say more.", "可能是占用内存过多，被iOS结束了。可以在设置中减少内存；日志里或许有更多信息。")).font(.subheadline).foregroundColor(.secondary); Button(t("Show the logs", "查看日志")) { sheet = .logs } } }
+            if crashed { Card { Label(t("The last run ended unexpectedly", "上次运行意外结束"), systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundColor(.orange); Text(Files.before == "jit" ? t("It stopped while the memory for JIT was prepared. If that happens again, close LiveContainer as well and open both anew.", "上次停在为JIT准备内存这一步。如果再次发生，请把LiveContainer也完全关闭，再重新打开。") : t("iOS may have ended the app because it took too much memory. Unless you have chosen the memory yourself, the machine gets less from now on if that happens on the screen; the logs may say more.", "可能是占用内存过多，被iOS结束了。如果是使用过程中闪退，虚拟机之后会自动少用一些内存（自己设置过内存大小的除外）；日志里或许有更多信息。")).font(.subheadline).foregroundColor(.secondary); Button(t("Show the logs", "查看日志")) { sheet = .logs } } }
             if !newer.isEmpty { Card { HStack { Label(t("iDroidmony \(newer) is out", "iDroidmony \(newer)已发布"), systemImage: "arrow.down.circle.fill").font(.subheadline.bold()); Spacer(); Link(t("Look", "查看"), destination: News.page) } } }
             if s.busy { Card { Text(t("Fetching HarmonyOS", "正在获取HarmonyOS")).font(.headline); ProgressView(value: s.done); HStack { Text("\(Int(s.done * 100)) %"); Spacer(); Text(s.speed) }.font(.footnote.monospacedDigit()).foregroundColor(.secondary); Text(t("Keep iDroidmony open: iOS stops the download in the background.", "请保持iDroidmony在前台：切到后台时iOS会中断下载。")).font(.footnote).foregroundColor(.secondary); Button(t("Cancel", "取消"), role: .cancel) { s.stop() } } }
             else if s.installed { Card {
