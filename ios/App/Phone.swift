@@ -91,7 +91,7 @@ final class Motion {
     func list() -> Data { var l: [(Int32, Float, Float, Float)] = []; if m.isAccelerometerAvailable { l.append((1, 78.5, 0.0024, 0.15)) }; if m.isGyroAvailable { l.append((2, 34.9, 0.001, 0.8)) }; if m.isDeviceMotionAvailable { l += [(257, 19.7, 0.0024, 1), (258, 78.5, 0.0024, 1), (262, 1, 0.0001, 1)]; if north { l += [(6, 4900, 0.15, 0.5), (256, 360, 0.01, 1), (259, 1, 0.0001, 1)] } }
         return l.reduce(into: Data()) { d, x in d.put(UInt32(x.0)); d.put(x.1); d.put(x.2); d.put(x.3); d.put(UInt32(10000)); d.put(UInt32(200000)) } }
     func order(_ op: UInt32, _ type: Int32, _ period: Int) { q.addOperation { [self] in switch op { case 2: on.insert(type); if period > 0 { every[type] = period }; case 3: on.remove(type); case 4: if period > 0 { every[type] = period }; case 5: on = []; every = [:]; default: return }; run() } }
-    private func pace(_ t: Set<Int32>) -> TimeInterval { max(0.01, Double(t.compactMap { every[$0] ?? 60000 }.min() ?? 60000) / 1_000_000) }
+    private func pace(_ t: Set<Int32>) -> TimeInterval { max(0.02, Double(t.compactMap { every[$0] ?? 60000 }.min() ?? 60000) / 1_000_000) }
     private func run() {
         if on.contains(1), m.isAccelerometerAvailable { m.accelerometerUpdateInterval = pace([1]); if !m.isAccelerometerActive { m.startAccelerometerUpdates(to: q) { [weak self] d, _ in if let self, let a = d?.acceleration { self.say(1, [-a.x * self.g, -a.y * self.g, -a.z * self.g]) } } } } else { m.stopAccelerometerUpdates() }
         if on.contains(2), m.isGyroAvailable { m.gyroUpdateInterval = pace([2]); if !m.isGyroActive { m.startGyroUpdates(to: q) { [weak self] d, _ in if let r = d?.rotationRate { self?.say(2, [r.x, r.y, r.z]) } } } } else { m.stopGyroUpdates() }
