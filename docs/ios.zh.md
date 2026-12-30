@@ -22,6 +22,7 @@ iPhone ─ Droidmony.app (Swift) ─ 引擎 ─ Linux 6.12 ─ host (ios/guest/h
 * **画面经由 Metal**，共两处。一是 HarmonyOS 自己的绘制：它的 Vulkan 调用经 Mesa 的 Venus 交给引擎，再由 MoltenVK 或 KosmicKrisp（iOS 26 及以后，尚未在 iPhone 上试过）执行。二是屏幕合成：HarmonyOS 的各个画面（壁纸、窗口、状态栏等）不再在虚拟机里合成，引擎只告诉应用每个画面在哪里，由应用用 Metal 直接从虚拟机的内存合成（`protocol/layers.h`、`ios/guest/screen.cc`、`ios/engine/gpu.c`、`ios/App/Compose.swift`、`ios/App/Screen.swift`）。如果 Metal 有问题，可在“设置 › 图形绘制”中让 HarmonyOS 改用处理器绘制（Mesa 的 lavapipe），这时会关闭页面切换动画。
 * **正在用的应用优先。** HarmonyOS 会把程序分成前台应用、图形、后台等组。在 Android 上，这些分组只是没人读取的文件；在这里，它们接到了内核真正的处理器分组上（`ios/guest/groups.h`），后台程序不再和正在用的应用平分处理器。iPhone 的处理器核心有快有慢：虚拟机的前几个处理器以更高的优先级交给 iOS，并告诉虚拟机的内核它们是快核（`ios/engine/board.c`、`tree.c`）。
 * **开机动画由 iOS 播放。** 虚拟机把固件自带的动画文件交给应用（只传一次），由手机本机解码播放（`ios/App/Film.swift`）。动画只播放一遍，最后一帧会停留到 HarmonyOS 报告启动完成（`bootevent.boot.completed`）。
+* **安全芯片有自己的密钥**（`ios/guest/chip.h`、`ios/App/Chip.swift`），与 Android 上的 `Chip.kt` 相同。根密钥和令牌密钥在虚拟机内随机生成，不会离开虚拟机；认证密钥和证书由 iOS 生成，证书中注明“not a Huawei device”。首次发现没有密钥时生成，保存在数据盘中，之后不会更换。
 * **液态玻璃**：由图形芯片绘制时默认与 Pura 70 相同，由处理器绘制时为最低档（设置 › 液态玻璃）。
 * **启动失败会自动用更稳妥的设置重试**（`ios/guest/host.cc` 中的 `Trial`）：先把液态玻璃降到最低档，再关闭处理器分组。屏幕上会列出崩溃的程序。能正常启动的设置会一直保留，直到应用更新或更改液态玻璃选项。
 * **没有的功能：** 相机、麦克风、视频解码、SIM 卡、电脑版固件、多个容器、在应用里安装 HAP。

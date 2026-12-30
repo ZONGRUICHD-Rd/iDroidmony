@@ -1,0 +1,3 @@
+import Foundation
+// secrets.swift DIR: the chip's certificates as the app makes them (Chip.swift), and the lines it sends to the machine. For a Mac; ios/test/secrets.sh checks them.
+@main struct Test { static func main() throws { let d = URL(fileURLWithPath: CommandLine.arguments[1]), t = Date(); let all = try Chip.make(); print("made in \(Date().timeIntervalSince(t)) s"); var l = ""; for (n, b) in all { try b.write(to: d.appendingPathComponent(n)); l += "Q \(n) \(b.base64EncodedString())\n" }; try (l + "Q.\n").write(to: d.appendingPathComponent("lines"), atomically: true, encoding: .utf8) } }

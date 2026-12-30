@@ -53,6 +53,7 @@ final class Machine: ObservableObject {
     @Published var asleep = false
     @Published var film: URL? // HarmonyOS' boot film (Film.swift)
     @Published var again = "" // why HarmonyOS is started once more
+    private var chipping = false
     private var coming: (name: String, kind: String, size: Int, all: Data)?
     private(set) var width = 720, height = 1560; let screen = Screen(); private var ctl: Wire?, sound: Sound?, waiting: [String: (String) -> Void] = [:], n = 0; private let lock = NSLock()
     private(set) var note = ""
@@ -119,6 +120,7 @@ final class Machine: ObservableObject {
         case "hello": tellTime(); set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS")))
         case "state": switch w.count > 1 ? w[1] : "" { case "preparing": set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS"))); case "starting": set(.starting(t("HarmonyOS is starting", "HarmonyOS正在启动"))); case "running": set(.running); case "stopping", "off": set(.stopping); default: break }
         case "apps": if w.count == 3, let n = Int(w[1]), let all = Int(w[2]), n < all { set(.starting(t("HarmonyOS is starting · \(n) of about \(all) apps installed", "HarmonyOS正在启动 · 已安装\(n)个应用（共约\(all)个）"))) }
+        case "chip?": if !chipping { chipping = true; DispatchQueue.global(qos: .userInitiated).async { do { for (n, d) in try Chip.make() { self.say("Q \(n) \(d.base64EncodedString())") }; self.say("Q.") } catch { print("the security chip's certificates: \(error)") }; DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.chipping = false } } }
         case "film": if w.count == 3 { let k = w[2].split(separator: " ").map(String.init); if k.count == 2, ["mp4", "zip"].contains(k[0]), let n = Int(k[1]), n > 0, n < 100 << 20 { coming = (w[1], k[0], n, Data(capacity: n)) } }
         case "film+": if w.count == 2, let d = Data(base64Encoded: w[1]) { coming?.all.append(d) }
         case "film.": if let c = coming, c.all.count == c.size, let u = Films.keep(c.name, c.kind, c.all) { print("the boot film: \(c.kind), \(c.size) bytes"); DispatchQueue.main.async { self.film = u } } else { print("the boot film did not arrive whole: \(coming?.all.count ?? 0) of \(coming?.size ?? 0)") }; coming = nil
