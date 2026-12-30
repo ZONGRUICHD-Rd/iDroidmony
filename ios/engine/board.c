@@ -1,4 +1,5 @@
 // board.c: the virtual machine: the engine of Henge and WindowsiOS (ios/engine/engine.sh), which runs the guest's ARM code nearly as it is, with just the devices our Linux needs and no firmware: Linux is started directly.
+#include <mach/mach_time.h>
 #include "venus.h"
 #include "board.h"
 #include "devices.h"
@@ -59,7 +60,12 @@ static void ready(void) { static __thread int done; if (done) return; done = 1; 
 #endif
 }
 static void *other(void *p) { ready(); hv_run(p); return NULL; }
-static void *kicks(void *p) { while (!over) { usleep(2000); hv_machine_kick_all(&m); } return p; }
+/// A line every 5 s in which much was translated, or all of it thrown away and begun anew: whether pauses come from there.
+static void work(void) {
+    static HvStats old; static uint64_t at; uint64_t now = mach_absolute_time(); double s = (double)(now - at) / 24e6; /* the counter of all iPhones */ if (at && s < 5) return; HvStats n = m.stats;
+    if (at && (n.translations - old.translations > 5000 || n.block_flushes != old.block_flushes)) { time_t t = time(NULL); struct tm d; localtime_r(&t, &d); fprintf(stderr, "%02d:%02d:%02d translated %llu blocks in %.1f s, waited %.0f ms for it; room %zu of %zu MB; begun anew %llu times (full %llu); processors idle %.0f%%\n", d.tm_hour, d.tm_min, d.tm_sec, (unsigned long long)(n.translations - old.translations), s, (double)(n.tr_wait_ticks - old.tr_wait_ticks) / 24e3, m.jit.used >> 18, m.jit.capacity >> 18, (unsigned long long)n.block_flushes, (unsigned long long)n.flush_full, 100.0 * (double)(n.wfi_ticks - old.wfi_ticks) / (double)(now - at) / ncpus); }
+    old = n; at = now; }
+static void *kicks(void *p) { while (!over) { usleep(2000); hv_machine_kick_all(&m); work(); } return p; }
 int dm_run(void) {
     pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 8u << 20); pthread_t t[HV_MAX_CPUS], k; for (int i = 1; i < ncpus; i++) pthread_create(&t[i], &a, other, &cpus[i]); pthread_create(&k, NULL, kicks, NULL); ready(); int r = hv_run(&cpus[0]), how = cpus[0].halted; over = 1;
     if (!how) fprintf(stderr, "the engine stopped: %d at %llx, level %u\n", r, (unsigned long long)cpus[0].pc, cpus[0].el); for (int i = 0; i < ncpus; i++) if (!cpus[i].halted) cpus[i].halted = 1; hv_machine_kick_all(&m); for (int i = 1; i < ncpus; i++) { hv_cpu_wake(&cpus[i]); pthread_join(t[i], NULL); } pthread_join(k, NULL); for (int i = 0; i < nblk; i++) dm_blk_sync(blk[i]); if (serial) fflush(serial); return !how ? 2 : how == 2;
