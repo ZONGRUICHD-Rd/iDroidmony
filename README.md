@@ -126,7 +126,7 @@ Change them before HarmonyOS is started.
 | ``missing field `public_key` `` | the pairing file is of the old kind: pair the phone anew in LiveContainer-Ultimate |
 | `10.7.0.1` cannot be reached | switch LocalDevVPN on and other VPNs off |
 | `LiveProcess.appex` is missing | install LiveContainer-Ultimate again and keep the extensions |
-| It stays at "0 apps", or the waiting page does not move | make sure that JIT is on: without it the start takes hours. Then close the app and start again: a first start that was not finished is cleaned up and begun anew by itself. "Install all of HarmonyOS' apps" makes it longer; better leave it off at first |
+| It stays at "0 apps", or the waiting page does not move | make sure that JIT is on: without it the start takes hours. Then close the app and start again: a first start that was not finished is cleaned up and begun anew by itself. "Install all of HarmonyOS' apps" makes it longer; better leave it off at first. Switched on later, it adds the missing apps at the next start |
 | It is very slow all the time | check that JIT is on and "Never use JIT" is off |
 | The last run ended unexpectedly | perhaps too little memory: close other apps, raise the limit as "More memory" on the first screen describes, or choose less memory in the settings |
 | HarmonyOS no longer reaches its desktop after an update | it is tried again with the older drivers by itself; otherwise switch Settings › Older drivers on |
