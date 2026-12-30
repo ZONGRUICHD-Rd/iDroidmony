@@ -13,8 +13,8 @@ struct Settings {
     static var width: Int { number("width", chip ? 720 : 480) }
     static var fps: Int { number("fps", chip ? 60 : 30) }
     static var moves: Bool { number("moves", 1) != 0 } // HarmonyOS' animations; never where the processors draw
-    /// How much of HarmonyOS' liquid glass is drawn: 0 all of it, 1 what the Pura 70 has, 2 the least. Always the least where the processors draw (ios/guest/prepare.cc).
-    static var glass: Int { number("glass", 0) }
+    /// How much of HarmonyOS' liquid glass is drawn: 0 all of it, 1 what the Pura 70 has (the default), 2 the least. Always the least where the processors draw (ios/guest/prepare.cc).
+    static var glass: Int { number("glass", 1) }
     static var cores: Int { let n = number("cores", 0); return n > 0 ? n : max(2, min(6, ProcessInfo.processInfo.activeProcessorCount)) }
     static var memory: Int { number("memory", 0) } // MB, 0: as much as iOS gives
     static var stored: Int { number("stored", 0) } // memory in a file: 0 if it has to be, 1 always, 2 never
@@ -52,6 +52,7 @@ final class Machine: ObservableObject {
     @Published var state: State = .off
     @Published var asleep = false
     @Published var film: URL? // HarmonyOS' boot film (Film.swift)
+    @Published var again = "" // why HarmonyOS is started once more
     private var coming: (name: String, kind: String, size: Int, all: Data)?
     private(set) var width = 720, height = 1560; let screen = Screen(); private var ctl: Wire?, sound: Sound?, waiting: [String: (String) -> Void] = [:], n = 0; private let lock = NSLock()
     private(set) var note = ""
@@ -121,6 +122,8 @@ final class Machine: ObservableObject {
         case "film": if w.count == 3 { let k = w[2].split(separator: " ").map(String.init); if k.count == 2, ["mp4", "zip"].contains(k[0]), let n = Int(k[1]), n > 0, n < 100 << 20 { coming = (w[1], k[0], n, Data(capacity: n)) } }
         case "film+": if w.count == 2, let d = Data(base64Encoded: w[1]) { coming?.all.append(d) }
         case "film.": if let c = coming, c.all.count == c.size, let u = Films.keep(c.name, c.kind, c.all) { print("the boot film: \(c.kind), \(c.size) bytes"); DispatchQueue.main.async { self.film = u } } else { print("the boot film did not arrive whole: \(coming?.all.count ?? 0) of \(coming?.size ?? 0)") }; coming = nil
+        case "reveal": DispatchQueue.main.async { withAnimation { self.film = nil } } // the desktop is there, and the machine cannot tell why the start does not end
+        case "again": let c = w.dropFirst().joined(separator: " "); DispatchQueue.main.async { self.again = t("HarmonyOS did not get to its desktop and is started again, with more careful settings.", "HarmonyOS没有进入桌面，正在用更稳妥的设置重新启动。") + (c.isEmpty ? "" : "\n" + t("Crashed: ", "崩溃的程序：") + c) }
         case "asleep": let z = w.count > 1 && w[1] == "1"; DispatchQueue.main.async { self.asleep = z }
         case "error": set(.failed(w.dropFirst().joined(separator: " ")))
         case "R": guard w.count == 3 else { return }; lock.lock(); let f = waiting.removeValue(forKey: w[1]); lock.unlock(); f?(w[2].replacingOccurrences(of: "\\\\", with: "\u{1}").replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\u{1}", with: "\\"))

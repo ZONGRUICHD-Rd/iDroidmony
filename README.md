@@ -77,7 +77,7 @@ If it says that JIT is off, tap "Switch JIT on with StikDebug", which uses the S
 |---|---|
 | Drawing | "Metal: MoltenVK" (the default), used on an iPhone 18 Pro; choose "Processors" if HarmonyOS does not start or the picture is wrong |
 | Animations | on; off makes slow phones quicker |
-| Liquid glass | Full (the default); "Least" is quicker |
+| Liquid glass | "As on the Pura 70" (the default); "Full" has more of it, "Least" is quicker |
 | Pictures per second | 60 (the default) |
 | Width | 720 (the default); 480 is quicker, 1080 sharper |
 | Memory, Processor cores, Time in HarmonyOS | Automatic |

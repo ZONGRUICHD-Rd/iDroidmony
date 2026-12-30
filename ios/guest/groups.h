@@ -11,6 +11,8 @@ static const std::map<std::string,int> group_shares={{"graphic",16384},{"graphic
 static bool group_put(const std::string&p,const std::string&s){ int f=open(p.c_str(),O_WRONLY|O_CLOEXEC); if(f<0)return false; bool k=write(f,s.data(),s.size())==(ssize_t)s.size(); close(f); return k; }
 /** Before HarmonyOS starts. Its own mkdir then finds them there, which it takes for a success. */
 static bool groups_open(){ struct statfs s; if(statfs(GROUPS,&s)||s.f_type!=0x27e0eb){ if(mount("cgroup",GROUPS,"cgroup",0,"cpu")){ say("groups: %s",strerror(errno)); return false; } } bool ok=true; for(auto&[g,n]:group_shares){ std::string d=std::string(GROUPS "/")+g; mkdir(d.c_str(),0755); ok&=group_put(d+"/cpu.shares",std::to_string(n)); } if(!ok)say("groups: the shares can not be set: %s",strerror(errno)); return ok; }
+/** Plain files again, which nobody reads. */
+static void groups_close(){ struct statfs s; if(!statfs(GROUPS,&s)&&s.f_type==0x27e0eb)umount2(GROUPS,MNT_DETACH); }
 /** The group of a program: "" outside of all, "?" if it has ended. */
 static std::string group_of(const std::string&pid){ std::string s=read_file("/proc/"+pid+"/cgroup"); for(size_t i=0;i<s.size();){ size_t e=s.find('\n',i); if(e==s.npos)e=s.size(); std::string l=s.substr(i,e-i); i=e+1; size_t k=l.find(":cpu:/"); if(k!=l.npos)return l.substr(k+6); } return "?"; }
 /** What draws the screen and takes the fingers is put in place in any case, as soon as it is there; the apps are HarmonyOS' to sort. One that HarmonyOS has put somewhere stays there. */

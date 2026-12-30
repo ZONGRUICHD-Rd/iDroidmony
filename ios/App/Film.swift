@@ -1,5 +1,5 @@
 // HarmonyOS' own boot film, played by iOS. In the machine its player unpacks every picture with translated code, ten in a second; here the phone does it. The machine sends the film once (ios/guest/host.cc, film): a film, or a ZIP of pictures with the number of
-// pictures per second in config.json. It lies over the machine's screen until HarmonyOS has started.
+// pictures per second in config.json. It lies over the machine's screen until HarmonyOS has started, is played once, and its last picture stays, as on a HarmonyOS phone.
 import AVFoundation
 import ImageIO
 import SwiftUI
@@ -34,18 +34,18 @@ final class Reel {
     /// The next picture, nil if it is not ready yet: the one before stays then.
     func take() -> CGImage? { lock.lock(); let p = ready.isEmpty ? nil : ready.removeFirst(); lock.unlock(); fill(); return p }
     private func fill() { lock.lock(); let go = !busy && ready.count < 6 && failed < 5; if go { busy = true }; lock.unlock(); guard go else { return }
-        q.async { [weak self] in while let s = self { s.lock.lock(); let full = s.ready.count >= 8 || s.failed >= 5; if full { s.busy = false }; s.lock.unlock(); if full { return }
-            var three = [CGImage?](repeating: nil, count: 3); let i = s.next, n = s.parts.count, l = NSLock(); s.next = (i + 3) % n; DispatchQueue.concurrentPerform(iterations: 3) { k in let p = autoreleasepool { s.picture((i + k) % n) }; l.lock(); three[k] = p; l.unlock() }; let good = three.compactMap { $0 }; s.lock.lock(); s.ready += good; s.failed = good.isEmpty ? s.failed + 1 : 0; s.lock.unlock() } } }
+        q.async { [weak self] in while let s = self { s.lock.lock(); let full = s.ready.count >= 8 || s.failed >= 5 || s.next >= s.parts.count; if full { s.busy = false }; s.lock.unlock(); if full { return }
+            var three = [CGImage?](repeating: nil, count: 3); let i = s.next, l = NSLock(); s.next = min(s.parts.count, i + 3); DispatchQueue.concurrentPerform(iterations: s.next - i) { k in let p = autoreleasepool { s.picture(i + k) }; l.lock(); three[k] = p; l.unlock() }; let good = three.compactMap { $0 }; s.lock.lock(); s.ready += good; s.failed = good.isEmpty ? s.failed + 1 : 0; s.lock.unlock() } } }
 }
 
 final class FilmView: UIView {
-    private var player: AVQueuePlayer?, again: AVPlayerLooper?, moving: AVPlayerLayer?, watch: NSKeyValueObservation?, reel: Reel?, link: CADisplayLink?; private let still = CALayer(); private var due = 0.0, bad: (String) -> Void
+    private var player: AVPlayer?, moving: AVPlayerLayer?, watch: NSKeyValueObservation?, reel: Reel?, link: CADisplayLink?; private let still = CALayer(); private var due = 0.0, bad: (String) -> Void
     /// For the test: how many pictures of a ZIP have been shown.
     private(set) var shown = 0; var time: Double { player?.currentTime().seconds ?? 0 }
     init(_ u: URL, bad: @escaping (String) -> Void) {
         self.bad = bad; super.init(frame: .zero); backgroundColor = .black; isUserInteractionEnabled = false; NotificationCenter.default.addObserver(self, selector: #selector(wake), name: UIApplication.didBecomeActiveNotification, object: nil)
         if u.pathExtension == "zip" { DispatchQueue.global(qos: .userInitiated).async { let r = Reel(u); DispatchQueue.main.async { [weak self] in guard let self else { return }; guard let r else { return self.bad("no pictures in it") }; self.reel = r; self.layer.addSublayer(self.still); self.still.contentsGravity = .resize; self.setNeedsLayout(); if self.window != nil { self.run() } } } }
-        else { let p = AVQueuePlayer(); p.isMuted = true; p.preventsDisplaySleepDuringVideoPlayback = false; let l = AVPlayerLayer(player: p); l.videoGravity = .resizeAspect; layer.addSublayer(l); let k = AVPlayerLooper(player: p, templateItem: AVPlayerItem(url: u)); watch = k.observe(\.status) { k, _ in if k.status == .failed { let e = k.error?.localizedDescription ?? "?"; DispatchQueue.main.async { [weak self] in self?.bad(e) } } }; player = p; again = k; moving = l; p.play() }
+        else { let i = AVPlayerItem(url: u), p = AVPlayer(playerItem: i); p.isMuted = true; p.preventsDisplaySleepDuringVideoPlayback = false; let l = AVPlayerLayer(player: p); l.videoGravity = .resizeAspect; layer.addSublayer(l); p.actionAtItemEnd = .pause; watch = i.observe(\.status) { i, _ in if i.status == .failed { let e = i.error?.localizedDescription ?? "?"; DispatchQueue.main.async { [weak self] in self?.bad(e) } } }; player = p; moving = l; p.play() }
     }
     required init(coder: NSCoder) { fatalError() }
     deinit { NotificationCenter.default.removeObserver(self) }
