@@ -7,7 +7,8 @@ typedef struct DmBlk DmBlk; DmBlk *dm_blk(HvMachine *, HvPcie *, const DmDisk *)
 typedef struct DmConsole DmConsole; DmConsole *dm_console(HvMachine *, HvPcie *, const char *const names[2], const char *const paths[2]); void dm_console_poll(DmConsole *);
 typedef struct DmGpu DmGpu; DmGpu *dm_gpu(HvMachine *, HvPcie *, uint32_t w, uint32_t h, DmPicture, DmLayers, void *me, int venus); void dm_gpu_shown(DmGpu *, uint64_t frame, int kept);
 void dm_rng(HvMachine *, HvPcie *);
-uint8_t *dm_tree(int cpus, uint64_t ram, uint64_t size, uint64_t initrd, uint64_t initrd_size, const char *words, size_t *len);
+/// big: how many of the processors, the first ones, are fast; 0 if they are all alike
+uint8_t *dm_tree(int cpus, int big, uint64_t ram, uint64_t size, uint64_t initrd, uint64_t initrd_size, const char *words, size_t *len);
 /// The machine's memory as the board lays it out
 enum { DM_IRQ_UART = 33, DM_IRQ_RTC = 34, DM_IRQ_PCI = 48 };
 #define DM_GICD 0x08000000ull

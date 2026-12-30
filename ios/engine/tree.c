@@ -1,5 +1,6 @@
 // tree.c: the device tree, which tells Linux what the machine is made of.
 #include "devices.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 static uint8_t st[16384], names[2048]; static size_t sn, nn;
@@ -16,7 +17,7 @@ static void cells(const char *n, size_t k, const uint32_t *c) { uint32_t b[512];
 enum { GIC = 1, ITS, CLK, CPU };
 static void at(char *b, const char *n, uint64_t a) { static const char h[] = "0123456789abcdef"; char t[17]; int k = 0; do t[k++] = h[a & 15]; while (a >>= 4); b += strlen(strcpy(b, n)); *b++ = '@'; while (k) *b++ = t[--k]; *b = 0; }
 
-uint8_t *dm_tree(int cpus, uint64_t ram, uint64_t size, uint64_t initrd, uint64_t initrd_size, const char *words, size_t *len) {
+uint8_t *dm_tree(int cpus, int big, uint64_t ram, uint64_t size, uint64_t initrd, uint64_t initrd_size, const char *words, size_t *len) {
     char b[40]; sn = nn = 0; node(""); CELLS("interrupt-parent", GIC); CELLS("#size-cells", 2); CELLS("#address-cells", 2); text("model", "droidmony"); text("compatible", "linux,dummy-virt"); prop("dma-coherent", "", 0);
     node("chosen"); text("bootargs", words); CELLS("linux,initrd-start", WIDE(initrd)); CELLS("linux,initrd-end", WIDE(initrd + initrd_size)); at(b, "/serial", DM_UART); text("stdout-path", b); uint32_t r[8]; for (int i = 0; i < 8; i++) {
 #ifdef __APPLE__
@@ -27,7 +28,9 @@ uint8_t *dm_tree(int cpus, uint64_t ram, uint64_t size, uint64_t initrd, uint64_
     } prop("rng-seed", r, sizeof r); end();
     at(b, "memory", ram); node(b); text("device_type", "memory"); CELLS("reg", WIDE(ram), WIDE(size)); end();
     node("psci"); TEXTS("compatible", "arm,psci-1.0\0arm,psci-0.2"); text("method", "hvc"); end();
-    node("cpus"); CELLS("#size-cells", 0); CELLS("#address-cells", 1); for (int i = 0; i < cpus; i++) { at(b, "cpu", (uint64_t)i); node(b); text("device_type", "cpu"); text("compatible", "arm,armv8"); text("enable-method", "psci"); CELLS("reg", (uint32_t)i); CELLS("phandle", (uint32_t)(CPU + i)); end(); } end();
+    node("cpus"); CELLS("#size-cells", 0); CELLS("#address-cells", 1); for (int i = 0; i < cpus; i++) { at(b, "cpu", (uint64_t)i); node(b); text("device_type", "cpu"); text("compatible", "arm,armv8"); text("enable-method", "psci"); CELLS("reg", (uint32_t)i); CELLS("phandle", (uint32_t)(CPU + i)); if (big > 0 && big < cpus) CELLS("capacity-dmips-mhz", i < big ? 1024 : 512); end(); }
+    // which of them are fast: Linux then puts there what has the most to do. It reads the numbers only of processors that stand in a map
+    if (big > 0 && big < cpus) { node("cpu-map"); node("cluster0"); for (int i = 0; i < cpus; i++) { snprintf(b, sizeof b, "core%d", i); node(b); CELLS("cpu", (uint32_t)(CPU + i)); end(); } end(); end(); } end();
     node("timer"); text("compatible", "arm,armv8-timer"); prop("always-on", "", 0); CELLS("interrupts", 1, 13, 4, 1, 14, 4, 1, 11, 4, 1, 10, 4); end();
     at(b, "interrupt-controller", DM_GICD); node(b); text("compatible", "arm,gic-v3"); CELLS("#interrupt-cells", 3); prop("interrupt-controller", "", 0); CELLS("reg", WIDE(DM_GICD), 0, 0x10000, WIDE(DM_GICR), 0, 0xf60000); CELLS("#address-cells", 2); CELLS("#size-cells", 2); prop("ranges", "", 0); CELLS("phandle", GIC);
     at(b, "msi-controller", DM_ITS); node(b); text("compatible", "arm,gic-v3-its"); prop("msi-controller", "", 0); CELLS("#msi-cells", 1); CELLS("reg", WIDE(DM_ITS), 0, 0x20000); CELLS("phandle", ITS); end(); end();

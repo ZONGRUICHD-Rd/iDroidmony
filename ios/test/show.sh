@@ -1,6 +1,6 @@
 #!/bin/sh
-# show.sh OUT: ios/test/show.swift in an iPhone simulator on a Mac.
-set -e; cd "$(dirname "$0")/../.."; O=$1; W=build/ios/show; rm -rf "$W"; mkdir -p "$W/Show.app" "$O"; ID=moe.n4tsu.droidmony.show; for f in ios/App/*.swift; do sed 's/^@main struct DroidmonyApp/struct DroidmonyApp/' "$f" > "$W/${f##*/}"; done; cp ios/test/show.swift "$W/"
+# show.sh OUT: ios/test/show.swift (MAIN=reel: reel.swift) in an iPhone simulator on a Mac.
+set -e; cd "$(dirname "$0")/../.."; O=$1; W=build/ios/show; rm -rf "$W"; mkdir -p "$W/Show.app" "$O"; ID=moe.n4tsu.droidmony.show; for f in ios/App/*.swift; do sed 's/^@main struct DroidmonyApp/struct DroidmonyApp/' "$f" > "$W/${f##*/}"; done; cp "ios/test/${MAIN:-show}.swift" "$W/"
 xcrun -sdk iphonesimulator swiftc -target "$(uname -m)-apple-ios16.0-simulator" -swift-version 5 -O -whole-module-optimization -parse-as-library -import-objc-header ios/engine/board.h -module-name Droidmony "$W"/*.swift -o "$W/Show.app/Show"
 sed "s/@VERSION@/1/;s/@BUILD@/1/;s/@MIN@/16.0/;s/<string>Droidmony</<string>Show</;s/moe.n4tsu.droidmony.ios/$ID/;s/iPhoneOS/iPhoneSimulator/" ios/App/Info.plist > "$W/Show.app/Info.plist"; plutil -remove UIRequiredDeviceCapabilities "$W/Show.app/Info.plist"; codesign --force -s - "$W/Show.app"
 D=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for k,v in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if "iOS" in k for d in v if "Pro" in d["name"] and "iPhone" in d["name"]))')

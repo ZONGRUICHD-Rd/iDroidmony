@@ -19,6 +19,9 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#endif
 #include <unistd.h>
 #ifdef __APPLE__
 #include <sys/ucontext.h>
@@ -37,29 +40,40 @@ static uint64_t tick(HvMachine *mm, HvCpu *c) { while (held && !over) usleep(500
 static void put(void *me, uint8_t c) { (void)me; if (serial) { fputc(c, serial); if (c == '\n') fflush(serial); } }
 static const char *load(const char *path, uint64_t at, uint64_t end, uint64_t *size) { FILE *f = path ? fopen(path, "rb") : NULL; if (!f) return "a file of the machine is missing"; struct stat s; fstat(fileno(f), &s); *size = (uint64_t)s.st_size; const char *e = NULL; if (at + *size > end || fread(m.main_ram->host + (at - DM_RAM), 1, *size, f) != *size) e = "a file of the machine cannot be read"; fclose(f); return e; }
 
+/// The phone's processors are not alike (iPhone 18 Pro: 2 fast ones, 4 slow ones), and iOS lets nobody choose one. But what is more urgent gets the fast ones first: so the first of the machine's processors are more urgent than the others, as many as there
+/// are fast ones, and the machine's kernel is told (tree.c) and puts the app in front there. Before, an app's main thread was on a slow one half of the time.
+static int big;
+static void sizes(void) {
+#ifdef __APPLE__
+    int n = 0, k = 0; size_t s = sizeof n; if (sysctlbyname("hw.nperflevels", &n, &s, NULL, 0) || n < 2) return; s = sizeof k; if (sysctlbyname("hw.perflevel0.logicalcpu", &k, &s, NULL, 0)) return; big = k;
+#else
+    if (getenv("BIG")) big = atoi(getenv("BIG"));
+#endif
+    if (big >= ncpus || big < 0) big = 0; fprintf(stderr, "processors: %d, fast: %d\n", ncpus, big);
+}
 static struct sigaction before[32];
 static void place(uint64_t pc) { Dl_info d; pc &= 0xffffffffffffull; if (dladdr((void *)(uintptr_t)pc, &d) && d.dli_fname) fprintf(stderr, "  in %s +%llx %s\n", d.dli_fname, (unsigned long long)(pc - (uint64_t)(uintptr_t)d.dli_fbase), d.dli_sname ? d.dli_sname : ""); else fprintf(stderr, "  in %llx\n", (unsigned long long)pc); }
 static void fell(int n, siginfo_t *i, void *u) { uint64_t pc = PC((ucontext_t *)u), at = (uint64_t)(uintptr_t)m.jit.base; fprintf(stderr, "signal %d at %llx (%s%llx), address %p\n", n, (unsigned long long)pc, pc - at < m.jit.capacity * 4 ? "in the machine's code +" : "the program's, the machine's code is at ", (unsigned long long)(pc - at < m.jit.capacity * 4 ? pc - at : at), i->si_addr); for (int k = 0; k < ncpus; k++) fprintf(stderr, "  processor %d: %llx, level %u\n", k, (unsigned long long)cpus[k].pc, cpus[k].el); fflush(stderr); if (serial) fflush(serial); sigaction(n, &before[n], NULL);
     if (pc - at >= m.jit.capacity * 4) { place(pc); place(REG((ucontext_t *)u, 30)); uint64_t *f = (uint64_t *)(uintptr_t)REG((ucontext_t *)u, 29); for (int k = 0; k < 14 && f && !((uintptr_t)f & 7); k++) { place(f[1]); fflush(stderr); uint64_t *next = (uint64_t *)(uintptr_t)f[0]; if (next <= f) break; f = next; } dm_venus_tale(); fflush(stderr); } } // and it happens again
 
 const char *dm_create(const DmConfig *c) {
-    int r = c->jit_rx ? hv_machine_init_jit(&m, c->jit_rx, c->jit_rw, c->jit) : hv_machine_init(&m, c->jit ? c->jit : (size_t)384 << 20); if (r) return "no executable memory: is JIT on?"; signal(SIGPIPE, SIG_IGN); struct sigaction f = {.sa_flags = SA_SIGINFO | SA_ONSTACK, .sa_sigaction = fell}; sigaction(SIGSEGV, &f, &before[SIGSEGV]); sigaction(SIGBUS, &f, &before[SIGBUS]); sigaction(SIGILL, &f, &before[SIGILL]); m.stats_interval = c->stats; ncpus = c->cpus < 1 ? 1 : c->cpus > HV_MAX_CPUS ? HV_MAX_CPUS : c->cpus; if (c->serial) serial = fopen(c->serial, "a");
+    int r = c->jit_rx ? hv_machine_init_jit(&m, c->jit_rx, c->jit_rw, c->jit) : hv_machine_init(&m, c->jit ? c->jit : (size_t)384 << 20); if (r) return "no executable memory: is JIT on?"; signal(SIGPIPE, SIG_IGN); struct sigaction f = {.sa_flags = SA_SIGINFO | SA_ONSTACK, .sa_sigaction = fell}; sigaction(SIGSEGV, &f, &before[SIGSEGV]); sigaction(SIGBUS, &f, &before[SIGBUS]); sigaction(SIGILL, &f, &before[SIGILL]); m.stats_interval = c->stats; ncpus = c->cpus < 1 ? 1 : c->cpus > HV_MAX_CPUS ? HV_MAX_CPUS : c->cpus; sizes(); if (c->serial) serial = fopen(c->serial, "a");
     uint64_t size = (uint64_t)c->memory << 20, end = DM_RAM + size, n; void *ram = c->ram ? c->ram : mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); if (ram == MAP_FAILED) return "not enough memory"; hv_machine_add_ram(&m, DM_RAM, size, ram, 0);
     uint64_t image = DM_RAM + (2u << 20), rd = 0, rdn = 0; const char *e = load(c->kernel, image, end, &n); if (e) return e; if (c->initrd) { struct stat s; if (stat(c->initrd, &s)) return "the first files of the machine are missing"; rd = (end - (16u << 20) - (uint64_t)s.st_size) & ~0xffffull; if ((e = load(c->initrd, rd, end, &rdn))) return e; }
     uint32_t rows[5]; int venus = 0; for (const char *d = c->vulkan; d && *d && !venus;) { char p[1024]; size_t k = strcspn(d, "\n"); snprintf(p, sizeof p, "%.*s", (int)k, d); d += k; if (*d) d++; venus = dm_venus_driver(p, rows); } char words[2048], drawn[96] = ""; if (venus) snprintf(drawn, sizeof drawn, " drmy.rows=%u,%u,%u,%u,%u", rows[0], rows[1], rows[2], rows[3], rows[4]); /* for ios/guest/prepare.cc */ if (c->layers) strcat(drawn, " drmy.layers=1"); /* for screen.cc */ snprintf(words, sizeof words, "%s%s tlb_keeps norandmaps", c->words, drawn); // our kernel would leave out what this TLB needs (ios/guest/kernel.patch); and a library that lies at the same place in every program is translated once, not once for each
-    size_t tn; uint8_t *t = dm_tree(ncpus, DM_RAM, size, rd, rdn, words, &tn); uint64_t tree = end - (4u << 20); memcpy(m.main_ram->host + (tree - DM_RAM), t, tn); free(t);
+    size_t tn; uint8_t *t = dm_tree(ncpus, big, DM_RAM, size, rd, rdn, words, &tn); uint64_t tree = end - (4u << 20); memcpy(m.main_ram->host + (tree - DM_RAM), t, tn); free(t);
     gic = hv_gicv3_create(&m, DM_GICD, DM_GICR); HvGicIts *its = hv_gicv3_its_create(&m, gic, DM_ITS); (void)its; HvPl011 *u = hv_pl011_create(&m, gic, DM_UART, DM_IRQ_UART); u->output = put; rtc = hv_pl031_create(&m, gic, DM_RTC, DM_IRQ_RTC);
     HvPcie *bus = hv_pcie_create(&m, gic, DM_ECAM, 0x100000, DM_MMIO, DM_MMIO_SIZE, DM_IRQ_PCI); hv_pcie_add_high_mmio(bus, DM_HIGH, DM_HIGH_SIZE);
     for (int i = 0; i < c->disks; i++) if (!(blk[nblk++] = dm_blk(&m, bus, &c->disk[i]))) return "a disk of the machine cannot be opened"; if (!(gpu = dm_gpu(&m, bus, c->width, c->height, c->picture, c->layers, c->me, venus))) return "no display";
     static const char *const names[2] = {"moe.n4tsu.droidmony.ctl", "moe.n4tsu.droidmony.snd"}; if (c->ports[0] && !(con = dm_console(&m, bus, names, c->ports))) return "no connection to the machine"; dm_rng(&m, bus); static const uint8_t mac[6] = {0x52, 0x54, 0, 0x12, 0x34, 0x56}; dm_net_attach(&m, hv_virtio_net_create(&m, bus, mac));
     m.tick = tick; for (int i = 0; i < ncpus; i++) { HvCpu *p = &cpus[i]; hv_cpu_reset_index(p, &m, (uint32_t)i); p->mpidr = 0x80000000ull | (uint32_t)i; p->off = i > 0; if (!i) p->pc = image, p->x[0] = tree; } return NULL;
 }
-static void ready(void) { static __thread int done; if (done) return; done = 1; stack_t s = {.ss_sp = malloc(1 << 16), .ss_size = 1 << 16}; sigaltstack(&s, NULL); sigset_t b; sigfillset(&b); sigdelset(&b, SIGSEGV); sigdelset(&b, SIGBUS); sigdelset(&b, SIGILL); sigdelset(&b, SIGTRAP); sigdelset(&b, SIGFPE); sigdelset(&b, SIGABRT); pthread_sigmask(SIG_BLOCK, &b, NULL);
+static void ready(int cpu) { static __thread int done; if (done) return; done = 1; stack_t s = {.ss_sp = malloc(1 << 16), .ss_size = 1 << 16}; sigaltstack(&s, NULL); sigset_t b; sigfillset(&b); sigdelset(&b, SIGSEGV); sigdelset(&b, SIGBUS); sigdelset(&b, SIGILL); sigdelset(&b, SIGTRAP); sigdelset(&b, SIGFPE); sigdelset(&b, SIGABRT); pthread_sigmask(SIG_BLOCK, &b, NULL);
 #ifdef __APPLE__
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+    if (cpu < big) pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, -10); else pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0); // still behind the threads that draw the screen
 #endif
 }
-static void *other(void *p) { ready(); hv_run(p); return NULL; }
+static void *other(void *p) { ready((int)((HvCpu *)p - cpus)); hv_run(p); return NULL; }
 /// A line every 5 s in which much was translated or became invalid, or all of it was thrown away and begun anew: whether pauses come from there.
 static void work(void) {
     static HvStats old; static uint64_t at; uint64_t now = mach_absolute_time(); double s = (double)(now - at) / 24e6; /* the counter of all iPhones */ if (at && s < 5) return; HvStats n = m.stats;
@@ -67,7 +81,7 @@ static void work(void) {
     old = n; at = now; }
 static void *kicks(void *p) { while (!over) { usleep(2000); hv_machine_kick_all(&m); work(); } return p; }
 int dm_run(void) {
-    pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 8u << 20); pthread_t t[HV_MAX_CPUS], k; for (int i = 1; i < ncpus; i++) pthread_create(&t[i], &a, other, &cpus[i]); pthread_create(&k, NULL, kicks, NULL); ready(); int r = hv_run(&cpus[0]), how = cpus[0].halted; over = 1;
+    pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 8u << 20); pthread_t t[HV_MAX_CPUS], k; for (int i = 1; i < ncpus; i++) pthread_create(&t[i], &a, other, &cpus[i]); pthread_create(&k, NULL, kicks, NULL); ready(0); int r = hv_run(&cpus[0]), how = cpus[0].halted; over = 1;
     if (!how) fprintf(stderr, "the engine stopped: %d at %llx, level %u\n", r, (unsigned long long)cpus[0].pc, cpus[0].el); for (int i = 0; i < ncpus; i++) if (!cpus[i].halted) cpus[i].halted = 1; hv_machine_kick_all(&m); for (int i = 1; i < ncpus; i++) { hv_cpu_wake(&cpus[i]); pthread_join(t[i], NULL); } pthread_join(k, NULL); for (int i = 0; i < nblk; i++) dm_blk_sync(blk[i]); if (serial) fflush(serial); return !how ? 2 : how == 2;
 }
 void dm_shown(uint64_t frame, int kept) { if (gpu) dm_gpu_shown(gpu, frame, kept); }

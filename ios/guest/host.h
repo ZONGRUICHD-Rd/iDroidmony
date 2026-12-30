@@ -24,7 +24,7 @@
 struct Conf{ std::map<std::string,std::string> m; std::string get(const std::string&k,const std::string&or_="")const{ auto i=m.find(k); return i==m.end()||i->second.empty()?or_:i->second; } int num(const std::string&k,int or_)const{ auto v=get(k); return v.empty()?or_:atoi(v.c_str()); } };
 void say(const char*f,...) __attribute__((format(printf,1,2)));
 std::string read_file(const std::string&p); bool write_file(const std::string&p,const std::string&s,mode_t m=0644); void write_over(const std::string&p,const std::string&s); bool exists(const std::string&p); bool is_dir(const std::string&p); void mkdirs(const std::string&p,mode_t m=0755); std::vector<std::string> list_dir(const std::string&p); void wipe(const std::string&p);
-bool prepare(const Conf&c); void set_battery(int level,int state); void set_zone(const std::string&z); int input_device(int n,const char*name,const std::string&what); int adjust_main(int n,char**a);
+bool prepare(const Conf&c); void set_battery(int level,int state); void set_zone(const std::string&z); int input_device(int n,const char*name,const std::string&what); int adjust_main(int n,char**a); std::string film_file(); std::string film_name(const std::string&p);
 extern int input[4];            // the pipes HarmonyOS takes for the kernel's devices: touch screen, buttons, keyboard, mouse
 extern std::atomic<int> slow;    // how many times slower the time runs in the machine
 // screen.cc

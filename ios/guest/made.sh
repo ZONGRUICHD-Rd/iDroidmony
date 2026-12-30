@@ -1,6 +1,6 @@
 #!/bin/sh
-# made.sh: writes ios/guest/made/initrd, the machine's first program (host.cc, prepare.cc, screen.cc) as ios/mac.sh puts it into the app: a Mac can not make it without a sysroot of Linux. To be run after each change to those files (or to protocol/), after ios/guest/host.sh.
+# made.sh: writes ios/guest/made/initrd, the machine's first program (host.cc, groups.h, prepare.cc, screen.cc) as ios/mac.sh puts it into the app: a Mac can not make it without a sysroot of Linux. To be run after each change to those files (or to protocol/), after ios/guest/host.sh.
 #   HOST=the program, if not build/ios/host.   made.sh check: is made/initrd of the sources that are here?
-set -e; cd "$(dirname "$0")/../.."; M=ios/guest/made; S=$(cat ios/guest/host.cc ios/guest/prepare.cc ios/guest/screen.cc ios/guest/host.h protocol/disp.h protocol/layers.h | tr -d '\r' | { sha256sum 2> /dev/null || shasum -a 256; } | cut -c1-64)
+set -e; cd "$(dirname "$0")/../.."; M=ios/guest/made; S=$(cat ios/guest/host.cc ios/guest/prepare.cc ios/guest/screen.cc ios/guest/host.h ios/guest/groups.h protocol/disp.h protocol/layers.h | tr -d '\r' | { sha256sum 2> /dev/null || shasum -a 256; } | cut -c1-64)
 if [ "$1" = check ]; then [ "$S" = "$(tr -d '\r\n' < $M/sources)" ] || { echo "ios/guest has changed since ios/guest/made/initrd was made: run ios/guest/host.sh and ios/guest/made.sh on Linux"; exit 1; }; exit 0; fi
 mkdir -p $M; ${PYTHON:-python3} ios/tools/initrd.py "$M/initrd" "${HOST:-build/ios/host}"; echo "$S" > $M/sources; ls -la $M

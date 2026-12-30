@@ -20,6 +20,9 @@ iPhone ─ Droidmony.app (Swift) ─ 引擎 ─ Linux 6.12 ─ host (ios/guest/h
 * **虚拟机内的时间走得比较慢。** HarmonyOS 会结束响应超时的服务，速度太慢时会不断重启。因此启动期间，虚拟机的时钟按处理器速度放慢到真实时间的 1/2 至 1/12；启动完成后会尽量加快，最高到真实速度。速度与 iPhone 18 Pro 相近的手机从一开始就使用真实速度，但首次启动要安装应用，仍会放慢；如果启动失败或超过两分钟，时间仍会放慢。动画也会相应变慢；日期、时间和声音不受影响。可在设置中修改。
 * **内存。** 占用过多内存的应用会被 iOS 结束。可用内存不足约 2.7 GB 时，虚拟机的内存会放进文件，速度更慢。IPA 中申请了 `increased-memory-limit` 权限，是否生效取决于签名方式。
 * **画面经由 Metal**，共两处。一是 HarmonyOS 自己的绘制：它的 Vulkan 调用经 Mesa 的 Venus 交给引擎，再由 MoltenVK 或 KosmicKrisp（iOS 26 及以后，尚未在 iPhone 上试过）执行。二是屏幕合成：HarmonyOS 的各个画面（壁纸、窗口、状态栏等）不再在虚拟机里合成，引擎只告诉应用每个画面在哪里，由应用用 Metal 直接从虚拟机的内存合成（`protocol/layers.h`、`ios/guest/screen.cc`、`ios/engine/gpu.c`、`ios/App/Compose.swift`、`ios/App/Screen.swift`）。如果 Metal 有问题，可在“设置 › 图形绘制”中让 HarmonyOS 改用处理器绘制（Mesa 的 lavapipe），这时会关闭页面切换动画。
+* **正在用的应用优先。** HarmonyOS 会把程序分成前台应用、图形、后台等组。在 Android 上，这些分组只是没人读取的文件；在这里，它们接到了内核真正的处理器分组上（`ios/guest/groups.h`），后台程序不再和正在用的应用平分处理器。iPhone 的处理器核心有快有慢：虚拟机的前几个处理器以更高的优先级交给 iOS，并告诉虚拟机的内核它们是快核（`ios/engine/board.c`、`tree.c`）。
+* **开机动画由 iOS 播放。** 虚拟机把固件自带的动画文件交给应用（只传一次），由手机本机解码播放（`ios/App/Film.swift`），HarmonyOS 自己的播放器则在三秒后停止。
+* **液态玻璃**：由图形芯片绘制时默认为完整效果，由处理器绘制时为最低档（设置 › 液态玻璃）。
 * **没有的功能：** 相机、麦克风、视频解码、SIM 卡、电脑版固件、多个容器、在应用里安装 HAP。
 * 只支持 Pura 70 Pro+ 的固件，约占 8 GB；应用要求 9.5 GB 可用空间，其中包括 HarmonyOS 的数据。
 * **已知问题：** 部分图标会显示为深色方块，例如设置向导按钮两侧的图标。

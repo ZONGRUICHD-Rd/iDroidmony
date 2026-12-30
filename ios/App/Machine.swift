@@ -1,5 +1,6 @@
 // The virtual machine: its files, how it is started, and the line on which the app and the machine's first program (ios/guest/host.cc) talk.
 import Foundation
+import SwiftUI
 import UIKit
 import os
 
@@ -12,6 +13,8 @@ struct Settings {
     static var width: Int { number("width", chip ? 720 : 480) }
     static var fps: Int { number("fps", chip ? 60 : 30) }
     static var moves: Bool { number("moves", 1) != 0 } // HarmonyOS' animations; never where the processors draw
+    /// How much of HarmonyOS' liquid glass is drawn: 0 all of it, 1 what the Pura 70 has, 2 the least. Always the least where the processors draw (ios/guest/prepare.cc).
+    static var glass: Int { number("glass", 0) }
     static var cores: Int { let n = number("cores", 0); return n > 0 ? n : max(2, min(6, ProcessInfo.processInfo.activeProcessorCount)) }
     static var memory: Int { number("memory", 0) } // MB, 0: as much as iOS gives
     static var stored: Int { number("stored", 0) } // memory in a file: 0 if it has to be, 1 always, 2 never
@@ -48,15 +51,17 @@ final class Machine: ObservableObject {
     enum State: Equatable { case off, starting(String), running, stopping, ended, failed(String) }
     @Published var state: State = .off
     @Published var asleep = false
+    @Published var film: URL? // HarmonyOS' boot film (Film.swift)
+    private var coming: (name: String, kind: String, size: Int, all: Data)?
     private(set) var width = 720, height = 1560; let screen = Screen(); private var ctl: Wire?, sound: Sound?, waiting: [String: (String) -> Void] = [:], n = 0; private let lock = NSLock()
     private(set) var note = ""
 
     func start(_ size: CGSize) {
         guard state == .off else { return }; let w = min(size.width, size.height), h = max(size.width, size.height); width = Settings.width / 8 * 8; height = Int(CGFloat(width) * min(max(h / w, 1.6), 2.3)) / 8 * 8
-        state = .starting(t("Starting the virtual machine", "正在启动虚拟机")); UIDevice.current.isBatteryMonitoringEnabled = true
+        state = .starting(t("Starting the virtual machine", "正在启动虚拟机")); UIDevice.current.isBatteryMonitoringEnabled = true; film = Films.here
         DispatchQueue.global(qos: .userInitiated).async { do { try self.launch() } catch { self.set(.failed(error.localizedDescription)) } }
     }
-    private func set(_ s: State) { DispatchQueue.main.async { if case .failed = self.state { return }; self.state = s } }
+    private func set(_ s: State) { DispatchQueue.main.async { if case .failed = self.state { return }; if s == .running, self.film != nil { withAnimation(.easeOut(duration: 0.5)) { self.state = s } } else { self.state = s } } }
 
     /// How much memory the machine gets. iOS ends an app that takes more than it may; memory that lies in a file of the app does not count, but it wears the storage and is slower.
     private func memory() -> (Int, Bool) { let may = Int(os_proc_available_memory() >> 20), room = may - 700, want = Settings.memory; if Settings.stored == 1 { return (want > 0 ? want : 4096, true) }
@@ -102,7 +107,7 @@ final class Machine: ObservableObject {
     }
     private func words() -> String { // %XX for what a word of the kernel's command line cannot hold
         var ok = CharacterSet.alphanumerics; ok.insert(charactersIn: "-_./:+"); func e(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: ok.intersection(CharacterSet(charactersIn: Unicode.Scalar(33)...Unicode.Scalar(126)))) ?? "" }
-        let (l, s) = Machine.battery(); var m = ["w": "\(width)", "h": "\(height)", "hz": "\(Settings.fps)", "dpi": "\(width * 160 / 360)", "zone": TimeZone.current.identifier, "battery": "\(l)", "charging": "\(s)", "apps": Settings.keepAll ? "all" : "few", "slow": "\(Settings.slow)", "anim": Settings.moves ? "" : "0"]
+        let (l, s) = Machine.battery(); var m = ["w": "\(width)", "h": "\(height)", "hz": "\(Settings.fps)", "dpi": "\(width * 160 / 360)", "zone": TimeZone.current.identifier, "battery": "\(l)", "charging": "\(s)", "apps": Settings.keepAll ? "all" : "few", "slow": "\(Settings.slow)", "anim": Settings.moves ? "" : "0", "glass": "\(Settings.glass)", "film": Films.word]
         for (k, v) in ["device.name": "name", "device.model": "model", "device.serial": "serial"] { m[k] = Settings.text(v) }
         return "console=ttyAMA0 loglevel=6 panic=-1 " + m.filter { !$0.value.isEmpty }.map { "drmy.\($0.key)=\(e($0.value))" }.sorted().joined(separator: " ") }
     /// Android's numbers for the battery's state: 1 charging, 2 discharging, 4 full.
@@ -113,6 +118,9 @@ final class Machine: ObservableObject {
         case "hello": tellTime(); set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS")))
         case "state": switch w.count > 1 ? w[1] : "" { case "preparing": set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS"))); case "starting": set(.starting(t("HarmonyOS is starting", "HarmonyOS正在启动"))); case "running": set(.running); case "stopping", "off": set(.stopping); default: break }
         case "apps": if w.count == 3, let n = Int(w[1]), let all = Int(w[2]), n < all { set(.starting(t("HarmonyOS is starting · \(n) of about \(all) apps installed", "HarmonyOS正在启动 · 已安装\(n)个应用（共约\(all)个）"))) }
+        case "film": if w.count == 3 { let k = w[2].split(separator: " ").map(String.init); if k.count == 2, ["mp4", "zip"].contains(k[0]), let n = Int(k[1]), n > 0, n < 100 << 20 { coming = (w[1], k[0], n, Data(capacity: n)) } }
+        case "film+": if w.count == 2, let d = Data(base64Encoded: w[1]) { coming?.all.append(d) }
+        case "film.": if let c = coming, c.all.count == c.size, let u = Films.keep(c.name, c.kind, c.all) { print("the boot film: \(c.kind), \(c.size) bytes"); DispatchQueue.main.async { self.film = u } } else { print("the boot film did not arrive whole: \(coming?.all.count ?? 0) of \(coming?.size ?? 0)") }; coming = nil
         case "asleep": let z = w.count > 1 && w[1] == "1"; DispatchQueue.main.async { self.asleep = z }
         case "error": set(.failed(w.dropFirst().joined(separator: " ")))
         case "R": guard w.count == 3 else { return }; lock.lock(); let f = waiting.removeValue(forKey: w[1]); lock.unlock(); f?(w[2].replacingOccurrences(of: "\\\\", with: "\u{1}").replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\u{1}", with: "\\"))
