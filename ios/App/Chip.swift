@@ -8,13 +8,13 @@ enum Chip {
     struct Broken: Error { let what: String }
 
     // the little of DER that is needed
-    private static func tlv(_ tag: UInt8, _ parts: Data...) -> Data { tlv(tag, parts) }
-    private static func tlv(_ tag: UInt8, _ parts: [Data]) -> Data { let n = parts.reduce(0) { $0 + $1.count }; var o = Data([tag]); if n < 128 { o.append(UInt8(n)) } else { var l = [UInt8](), k = n; while k > 0 { l.insert(UInt8(k & 255), at: 0); k >>= 8 }; o.append(128 | UInt8(l.count)); o.append(contentsOf: l) }; for p in parts { o.append(p) }; return o }
-    private static func seq(_ p: Data...) -> Data { tlv(0x30, p) }
-    private static func bits(_ b: Data, _ unused: UInt8 = 0) -> Data { tlv(3, Data([unused]), b) }
-    private static func octets(_ b: Data) -> Data { tlv(4, b) }
-    private static func oid(_ s: String) -> Data { let p = s.split(separator: ".").map { UInt64($0)! }; var o = Data(); for v in [p[0] * 40 + p[1]] + p.dropFirst(2) { var l = [UInt8(v & 127)], k = v >> 7; while k > 0 { l.insert(UInt8(k & 127) | 128, at: 0); k >>= 7 }; o.append(contentsOf: l) }; return tlv(6, o) }
-    private static func time(_ d: Date) -> Data { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.calendar = Calendar(identifier: .gregorian); f.timeZone = TimeZone(identifier: "UTC"); var c = Calendar(identifier: .gregorian); c.timeZone = f.timeZone; let old = c.component(.year, from: d) < 2050; f.dateFormat = old ? "yyMMddHHmmss'Z'" : "yyyyMMddHHmmss'Z'"; return tlv(old ? 0x17 : 0x18, Data(f.string(from: d).utf8)) }
+    static func tlv(_ tag: UInt8, _ parts: Data...) -> Data { tlv(tag, parts) }
+    static func tlv(_ tag: UInt8, _ parts: [Data]) -> Data { let n = parts.reduce(0) { $0 + $1.count }; var o = Data([tag]); if n < 128 { o.append(UInt8(n)) } else { var l = [UInt8](), k = n; while k > 0 { l.insert(UInt8(k & 255), at: 0); k >>= 8 }; o.append(128 | UInt8(l.count)); o.append(contentsOf: l) }; for p in parts { o.append(p) }; return o }
+    static func seq(_ p: Data...) -> Data { tlv(0x30, p) }
+    static func bits(_ b: Data, _ unused: UInt8 = 0) -> Data { tlv(3, Data([unused]), b) }
+    static func octets(_ b: Data) -> Data { tlv(4, b) }
+    static func oid(_ s: String) -> Data { let p = s.split(separator: ".").map { UInt64($0)! }; var o = Data(); for v in [p[0] * 40 + p[1]] + p.dropFirst(2) { var l = [UInt8(v & 127)], k = v >> 7; while k > 0 { l.insert(UInt8(k & 127) | 128, at: 0); k >>= 7 }; o.append(contentsOf: l) }; return tlv(6, o) }
+    static func time(_ d: Date) -> Data { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.calendar = Calendar(identifier: .gregorian); f.timeZone = TimeZone(identifier: "UTC"); var c = Calendar(identifier: .gregorian); c.timeZone = f.timeZone; let old = c.component(.year, from: d) < 2050; f.dateFormat = old ? "yyMMddHHmmss'Z'" : "yyyyMMddHHmmss'Z'"; return tlv(old ? 0x17 : 0x18, Data(f.string(from: d).utf8)) }
     private static func name(_ cn: String) -> Data { seq(tlv(0x31, seq(oid("2.5.4.10"), tlv(12, Data(who.utf8)))), tlv(0x31, seq(oid("2.5.4.3"), tlv(12, Data(cn.utf8))))) }
 
     private struct Pair { let key: SecKey, size: Int, rsa: Bool, open: Data, own: Data // both as the system writes them: PKCS#1; or 04 X Y, and the same with the secret number after it

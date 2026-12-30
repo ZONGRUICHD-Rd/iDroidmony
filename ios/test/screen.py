@@ -26,7 +26,9 @@ def compose(w, h, l, big=0):
     for d in l:
         x, y, dw, dh = (v * max(big, 1) for v in d['dst']); ys, xs = np.mgrid[max(0, y):min(h, y + dh), max(0, x):min(w, x + dw)]
         if d['flags'] & 1: c = d['color']; a = (c >> 24) / 255; s = np.broadcast_to(np.array([(c & 255) / 255 * a, (c >> 8 & 255) / 255 * a, (c >> 16 & 255) / 255 * a, a]), ys.shape + (4,)).copy()
-        else: p = dots(d); cx, cy, cw, ch = d['crop']; s = smooth(p, cx + (xs - x + .5) * cw / dw, cy + (ys - y + .5) * ch / dh, d['crop']) if big else p[(cy + (ys - y) * ch // dh).clip(0, p.shape[0] - 1), (cx + (xs - x) * cw // dw).clip(0, p.shape[1] - 1)].copy()
+        else:
+            p = dots(d); cx, cy, cw, ch = d['crop']; t = d['flags'] >> 2 & 3; a, b = xs - x, ys - y; u, v, uw, vh = [(a, b, dw, dh), (b, dw - 1 - a, dh, dw), (dw - 1 - a, dh - 1 - b, dw, dh), (dh - 1 - b, a, dh, dw)][t] # quarter turns clockwise
+            s = smooth(p, cx + (u + .5) * cw / uw, cy + (v + .5) * ch / vh, d['crop']) if big else p[(cy + v * ch // vh).clip(0, p.shape[0] - 1), (cx + u * cw // uw).clip(0, p.shape[1] - 1)].copy()
         if d['flags'] & 2: s[..., 3] = 1
         s *= d['alpha']; q = o[ys[:, 0][:, None], xs[0][None]]; o[ys[:, 0][:, None], xs[0][None]] = s + q * (1 - s[..., 3:])
     return o

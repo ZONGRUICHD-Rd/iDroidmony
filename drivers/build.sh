@@ -1,5 +1,5 @@
 #!/bin/sh
-# HarmonyOS' side of everything Android provides: allocator, display, Vulkan front, sound, video, camera, Wi-Fi, SIM, the security chip's switch, recovery. Output build/vendor/lib64 and build/*.
+# HarmonyOS' side of everything Android provides: allocator, display, Vulkan front, sound, video, camera, Wi-Fi, SIM, the security chip's switch, recovery. Output build/vendor/lib64 and build/*. NO_VULKAN=1 leaves the Vulkan front out, which needs glslangValidator.
 # The names of HarmonyOS' libraries are enough for the linker, so none of its files is needed here.
 set -e; cd "$(dirname "$0")/.."; . tools/env.sh; need "the headers" "$SYSROOT/include"; need "Vulkan's headers" "$SYSROOT/vulkan"
 S=$SYSROOT; O=build/vendor/lib64; T=build/o/drivers; mkdir -p $O/passthrough/indirect $T
@@ -22,10 +22,13 @@ names libutils.z.so _ZN4OHOS7RefBaseC2Ev _ZN4OHOS7RefBase12IncStrongRefEPKv
 driver() { $F -DSYSTEM_NEW -fno-sized-deallocation -c drivers/$1.cc -o $T/${1##*/}.o; $L -soname ${2##*/} --no-undefined $T/${1##*/}.o $T/libhilog.so $T/libc++.so $S/lib/libc.so -o $O/$2; }
 driver display/gralloc passthrough/indirect/libdisplay_buffer_vdi_impl.z.so
 driver display/composer libdisplay_composer_vdi_impl.z.so
+$F -c drivers/display/motion.cc -o $T/motion.o; $L -soname libmsh_rotation.z.so --no-undefined $T/motion.o $S/lib/libc.so -o build/libmsh_rotation.z.so
 driver audio/audio libaudio_primary_impl.z.so
+driver vibrator/vibrator libhdi_vibrator_impl.z.so
+driver sensor/sensor libhdi_sensor_impl.z.so
 driver video/omx passthrough/indirect/libOMX_Core.z.so
-for f in shrink.comp across.comp down.frag all.vert; do glslangValidator -V --target-env vulkan1.1 -Os drivers/vulkan/blur/$f --vn sh_${f%.*} -o $T/$f.h > /dev/null; done
-$F -I$T -c drivers/vulkan/icd.cc -o $T/icd.o; $L -soname vulkan.msh.so --no-undefined $T/icd.o $T/libhilog.so $S/lib/libc.so -o $O/passthrough/vulkan.msh.so
+[ -n "$NO_VULKAN" ] || for f in shrink.comp across.comp down.frag all.vert; do glslangValidator -V --target-env vulkan1.1 -Os drivers/vulkan/blur/$f --vn sh_${f%.*} -o $T/$f.h > /dev/null; done
+[ -n "$NO_VULKAN" ] || { $F -I$T -c drivers/vulkan/icd.cc -o $T/icd.o; $L -soname vulkan.msh.so --no-undefined $T/icd.o $T/libhilog.so $S/lib/libc.so -o $O/passthrough/vulkan.msh.so; }
 
 # the radio and the modem that Android already runs, Android's cameras
 for x in hal:libwifi_hal_hw wpa:libwpa; do s=${x%%:*}; d=${x#*:}.z.so; $F -c drivers/wifi/$s.cc -o $T/wifi_$s.o; $L -soname $d --no-undefined $T/wifi_$s.o $T/libhilog.so $T/libc++.so $T/libwpa_hdi_client.z.so $S/lib/libc.so -o $O/$d; done

@@ -14,7 +14,10 @@
 #include <time.h>
 #include <unistd.h>
 #include <fcntl.h>
-enum { STEP = 5, PAGES = 220, AT = STEP * 4096 / 8 }; // a range Linux drops by address space (more than 512 pages), but few enough pages in use that the engine keeps their entries while others run
+#ifndef MANY
+#define MANY 220 // -DMANY=3000: more than the engine keeps of a program
+#endif
+enum { STEP = 5, PAGES = MANY, AT = STEP * 4096 / 8 }; // a range Linux drops by address space (more than 512 pages), but few enough pages in use that the engine keeps their entries while others run
 static uint64_t *m; static volatile int phase, seen, stop; static int me, cpus;
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 static void on(int c) { cpu_set_t s; CPU_ZERO(&s); CPU_SET(c % cpus, &s); sched_setaffinity(0, sizeof s, &s); }

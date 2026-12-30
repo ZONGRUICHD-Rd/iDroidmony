@@ -25,7 +25,10 @@ Since version 0.2.0 the app has an engine of its own for phones with JIT. On an 
 * **The security chip has its keys** (`ios/guest/chip.h`, `ios/App/Chip.swift`), as `Chip.kt` makes them on Android. The root key and the token key are drawn in the machine and never leave it; the attestation keys and certificates, which say "not a Huawei device", are made by iOS. They are made at the first start that has none, lie on the data disk, and are never replaced.
 * **Liquid glass** has the Pura 70's own level where the graphics chip draws, and the least where the processors do (Settings › Liquid glass).
 * **A start that fails is tried again more carefully** (`Trial` in `ios/guest/host.cc`): first with the least glass, then also without the processor groups. The screen names the programs that have crashed. What has worked is kept until the app is updated or another glass is chosen.
-* **Not there:** camera, microphone, video decoding, SIM, the desktop firmware, several containers, HAP installation from the app.
+* **The phone's parts** go to HarmonyOS' drivers over a line of their own (`protocol/phone.h`): the drivers in `drivers/` speak to `ios/guest/phone.cc` as they do to Android's app, and that asks `ios/App/Phone.swift` (vibration, motion, light, microphone), `Lens.swift` (cameras) and `Decoder.swift` (films). Pictures do not go through the line; they lie in memory both sides see. Tested by `ios/test/phone.cc`, with a made-up phone (`ios/engine/linux/phone.h`), not on a phone.
+* **HAP installation:** `ios/App/Signer.swift` signs with a key made on the phone, which `ios/guest/prepare.cc` adds to the publishers HarmonyOS trusts at its start. HarmonyOS' own `bm` installs.
+* **Drivers:** those of this repository lie in the machine's first file system (`ios/guest/files.sh`) over those of release 0.2.2. If HarmonyOS does not reach its desktop with them, the older ones are used.
+* **Not there:** SIM, the desktop firmware, and what the [README](../README.md#what-is-missing) lists with its reasons.
 * Only the firmware of the Pura 70 Pro+ is known to the app. It takes about 8 GB; the app asks for 9.5 GB, with room for HarmonyOS' data.
 * **Known faults:** some symbols, such as those beside the setup guide's button, are drawn as dark squares.
 

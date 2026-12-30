@@ -73,6 +73,8 @@ static void done(DmGpu *g, int q, const HvVirtqElem *e, uint32_t n) { hv_dev_loc
 /// The chip has come to a fence (one of its threads tells).
 static void reached(void *me, uint32_t ctx, uint32_t ring, uint64_t fence) { DmGpu *g = me; Wait *l = NULL, **end = &l; pthread_mutex_lock(&g->wm); for (Wait **p = &g->waits; *p;) if ((*p)->ctx == ctx && (*p)->ring == ring && (*p)->fence <= fence) { Wait *w = *p; *p = w->next; w->next = NULL; *end = w; end = &w->next; } else p = &(*p)->next; pthread_mutex_unlock(&g->wm); while (l) { Wait *w = l; l = w->next; done(g, 0, &w->e, w->n); free(w); } }
 /// The app has a frame on the screen, and the chip reads no picture of those before any more.
+/// For dm_shared: one hold on the memory more, for good, so that it is there whatever the guest does.
+void *dm_gpu_shared(DmGpu *g, uint32_t id, size_t *size) { pthread_mutex_lock(&g->rm); Res *r = look(g, id); int m = r && r->blob && r->m >= 0 ? dm_mem_again(r->m) : -1; pthread_mutex_unlock(&g->rm); if (m < 0) return NULL; *size = dm_mem_size(m); return dm_mem_at(m); }
 void dm_gpu_shown(DmGpu *g, uint64_t frame, int kept) {
     Frame *l = NULL; pthread_mutex_lock(&g->wm); for (Frame **p = &g->frames; *p;) { Frame *f = *p; if (f->n > frame) { p = &f->next; continue; } if (f->n == frame && kept) { if (f->waits) { f->waits = 0; uint32_t c = f->ctx, r = f->ring; uint64_t w = f->fence; pthread_mutex_unlock(&g->wm); reached(g, c, r, w); pthread_mutex_lock(&g->wm); p = &g->frames; continue; } p = &f->next; continue; } *p = f->next; f->next = l; l = f; } pthread_mutex_unlock(&g->wm);
     while (l) { Frame *f = l; l = f->next; if (f->waits) reached(g, f->ctx, f->ring, f->fence); while (f->some) dm_mem_done(f->m[--f->some]); free(f); } }

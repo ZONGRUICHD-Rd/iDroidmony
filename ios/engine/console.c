@@ -9,7 +9,7 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
-enum { PORTS = 3, CTL_IN = 2, CTL_OUT = 3, READY = 0, ADD = 1, PORT_READY = 3, OPEN = 6, NAME = 7, ROOM = 1 << 16, MOST = 8 << 20 }; // port 0 is there, but not used
+enum { PORTS = 4, CTL_IN = 2, CTL_OUT = 3, READY = 0, ADD = 1, PORT_READY = 3, OPEN = 6, NAME = 7, ROOM = 1 << 16, MOST = 8 << 20 }; // port 0 is there, but not used
 typedef struct { uint32_t id; uint16_t event, value; char name[64]; } Word; // 8 bytes, and a name
 typedef struct { DmConsole *c; int n, listen, fd, open, told, up; const char *name; uint8_t in[ROOM]; size_t in_n; uint8_t *out; size_t out_n, out_room; pthread_mutex_t mu; pthread_cond_t cv; int bell[2]; } Port;
 struct DmConsole { HvVirtio v; Port p[PORTS]; Word words[32]; int nwords; };
@@ -32,7 +32,7 @@ static void *port(void *me) { Port *p = me; HvMachine *m = p->c->v.m; uint8_t *b
             if (f[0].revents & POLLOUT) { ssize_t k = write(p->fd, o + done, n - done); if (k > 0) done += (size_t)k; else if (errno != EAGAIN) break; }
             if (f[0].revents & (POLLIN | POLLHUP | POLLERR)) { ssize_t k = read(p->fd, b, ROOM); if (k <= 0) { if (k < 0 && errno == EAGAIN) continue; break; } pthread_mutex_lock(&p->mu); while (p->in_n + (size_t)k > ROOM) pthread_cond_wait(&p->cv, &p->mu); memcpy(p->in + p->in_n, b, (size_t)k); p->in_n += (size_t)k; pthread_mutex_unlock(&p->mu); hv_machine_wake(m); } }
         free(o); __atomic_store_n(&p->open, 0, __ATOMIC_RELEASE); close(p->fd); hv_machine_wake(m); } return NULL; }
-DmConsole *dm_console(HvMachine *m, HvPcie *bus, const char *const names[2], const char *const paths[2]) {
+DmConsole *dm_console(HvMachine *m, HvPcie *bus, const char *const names[3], const char *const paths[3]) {
     DmConsole *c = calloc(1, sizeof *c); HvVirtio *v = &c->v; hv_virtio_init(v, m, 3, 0x078000, 2 + 2 * PORTS, 1ull << 1); v->dev = c; v->notify = notify; uint32_t n = PORTS; memcpy(v->config + 4, &n, 4); v->config_len = 12;
     for (int i = 1; i < PORTS; i++) { Port *p = &c->p[i]; p->c = c; p->n = i; p->name = names[i - 1]; pthread_mutex_init(&p->mu, NULL); pthread_cond_init(&p->cv, NULL); if (!paths[i - 1]) continue; struct sockaddr_un a = {.sun_family = AF_UNIX}; snprintf(a.sun_path, sizeof a.sun_path, "%s", paths[i - 1]); unlink(a.sun_path); p->listen = socket(AF_UNIX, SOCK_STREAM, 0); if (pipe(p->bell) || bind(p->listen, (struct sockaddr *)&a, sizeof a) || listen(p->listen, 1)) { fprintf(stderr, "port %s: %s\n", p->name, strerror(errno)); return NULL; } fcntl(p->bell[0], F_SETFL, O_NONBLOCK); fcntl(p->bell[1], F_SETFL, O_NONBLOCK); pthread_t t; pthread_create(&t, NULL, port, p); pthread_detach(t); }
     hv_pcie_attach(bus, &v->pci); return c;

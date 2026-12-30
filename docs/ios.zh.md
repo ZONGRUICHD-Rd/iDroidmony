@@ -25,7 +25,10 @@ iPhone ─ Droidmony.app (Swift) ─ 引擎 ─ Linux 6.12 ─ host (ios/guest/h
 * **安全芯片有自己的密钥**（`ios/guest/chip.h`、`ios/App/Chip.swift`），与 Android 上的 `Chip.kt` 相同。根密钥和令牌密钥在虚拟机内随机生成，不会离开虚拟机；认证密钥和证书由 iOS 生成，证书中注明“not a Huawei device”。首次发现没有密钥时生成，保存在数据盘中，之后不会更换。
 * **液态玻璃**：由图形芯片绘制时默认与 Pura 70 相同，由处理器绘制时为最低档（设置 › 液态玻璃）。
 * **启动失败会自动用更稳妥的设置重试**（`ios/guest/host.cc` 中的 `Trial`）：先把液态玻璃降到最低档，再关闭处理器分组。屏幕上会列出崩溃的程序。能正常启动的设置会一直保留，直到应用更新或更改液态玻璃选项。
-* **没有的功能：** 相机、麦克风、视频解码、SIM 卡、电脑版固件、多个容器、在应用里安装 HAP。
+* **手机硬件**通过一条单独的通道交给 HarmonyOS 的驱动（`protocol/phone.h`）：`drivers/` 里的驱动像在 Android 上一样与 `ios/guest/phone.cc` 通信，再由它向应用请求：`Phone.swift`（振动、运动传感器、亮度、麦克风）、`Lens.swift`（相机）、`Decoder.swift`（视频）。图像不走这条通道，而是放在双方都能访问的内存里。已用 `ios/test/phone.cc` 和模拟的手机（`ios/engine/linux/phone.h`）测试，还没有在手机上测试。
+* **安装 HAP**：`ios/App/Signer.swift` 用手机上生成的密钥签名，`ios/guest/prepare.cc` 在启动时把它加入 HarmonyOS 信任的发布者，再由 HarmonyOS 自己的 `bm` 安装。
+* **驱动**：本仓库的驱动放在虚拟机的初始文件系统里（`ios/guest/files.sh`），覆盖 0.2.2 版自带的驱动。如果用它们进不了桌面，会改用旧版驱动。
+* **没有的功能：** SIM 卡、电脑版固件，以及 [README](../README.zh.md#没有的功能) 中列出并说明原因的功能。
 * 只支持 Pura 70 Pro+ 的固件，约占 8 GB；应用要求 9.5 GB 可用空间，其中包括 HarmonyOS 的数据。
 * **已知问题：** 部分图标会显示为深色方块，例如设置向导按钮两侧的图标。
 

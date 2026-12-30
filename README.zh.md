@@ -7,7 +7,7 @@
 
 iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro+ 的系统）。iOS 没有 Linux 内核，也不允许应用启动其他程序，所以应用自带一个精简的 Linux 虚拟机，在里面运行 HarmonyOS。
 
-> **早期版本。** 目前只在一台手机上进入过 HarmonyOS 桌面：iPhone 18 Pro，iOS 27.3，LiveContainer-Ultimate，启用 JIT。打开应用时仍会卡顿，其他机型还没有试过。
+> **早期版本。** 目前只在一台手机上进入过 HarmonyOS 桌面：iPhone 18 Pro，iOS 27.3，LiveContainer-Ultimate，启用 JIT。打开应用时仍会卡顿，其他机型还没有试过。下面标有“新”的功能只在模拟环境里逐项检查过，还没有在手机上和 HarmonyOS 一起验证。
 
 ## 功能
 
@@ -16,13 +16,32 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 - **自动获取固件。** 由应用从 HUAWEI 的服务器下载并处理，本仓库不包含任何固件。
 - **一键启用 JIT**，通过 StikDebug 或 LiveContainer-Ultimate 内置的 StikDebug。
 - **触摸、屏幕键盘、电源键和音量键、日志。**
+- **使用手机硬件（新）**：相机和手电筒、麦克风、振动、运动传感器、共用亮度、旋转屏幕，以及用视频芯片解码视频（H.264、H.265）。
+- **安装 `.hap`、`.hsp` 和 `.app` 文件（新）**，没有签名的会在手机上签名。
+- **导入和导出文件、终端、多个 HarmonyOS 并存、信任的发布者、帧率和内存显示（新）。**
 
-## 尚未支持
+## 没有的功能
 
-- 相机、麦克风、视频解码、SIM 卡、蓝牙
-- 在应用里安装 `.hap`、多个容器、桌面版 HarmonyOS
+与 Android 上的原版 Droidmony 相比。
+
+**iOS 不允许，所以不会做：**
+
+| 功能 | 原因 |
+|---|---|
+| 不用虚拟机直接运行 | iOS 没有 Linux 内核，不允许应用启动其他程序，也不向应用开放处理器的虚拟化功能 |
+| 原版的 Adreno 和 Mali 显卡驱动 | iPhone 用的是 Apple 的图形芯片，这里改走 Metal |
+| SIM 卡：运营商、信号、号码、电话、短信、真实 IMEI | iOS 不向应用提供这些信息 |
+| Wi-Fi 网络的名称、列表和切换 | iOS 不向应用提供网络列表；HarmonyOS 里始终显示一个已连接的网络，实际使用手机的网络 |
+| 在 HarmonyOS 里使用手机的蓝牙和 NFC | 应用无法直接访问这些芯片 |
+| 光线和距离传感器，在 HarmonyOS 里使用指纹和面容 | iOS 不向应用开放 |
+| 在后台继续运行 | 应用不在前台时会被 iOS 暂停 |
+| 针对 Android 结束子进程的设置、Shizuku | 只有 Android 才有 |
+
+**可以做，但还没有做：**
+
+- MateBook Pro 的电脑版固件：目前没有条件测试
+- 关闭应用后继续下载固件：断网后会自动接着下载，但关闭应用后要重新开始
 - 不启用 JIT 时可以启动，但慢到无法使用
-- 声音和关机功能已经写好，但还没有在手机上验证
 
 ## 使用教程
 
@@ -71,6 +90,21 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 | 关闭 HarmonyOS | 菜单 › 关机 |
 | 再次启动 | 关闭 iDroidmony，重新打开并启用 JIT |
 
+### 应用、文件和其他功能
+
+HarmonyOS 运行时在菜单里（三指从顶部下滑），未启动时在首页。
+
+| 想做什么 | 怎么做 |
+|---|---|
+| 安装应用 | 菜单 › 安装应用，选择 `.hap`、`.hsp` 或 `.app` 文件。如果 HarmonyOS 拒绝已签名的安装包，点“重新签名后再试” |
+| 导入或导出文件 | 菜单 › 文件；文件位于 HarmonyOS 文件管理的“下载”中 |
+| 以 root 身份运行命令 | 菜单 › 终端 |
+| 再建一个有独立应用和数据的 HarmonyOS | 首页 › 多个HarmonyOS |
+| 接受其他发布者的应用 | 首页 › 信任的发布者；请只添加你信任的证书 |
+| 关闭相机、旋转、共用亮度或视频芯片解码 | 设置 › 手机硬件 |
+
+HarmonyOS 第一次使用相机和麦克风时，iOS 会询问是否允许。HarmonyOS 自带的相机和视频播放器只在首次启动时安装：从旧版本更新后想要它们，需要新建一个 HarmonyOS，或清除数据。
+
 ### 建议的设置
 
 | 设置 | 建议 |
@@ -94,6 +128,7 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 | 提示缺少 `LiveProcess.appex` | 重新安装 LiveContainer-Ultimate，并选择保留扩展 |
 | 一直很慢 | 确认 JIT 已启用，并且没有打开“不使用JIT” |
 | 上次运行意外结束 | 可能是内存不足：关闭其他应用，在首页“更多内存”里按步骤提高上限，或在设置里减少内存 |
+| 更新后 HarmonyOS 进不了桌面 | 应用会自动改用旧版驱动重试；仍不行时，打开“设置 › 使用旧版驱动” |
 | 打开应用时卡顿 | 已知问题，正在改进 |
 
 更新时直接覆盖安装。**不要先删除 iDroidmony**，否则固件和 HarmonyOS 里的数据会一起删除。

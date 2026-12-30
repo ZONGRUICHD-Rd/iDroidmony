@@ -30,17 +30,17 @@ final class NetSource: Source {
     init(_ a: String) throws { url = try NetSource.clean(a); let c = URLSessionConfiguration.ephemeral; c.httpMaximumConnectionsPerHost = NetSource.lines; c.timeoutIntervalForRequest = 25; c.urlCache = nil; c.waitsForConnectivity = true; c.timeoutIntervalForResource = 7 * 86400; session = URLSession(configuration: c)
         _ = try read(0, 4) }
     func cancel() { lock.lock(); over = true; lock.broadcast(); lock.unlock(); session.invalidateAndCancel() }
-    /// Fetches [at, at+count), again and again for two minutes if it has to.
-    private func fetch(_ at: Int64, _ count: Int, _ since: Date = Date(), _ done: @escaping (Result<Data, Error>) -> Void) {
+    /// Fetches [at, at+count), again and again for fifteen minutes if it has to. The time in which iOS lets the app sleep does not count: the download goes on where it was.
+    private func fetch(_ at: Int64, _ count: Int, _ left: Double = 900, _ done: @escaping (Result<Data, Error>) -> Void) {
         var q = URLRequest(url: url); q.setValue("bytes=\(at)-\(at + Int64(count) - 1)", forHTTPHeaderField: "Range")
-        lock.lock(); let stop = over; lock.unlock(); if stop { done(.failure(CancellationError())); return }
+        lock.lock(); let stop = over; lock.unlock(); if stop { done(.failure(CancellationError())); return }; let began = Date()
         session.dataTask(with: q) { [self] d, r, e in let h = r as? HTTPURLResponse
             if let d, let h, h.statusCode == 206, d.count == count { if size == 0, let c = h.value(forHTTPHeaderField: "Content-Range"), let n = Int64(c.split(separator: "/").last ?? "") { size = n }; done(.success(d)); return }
             if let h, [403, 404, 410].contains(h.statusCode) { done(.failure(Trouble(t("HUAWEI's server no longer has this package (\(h.statusCode)).", "HUAWEI的服务器上已经没有这个固件包（\(h.statusCode)）。")))); return }
             if let h, h.statusCode == 200 { done(.failure(Trouble(t("The server does not give parts of files.", "服务器不支持分段下载。")))); return }
             lock.lock(); let stop = over; lock.unlock()
-            if stop || Date().timeIntervalSince(since) > 120 { done(.failure(stop ? CancellationError() : (e ?? Trouble(t("The connection was lost.", "网络连接中断。"))))); return }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { self.fetch(at, count, since, done) }
+            let left = left - 1.5 - min(30, Date().timeIntervalSince(began)); if stop || left < 0 { done(.failure(stop ? CancellationError() : (e ?? Trouble(t("The connection was lost.", "网络连接中断。"))))); return }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { self.fetch(at, count, left, done) }
         }.resume()
     }
     func read(_ at: Int64, _ count: Int) throws -> Data { let s = DispatchSemaphore(value: 0); var r: Result<Data, Error>!; fetch(at, count) { r = $0; s.signal() }; s.wait(); return try r.get() }

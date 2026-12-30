@@ -21,7 +21,7 @@ typedef struct {
     uint32_t width, height;
     void *ram; // memory for the machine that the program has got already, or NULL
     void *jit_rx, *jit_rw; size_t jit; // executable memory, a debugger's present, and where it is written; NULL: the engine asks the system
-    const char *ports[2]; // sockets of the serial ports "ctl" and "snd"
+    const char *ports[3]; // sockets of the serial ports "ctl", "snd" and "dev"
     const char *serial; // a file for the kernel's messages
     DmPicture picture; void *me;
     DmLayers layers; // if the program puts the pictures together itself, or NULL: then the machine does it, with its processors
@@ -38,6 +38,8 @@ void dm_stop(void);
 void dm_hold(int on);
 /// The program shows this frame now and has done with those before it: HarmonyOS may draw in their pictures again. kept 0: with this one, too
 void dm_shown(uint64_t frame, int kept);
+/// Memory that a program in the machine and the app both see: the resource of this number, or NULL. It stays from then on.
+void *dm_shared(uint32_t id, size_t *size);
 #ifdef __APPLE__
 const char *dm_jit(size_t bytes, void **rx, void **rw);
 void *dm_apart(size_t bytes);

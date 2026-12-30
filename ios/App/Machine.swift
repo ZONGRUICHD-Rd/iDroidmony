@@ -23,6 +23,9 @@ struct Settings {
     static var graphics: Int { number("graphics", 1) } // 0: the processors draw, 1 MoltenVK, 2 KosmicKrisp
     static var noJit: Bool { d.bool(forKey: "noJit") }
     static var keepAll: Bool { d.bool(forKey: "allApps") }
+    /// Which of several HarmonyOS on the same firmware: each has its own data disk (Boxes).
+    static var box: Int { number("box", 0) }
+    static var turns: Bool { number("turns", 1) != 0 } // HarmonyOS hears how the phone is held
     static var slow: Int { number("slow", 0) } // how many times slower time runs in the machine, 0: by how fast it is
     static func text(_ k: String) -> String { (d.string(forKey: k) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
 }
@@ -32,7 +35,7 @@ enum Files {
     static let home: URL = { var u = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("HarmonyOS"); try? fm.createDirectory(at: u, withIntermediateDirectories: true); var v = URLResourceValues(); v.isExcludedFromBackup = true; try? u.setResourceValues(v); return u }()
     static let logs: URL = { let u = fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs"); try? fm.createDirectory(at: u, withIntermediateDirectories: true); return u }()
     static func image(_ n: String) -> URL { home.appendingPathComponent(n + ".img") }
-    static var data: URL { image("data") }; static var about: URL { home.appendingPathComponent("firmware.txt") }; static var flag: URL { home.appendingPathComponent("running") }
+    static var data: URL { data(Settings.box) }; static func data(_ box: Int) -> URL { image(box == 0 ? "data" : "data-\(box)") }; static var about: URL { home.appendingPathComponent("firmware.txt") }; static var flag: URL { home.appendingPathComponent("running") }
     static func has(_ u: URL) -> Bool { fm.fileExists(atPath: u.path) }
     static var installed: Bool { has(about) && Firmware.needed.allSatisfy { has(image($0)) } }
     static var free: Int64 { (try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0 }
@@ -57,7 +60,7 @@ final class Machine: ObservableObject {
     @Published var again = "" // why HarmonyOS is started once more
     private var chipping = false
     private var coming: (name: String, kind: String, size: Int, all: Data)?
-    private(set) var width = 720, height = 1560; let screen = Screen(); private var ctl: Wire?, sound: Sound?, waiting: [String: (String) -> Void] = [:], n = 0; private let lock = NSLock()
+    private(set) var width = 720, height = 1560; let screen = Screen(); private var ctl: Wire?, sound: Sound?; private(set) var phone: Phone?; private var share: ((UInt32, UnsafeMutablePointer<Int>) -> UnsafeMutableRawPointer?)?, turned = -1, waiting: [String: (String) -> Void] = [:], n = 0; private let lock = NSLock()
     private(set) var note = ""
 
     func start(_ size: CGSize) {
@@ -86,13 +89,15 @@ final class Machine: ObservableObject {
         func disk(_ n: String, _ u: URL, _ ro: Bool) { a += ["-drive", "if=none,id=\(n),format=raw,file.locking=off,file=\(q(u.path))" + (ro ? ",readonly=on" : ",cache=writeback,discard=unmap"), "-device", "virtio-blk-pci,drive=\(n),serial=\(n)"] }
         for p in Firmware.wanted where Files.has(Files.image(p)) { disk(p, Files.image(p), true) }; disk("guest", Files.resource("guest.erofs"), true); disk("data", Files.data, false)
         a += ["-device", "virtio-gpu-pci,xres=\(width),yres=\(height)", "-netdev", "user,id=net", "-device", "virtio-net-pci,netdev=net,romfile=", "-device", "virtio-rng-pci", "-device", "virtio-serial-pci"]
-        for p in ["ctl", "snd"] { a += ["-chardev", "socket,id=\(p),path=\(p),server=on,wait=off", "-device", "virtserialport,chardev=\(p),name=moe.n4tsu.droidmony.\(p)"] }
+        for p in ["ctl", "snd", "dev"] { a += ["-chardev", "socket,id=\(p),path=\(p),server=on,wait=off", "-device", "virtserialport,chardev=\(p),name=moe.n4tsu.droidmony.\(p)"] }
         try Engine.run(kind, a, folder: run) { Files.remove(Files.flag); Files.remove(run); self.set(.ended) }
         try join(); try screen.connect(Wire("v"))
     }
-    private func join() throws { let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); tellTime(); Thread.detachNewThread { self.listen(c) } }
+    private func join() throws { let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); let p = Phone(try Wire("dev"), trust: Install.trust, shared: share); p.light.say = { [weak self] v in self?.say("L \(v)") }; phone = p; tellTime(); Thread.detachNewThread { self.listen(c) }; if Settings.turns { DispatchQueue.main.async { UIDevice.current.beginGeneratingDeviceOrientationNotifications(); NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.turn() }; self.turn() } } }
+    /// Quarters as Android counts them. The app itself stays upright: HarmonyOS turns its own pages.
+    private func turn() { let q: Int; switch UIDevice.current.orientation { case .portrait: q = 0; case .landscapeLeft: q = 1; case .landscapeRight: q = 3; case .portraitUpsideDown: guard UIDevice.current.userInterfaceIdiom == .pad else { return }; q = 2; default: return }; if q != turned { turned = q; say("V \(q)") } }
     /// The machine stands still while the app is in the background.
-    private var hold: (@convention(c) (Int32) -> Void)?; func rest(_ on: Bool) { if on { screen.rest(true) }; hold?(on ? 1 : 0); if !on { screen.rest(false) } }
+    private var hold: (@convention(c) (Int32) -> Void)?; func rest(_ on: Bool) { if on { screen.rest(true) }; phone?.rest(on); hold?(on ? 1 : 0); if !on { screen.rest(false) } }
     /// With JIT: Droidmony's own engine.
     private func fast(_ run: URL) throws {
         let e = try Engine.Own(), has = Int(ProcessInfo.processInfo.physicalMemory >> 20), jit = (has > 11000 ? 512 : 256) << 20 /* when it is full everything is translated anew, with all processors standing still */; func own(_ s: String) -> UnsafePointer<CChar> { UnsafePointer(strdup(s)!) }
@@ -100,18 +105,18 @@ final class Machine: ObservableObject {
         var c = DmConfig(); if let no = e.jit(jit, &c.jit_rx, &c.jit_rw) { let s = String(cString: no), alone = s.contains("no debugger") || s.contains("nobody"); throw Trouble((alone ? t("The debugger has not answered. In LiveContainer choose this app's script for JIT anew (jit.js), close the app and start it again.", "调试器没有回应。请在LiveContainer的应用设置里重新选择JIT脚本（jit.js），完全关闭应用后再启动。") : t("The memory for JIT did not get ready. Please report the line below.", "JIT内存没有准备好。请把下面这行反馈给我们。")) + "\n" + s) }; c.jit = jit
         // the machine's memory does not count for the app's limit if iOS allows it; the phone has to have it all the same
         var mb = Settings.memory > 0 ? Settings.memory : has > 11000 ? 5120 : has > 7000 ? 4096 : 3072; c.ram = e.apart(mb << 20); if c.ram == nil { mb = min(mb, max(2048, (Int(os_proc_available_memory() >> 20) - 900) / 256 * 256)) }
-        let n = min(4, Settings.cores); c.cpus = Int32(n); c.memory = Int32(mb); c.width = UInt32(width); c.height = UInt32(height); c.kernel = own(Files.resource("kernel").path); c.initrd = own(Files.resource("initrd").path); c.words = own(words()); let d = Engine.drivers; if !d.isEmpty { setenv("MVK_CONFIG_LOG_LEVEL", "1", 1); setenv("MVK_CONFIG_RESUME_LOST_DEVICE", "1", 1); c.apart = c.ram != nil && Memory.metal(e.apart(1 << 20), 1 << 20) ? 1 : 0; c.vulkan = own(d.joined(separator: "\n")) }; c.serial = own(Files.logs.appendingPathComponent("machine.log").path); c.ports = (own("ctl"), own("snd")); note = "JIT · \(n) × CPU · \(mb) MB · \(Engine.drivers.isEmpty ? "CPU" : "GPU")"; print(note, c.ram == nil ? "counted" : "not counted", c.apart != 0 ? "graphics not counted" : "graphics counted", "limit \(Memory.now)", "rights \(Memory.wanted.map { Memory.has($0.name).map { $0 ? 1 : 0 } ?? -1 })", String(cString: c.words))
+        let n = min(4, Settings.cores); c.cpus = Int32(n); c.memory = Int32(mb); c.width = UInt32(width); c.height = UInt32(height); c.kernel = own(Files.resource("kernel").path); c.initrd = own(Files.resource("initrd").path); c.words = own(words()); let d = Engine.drivers; if !d.isEmpty { setenv("MVK_CONFIG_LOG_LEVEL", "1", 1); setenv("MVK_CONFIG_RESUME_LOST_DEVICE", "1", 1); c.apart = c.ram != nil && Memory.metal(e.apart(1 << 20), 1 << 20) ? 1 : 0; c.vulkan = own(d.joined(separator: "\n")) }; c.serial = own(Files.logs.appendingPathComponent("machine.log").path); c.ports = (own("ctl"), own("snd"), own("dev")); note = "JIT · \(n) × CPU · \(mb) MB · \(Engine.drivers.isEmpty ? "CPU" : "GPU")"; print(note, c.ram == nil ? "counted" : "not counted", c.apart != 0 ? "graphics not counted" : "graphics counted", "limit \(Memory.now)", "rights \(Memory.wanted.map { Memory.has($0.name).map { $0 ? 1 : 0 } ?? -1 })", String(cString: c.words))
         var disks: Int32 = 0; withUnsafeMutableBytes(of: &c.disk) { r in let d = r.bindMemory(to: DmDisk.self); var k = 0; func add(_ n: String, _ u: URL, _ ro: Bool) { d[k] = DmDisk(name: own(n), path: own(u.path), readonly: ro ? 1 : 0); k += 1 }
             for p in Firmware.wanted where Files.has(Files.image(p)) { add(p, Files.image(p), true) }; add("guest", Files.resource("guest.erofs"), true); add("data", Files.data, false); disks = Int32(k) }; c.disks = disks
         c.me = Unmanaged.passUnretained(screen).toOpaque(); c.picture = { me, p, w, h, row in guard let me, let p else { return }; Unmanaged<Screen>.fromOpaque(me).takeUnretainedValue().show(p, Int(w), Int(h), Int(row)) }
         c.layers = { me, n, l, k, w, h in guard let me else { return }; Unmanaged<Screen>.fromOpaque(me).takeUnretainedValue().show(n, UnsafeBufferPointer(start: l, count: Int(k)), Int(w), Int(h)) }; screen.shown = e.shown; screen.stay = 0.9 / Double(max(1, Settings.fps)) // a little less than one: the panel makes whole steps of it
-        hold = e.hold
+        hold = e.hold; share = { e.shared($0, $1) }
         try Engine.run(e, c, folder: run) { r in print("end: \(r)"); Files.remove(run); if r == 2 { self.set(.failed(t("The engine has given up; the logs say more.", "引擎已停止运行，详情见日志。"))) } else { Files.remove(Files.flag); self.set(.ended) } }
         try join()
     }
     private func words() -> String { // %XX for what a word of the kernel's command line cannot hold
         var ok = CharacterSet.alphanumerics; ok.insert(charactersIn: "-_./:+"); func e(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: ok.intersection(CharacterSet(charactersIn: Unicode.Scalar(33)...Unicode.Scalar(126)))) ?? "" }
-        let (l, s) = Machine.battery(); var m = ["w": "\(width)", "h": "\(height)", "hz": "\(Settings.fps)", "dpi": "\(width * 160 / 360)", "zone": TimeZone.current.identifier, "battery": "\(l)", "charging": "\(s)", "apps": Settings.keepAll ? "all" : "few", "slow": "\(Settings.slow)", "anim": Settings.moves ? "" : "0", "glass": "\(Settings.glass)", "film": Films.word]
+        let (l, s) = Machine.battery(); var m = ["w": "\(width)", "h": "\(height)", "hz": "\(Settings.fps)", "dpi": "\(width * 160 / 360)", "zone": TimeZone.current.identifier, "battery": "\(l)", "charging": "\(s)", "apps": Settings.keepAll ? "all" : "few", "slow": "\(Settings.slow)", "anim": Settings.moves ? "" : "0", "glass": "\(Settings.glass)", "film": Films.word, "drivers": UserDefaults.standard.bool(forKey: "oldDrivers") ? "old" : ""]
         for (k, v) in ["device.name": "name", "device.model": "model", "device.serial": "serial"] { m[k] = Settings.text(v) }
         return "console=ttyAMA0 loglevel=6 panic=-1 " + m.filter { !$0.value.isEmpty }.map { "drmy.\($0.key)=\(e($0.value))" }.sorted().joined(separator: " ") }
     /// Android's numbers for the battery's state: 1 charging, 2 discharging, 4 full.
@@ -120,7 +125,7 @@ final class Machine: ObservableObject {
     private func listen(_ c: Wire) { var b = Data(); while let d = c.some(65536) { b.append(d); while let i = b.firstIndex(of: 10) { heard(String(decoding: b[b.startIndex ..< i], as: UTF8.self)); b = Data(b[(i + 1)...]) } } }
     private func heard(_ l: String) { let w = l.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false).map(String.init); switch w[0] {
         case "hello": tellTime(); set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS")))
-        case "state": switch w.count > 1 ? w[1] : "" { case "preparing": set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS"))); case "starting": set(.starting(t("HarmonyOS is starting", "HarmonyOS正在启动"))); case "running": set(.running); case "stopping", "off": set(.stopping); default: break }
+        case "state": switch w.count > 1 ? w[1] : "" { case "preparing": set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS"))); case "starting": set(.starting(t("HarmonyOS is starting", "HarmonyOS正在启动"))); case "running": set(.running); phone?.light.start(); case "stopping", "off": set(.stopping); default: break }
         case "apps": if w.count == 3, let n = Int(w[1]), let all = Int(w[2]), n < all { set(.starting(t("HarmonyOS is starting · \(n) of about \(all) apps installed", "HarmonyOS正在启动 · 已安装\(n)个应用（共约\(all)个）"))) }
         case "chip?": if !chipping { chipping = true; DispatchQueue.global(qos: .userInitiated).async { do { for (n, d) in try Chip.make() { self.say("Q \(n) \(d.base64EncodedString())") }; self.say("Q.") } catch { print("the security chip's certificates: \(error)") }; DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.chipping = false } } }
         case "film": if w.count == 3 { let k = w[2].split(separator: " ").map(String.init); if k.count == 2, ["mp4", "zip"].contains(k[0]), let n = Int(k[1]), n > 0, n < 100 << 20 { coming = (w[1], k[0], n, Data(capacity: n)) } }

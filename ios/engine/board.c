@@ -65,7 +65,7 @@ const char *dm_create(const DmConfig *c) {
     gic = hv_gicv3_create(&m, DM_GICD, DM_GICR); HvGicIts *its = hv_gicv3_its_create(&m, gic, DM_ITS); (void)its; HvPl011 *u = hv_pl011_create(&m, gic, DM_UART, DM_IRQ_UART); u->output = put; rtc = hv_pl031_create(&m, gic, DM_RTC, DM_IRQ_RTC);
     HvPcie *bus = hv_pcie_create(&m, gic, DM_ECAM, 0x100000, DM_MMIO, DM_MMIO_SIZE, DM_IRQ_PCI); hv_pcie_add_high_mmio(bus, DM_HIGH, DM_HIGH_SIZE);
     for (int i = 0; i < c->disks; i++) if (!(blk[nblk++] = dm_blk(&m, bus, &c->disk[i]))) return "a disk of the machine cannot be opened"; if (!(gpu = dm_gpu(&m, bus, c->width, c->height, c->picture, c->layers, c->me, venus))) return "no display";
-    static const char *const names[2] = {"moe.n4tsu.droidmony.ctl", "moe.n4tsu.droidmony.snd"}; if (c->ports[0] && !(con = dm_console(&m, bus, names, c->ports))) return "no connection to the machine"; dm_rng(&m, bus); static const uint8_t mac[6] = {0x52, 0x54, 0, 0x12, 0x34, 0x56}; dm_net_attach(&m, hv_virtio_net_create(&m, bus, mac));
+    static const char *const names[3] = {"moe.n4tsu.droidmony.ctl", "moe.n4tsu.droidmony.snd", "moe.n4tsu.droidmony.dev"}; if (c->ports[0] && !(con = dm_console(&m, bus, names, c->ports))) return "no connection to the machine"; dm_rng(&m, bus); static const uint8_t mac[6] = {0x52, 0x54, 0, 0x12, 0x34, 0x56}; dm_net_attach(&m, hv_virtio_net_create(&m, bus, mac));
     m.tick = tick; for (int i = 0; i < ncpus; i++) { HvCpu *p = &cpus[i]; hv_cpu_reset_index(p, &m, (uint32_t)i); p->mpidr = 0x80000000ull | (uint32_t)i; p->off = i > 0; if (!i) p->pc = image, p->x[0] = tree; } return NULL;
 }
 static void ready(int cpu) { static __thread int done; if (done) return; done = 1; stack_t s = {.ss_sp = malloc(1 << 16), .ss_size = 1 << 16}; sigaltstack(&s, NULL); sigset_t b; sigfillset(&b); sigdelset(&b, SIGSEGV); sigdelset(&b, SIGBUS); sigdelset(&b, SIGILL); sigdelset(&b, SIGTRAP); sigdelset(&b, SIGFPE); sigdelset(&b, SIGABRT); pthread_sigmask(SIG_BLOCK, &b, NULL);
@@ -79,10 +79,17 @@ static void work(void) {
     static HvStats old; static uint64_t at; uint64_t now = mach_absolute_time(); double s = (double)(now - at) / 24e6; /* the counter of all iPhones */ if (at && s < 5) return; HvStats n = m.stats;
     if (at && (n.translations - old.translations > 5000 || n.flush_smc - old.flush_smc > 500 || n.block_flushes != old.block_flushes)) { time_t t = time(NULL); struct tm d; localtime_r(&t, &d); fprintf(stderr, "%02d:%02d:%02d translated %llu blocks in %.1f s, which took the processors %.0f ms, and %.0f ms of waiting for each other; %llu pages of code became invalid; room %zu of %zu MB; begun anew %llu times (full %llu); processors idle %.0f%%\n", d.tm_hour, d.tm_min, d.tm_sec, (unsigned long long)(n.translations - old.translations), s, (double)(n.translate_ticks - old.translate_ticks) / 24e3, (double)(n.tr_wait_ticks - old.tr_wait_ticks) / 24e3, (unsigned long long)(n.flush_smc - old.flush_smc), m.jit.used >> 18, m.jit.capacity >> 18, (unsigned long long)n.block_flushes, (unsigned long long)n.flush_full, 100.0 * (double)(n.wfi_ticks - old.wfi_ticks) / (double)(now - at) / ncpus); }
     old = n; at = now; }
-static void *kicks(void *p) { while (!over) { usleep(2000); hv_machine_kick_all(&m); work(); } return p; }
+/// Makes the processors look up from the code they run: all of them every 2 ms, and one whose timer is due within half a millisecond. Nobody has to be so exact while all of them sleep.
+static void *kicks(void *p) {
+#ifdef __APPLE__
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
+    for (int i = 0; !over; i++) { int busy = 0; for (int k = 0; k < ncpus; k++) busy |= __atomic_load_n(&m.percpu[k].active, __ATOMIC_RELAXED); usleep(busy ? 500 : 2000); if (!busy || i % 4 == 3) { hv_machine_kick_all(&m); work(); continue; }
+        uint64_t now = mach_absolute_time(); for (int k = 0; k < ncpus; k++) { uint64_t due = __atomic_load_n(&cpus[k].timer_due, __ATOMIC_RELAXED); if (due && now >= due && !__atomic_load_n(&cpus[k].exit_req, __ATOMIC_RELAXED)) __atomic_store_n(&cpus[k].exit_req, 1, __ATOMIC_SEQ_CST); } } return p; }
 int dm_run(void) {
     pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 8u << 20); pthread_t t[HV_MAX_CPUS], k; for (int i = 1; i < ncpus; i++) pthread_create(&t[i], &a, other, &cpus[i]); pthread_create(&k, NULL, kicks, NULL); ready(0); int r = hv_run(&cpus[0]), how = cpus[0].halted; over = 1;
     if (!how) fprintf(stderr, "the engine stopped: %d at %llx, level %u\n", r, (unsigned long long)cpus[0].pc, cpus[0].el); for (int i = 0; i < ncpus; i++) if (!cpus[i].halted) cpus[i].halted = 1; hv_machine_kick_all(&m); for (int i = 1; i < ncpus; i++) { hv_cpu_wake(&cpus[i]); pthread_join(t[i], NULL); } pthread_join(k, NULL); for (int i = 0; i < nblk; i++) dm_blk_sync(blk[i]); if (serial) fflush(serial); return !how ? 2 : how == 2;
 }
+void *dm_shared(uint32_t id, size_t *size) { return gpu ? dm_gpu_shared(gpu, id, size) : NULL; }
 void dm_shown(uint64_t frame, int kept) { if (gpu) dm_gpu_shown(gpu, frame, kept); }
 void dm_stop(void) { for (int i = 0; i < ncpus; i++) cpus[i].halted = 3; hv_machine_kick_all(&m); for (int i = 0; i < ncpus; i++) hv_cpu_wake(&cpus[i]); }

@@ -1,3 +1,14 @@
+--- a/core/cpu.h
++++ b/core/cpu.h
+@@ -129,7 +129,7 @@
+     /* TLB slots (table << HV_TLB_BITS | index) filled with user addresses since the
+        last user flush, so a context switch clears those instead of scanning all
+        three tables. More than HV_USER_FILLS means: scan. */
+-#define HV_USER_FILLS 2048
++#define HV_USER_FILLS 8192
+     uint16_t user_fills[HV_USER_FILLS];
+     uint32_t nuser_fills;
+ #define HV_KERNEL_FILLS 4096
 --- a/core/dispatch.c
 +++ b/core/dispatch.c
 @@ -34,7 +34,7 @@
@@ -44,7 +55,20 @@
      }
      b = find(m, h, va, pa, flags, gen); /* another CPU may have just made it: ours is dropped (its space stays used until a flush) */
      if (b) {
-@@ -465,7 +461,10 @@
+@@ -286,7 +282,11 @@
+         return NULL;
+     }
+     if ((p->irq_line && !(cpu->daif & HV_PSTATE_I)) || (p->fiq_line && !(cpu->daif & HV_PSTATE_F))) { if (m->stats_interval) m->stats.fr_fail[2]++; return NULL; }
+-    if (cpu->timer_due && mach_absolute_time() >= cpu->timer_due) { if (m->stats_interval) m->stats.fr_fail[3]++; return NULL; }
++    if (cpu->timer_due && mach_absolute_time() >= cpu->timer_due) {
++        if (m->stats_interval) m->stats.fr_fail[3]++;
++        __atomic_store_n(&cpu->exit_req, 1, __ATOMIC_RELAXED); /* or the dispatcher would look only every 64th time */
++        return NULL;
++    }
+     uint32_t flags = block_flags(cpu);
+     int kernel = flags & HV_BLOCK_EL1;
+     uint64_t va = cpu->pc;
+@@ -465,7 +465,10 @@
      /* A thread on another CPU often has something for this one microseconds later
         (a pipe, a Mach message: macOS is made of these), and waking a sleeping host
         thread takes far longer than that: watch for it a little first. HV_WFI_SPIN: microseconds. */
@@ -56,7 +80,7 @@
      if (spin_us) {
          static int sleep_ok = -1; /* does the host's WFE come back soon by itself? (see wfe()) */
          if (sleep_ok < 0) {
-@@ -474,7 +473,8 @@
+@@ -474,7 +477,8 @@
              __asm__ volatile("wfe" ::: "memory");
              sleep_ok = mach_absolute_time() - t < 24 * 20;
          }
@@ -66,7 +90,7 @@
          for (;;) {
              uint32_t v;
              __asm__ volatile("ldaxr %w0, [%1]" : "=r"(v) : "r"(&p->wake_pending) : "memory"); /* a store to it wakes the WFE */
-@@ -485,10 +485,31 @@
+@@ -485,10 +489,31 @@
          __asm__ volatile("clrex" ::: "memory");
      }
      pthread_mutex_lock(&p->wake_mu);
@@ -99,7 +123,7 @@
      p->wake_pending = 0;
      pthread_mutex_unlock(&p->wake_mu);
      unpark(cpu);
-@@ -758,7 +779,9 @@
+@@ -758,7 +783,9 @@
              return;
          }
          m->slot_xpa[idx] = page_pa | 1;
@@ -110,6 +134,51 @@
          __atomic_store_n(slot, (uint64_t)(uintptr_t)b->code, __ATOMIC_RELEASE);
          uint32_t *site = m->slot_site[idx];
          int64_t off = site ? b->code - site : 0;
+@@ -1061,7 +1088,7 @@
+         prev_pc = cpu->pc;
+         prev_b = b;
+         if (m->stats_interval) m->stats.why[why]++;
+-        m->stats.recent[m->stats.nrecent++ & 15] = cpu->pc | cpu->el;
++        if (m->log || m->gen_checks) m->stats.recent[m->stats.nrecent++ & 15] = cpu->pc | cpu->el;
+         if (why == 5 && m->stats_interval) {
+             int kind = 6;
+             /* A plain walk: fetching could raise an abort in the guest. */
+@@ -1083,7 +1110,7 @@
+         cpu->exit_reason = HV_EXIT_BRANCH;
+         cpu->last_stub = 0;
+         cpu->icount++;
+-        m->stats.blocks++;
++        if (m->stats_interval) m->stats.blocks++;
+         if (m->stats_interval && cpu->index == 0 && (m->stats.blocks & 0xffff) == 0) print_stats(cpu, 0);
+         if (m->gen_checks && ((uint64_t)(b->code - m->jit.base) >= m->jit.used || b->jit_gen != __atomic_load_n(&m->jit_gen, __ATOMIC_SEQ_CST)))
+             fprintf(stderr, "hengevm: cpu %u entering %p (rx+%llx, used %llx) for va %llx: block gen %u, now %u, maker %u\n", cpu->index, (void *)b->code, (unsigned long long)(b->code - m->jit.base) * 4, (unsigned long long)m->jit.used * 4, (unsigned long long)b->va, b->jit_gen, m->jit_gen, b->maker);
+--- a/core/exception.c
++++ b/core/exception.c
+@@ -43,10 +43,12 @@
+ }
+ 
+ void hv_take_exception(HvCpu *cpu, int type, uint32_t esr, uint64_t far, int set_far, uint64_t ret) {
+-    if (type == HV_EXC_SYNC) cpu->m->stats.exceptions++;
+-    else cpu->m->stats.interrupts++;
++    if (cpu->m->stats_interval) {
++        if (type == HV_EXC_SYNC) cpu->m->stats.exceptions++;
++        else cpu->m->stats.interrupts++;
++    }
+     uint64_t spsr = hv_pstate_get(cpu);
+-    {
++    if (cpu->m->stats_interval || cpu->m->log) { /* one place for every CPU: it would go to and fro between them */
+         HvStats *st = &cpu->m->stats;
+         uint32_t k = st->nelchg++ & 15;
+         st->elchg[k].from = ret, st->elchg[k].spsr = spsr, st->elchg[k].kind = (uint32_t)type, st->elchg[k].el = cpu->el;
+@@ -111,7 +113,7 @@
+ }
+ 
+ void hv_eret(HvCpu *cpu) {
+-    if (cpu->m) {
++    if (cpu->m && (cpu->m->stats_interval || cpu->m->log)) {
+         HvStats *st = &cpu->m->stats;
+         uint32_t k = st->nelchg++ & 15;
+         st->elchg[k].from = cpu->pc, st->elchg[k].to = cpu->elr_el1, st->elchg[k].spsr = cpu->spsr_el1;
 --- a/core/machine.c
 +++ b/core/machine.c
 @@ -68,15 +68,16 @@
@@ -200,6 +269,24 @@
      uint64_t words_inline, words_ool, words_pool; /* translated code size by part */
      uint64_t refills;
      uint64_t ijc_light;       /* branch-cache misses resolved without the dispatcher (hv_ijc_resolve) */         /* TLB misses filled by the light path (hv_tlb_refill) */
+@@ -123,7 +125,7 @@
+    tagged by ASID keeps them. Any TLBI that could touch the address space
+    (here or from another CPU) bumps gen; a stash whose gen moved is dropped. */
+ #define HV_STASHES 8
+-#define HV_STASH_CAP 1024
++#define HV_STASH_CAP 8192 /* no more than HV_USER_FILLS; apps on HarmonyOS touch thousands of pages between two switches */
+ typedef struct HvTlbStash {
+     uint64_t ttbr0;      /* the address space (0: empty); read by other CPUs */
+     uint32_t gen;        /* bumped by TLBIs (atomic) */
+@@ -134,7 +136,7 @@
+     HvTlbEntry *ent;
+ } HvTlbStash;
+ 
+-typedef struct HvPerCpu {
++typedef struct __attribute__((aligned(128))) HvPerCpu { /* no cache line belongs to two CPUs */
+     /* Interrupt lines into this CPU, driven by the GIC. First and together:
+        translated code reads both with one load (HvCpu.lines_ptr). */
+     int irq_line, fiq_line;
 @@ -189,6 +191,9 @@
      uint64_t large_2m_bloom[64];
      uint64_t large_big_bloom[8];
@@ -226,15 +313,16 @@
      HvCpu *cpus[HV_MAX_CPUS]; /* every CPU, so device and invalidation code can ask them to leave */
 --- a/core/mmu.c
 +++ b/core/mmu.c
-@@ -5,6 +5,7 @@
+@@ -5,6 +5,8 @@
  
  #include "exception.h"
  #include "machine.h"
 +#include "plain.h"
++#include "translate.h"
  
  /* VMSAv8-64 stage 1 translation for the EL1&0 regime, 4 KB, 16 KB and 64 KB
     granules, 48-bit VA and PA. There is no stage 2: HengeVM is the hypervisor. */
-@@ -114,6 +115,7 @@
+@@ -114,6 +116,7 @@
              out->fsc = HV_FSC_ACCESS(level);
              return;
          }
@@ -242,7 +330,7 @@
          int ap = (desc >> 6) & 3;
          int uxn = ((desc >> 54) & 1) | uxn_table;
          int pxn = ((desc >> 53) & 1) | pxn_table;
-@@ -175,6 +177,12 @@
+@@ -175,6 +178,12 @@
      return (int)((src >> 48) & mask);
  }
  
@@ -255,7 +343,7 @@
  /* Active user address space key: (ASID << 48) | (TTBR0 & OA_MASK), regardless of
     whether TCR.A1 places the ASID in TTBR0 or TTBR1. ASID 0 (including Windows 11's
     intermediate KiSwapProcess transition) returns 0 so transient tables never stash
-@@ -219,6 +227,7 @@
+@@ -219,6 +228,7 @@
      for (; m->ucode[i]; i = (i + 1) & ((1u << HV_UCODE_BITS) - 1))
          if (m->ucode[i] == key) return;
      if (m->ucode_count >= (1u << HV_UCODE_BITS) / 2) { /* half full: start the user half over */
@@ -263,7 +351,7 @@
          hv_ijc_reset(cpu, 0);
          hv_ijc_switch(cpu);
          cid = (uint32_t)(cpu->ijc_salt[0] >> 48);
-@@ -321,7 +330,7 @@
+@@ -321,7 +331,7 @@
      }
      memset(cpu->asid_cid, 0, sizeof cpu->asid_cid);
      cpu->asid0_used = 0;
@@ -272,7 +360,55 @@
      hv_ijc_switch(cpu);
  }
  
-@@ -1168,3 +1177,8 @@
+@@ -825,7 +835,7 @@
+         }
+     }
+     HvWalk w;
+-    cpu->m->stats.fetch_walks++;
++    if (cpu->m->stats_interval) cpu->m->stats.fetch_walks++; /* what every CPU writes to all the time goes to and fro between them */
+     walk_begin(cpu);
+     hv_mmu_walk(cpu, va, HV_ACC_EXEC, cpu->el, &w);
+     if (!w.fsc) tlb_fill(cpu, va, cpu->el, &w);
+@@ -1102,11 +1112,11 @@
+         return;
+     }
+     walk_begin(cpu);
+-    m->stats.tlb_flushes++;
++    if (m->stats_interval) m->stats.tlb_flushes++;
+     uint32_t n = cpu->nuser_fills;
+     cpu->nuser_fills = 0;
+     HvTlbStash *s = NULL;
+-    if (old && n > 0 && n <= HV_STASH_CAP) {
++    if (old && n > 0) { /* more than fit: as many as do */
+         for (int i = 0; i < HV_STASHES && !s; i++)
+             if (p->stash[i].ttbr0 == old) s = &p->stash[i];
+         for (int i = 0; i < HV_STASHES && !s; i++)
+@@ -1127,7 +1137,7 @@
+             uint16_t code = cpu->user_fills[i];
+             HvTlbEntry *e = &cpu->tlb[0] + code;
+             if (!user_entry(e)) continue; /* the slot may hold a kernel page by now */
+-            if (s) {
++            if (s && k < HV_STASH_CAP) {
+                 s->slot[k] = code;
+                 s->ent[k++] = *e;
+             }
+@@ -1136,7 +1146,14 @@
+     } else {
+         for (uint32_t i = 0; i < HV_TLB_SIZE; i++)
+             for (int t = 0; t < 3; t++)
+-                if (user_entry(hv_tlb_ent(cpu, i, t))) memset(hv_tlb_ent(cpu, i, t), 0x80, sizeof(HvTlbEntry));
++                if (user_entry(hv_tlb_ent(cpu, i, t))) {
++                    HvTlbEntry *e = hv_tlb_ent(cpu, i, t);
++                    if (s && k < HV_STASH_CAP) {
++                        s->slot[k] = (uint16_t)hv_tlb_code(i, t);
++                        s->ent[k++] = *e;
++                    }
++                    memset(e, 0x80, sizeof *e);
++                }
+     }
+     if (s) {
+         if (k) s->n = k;
+@@ -1168,3 +1185,67 @@
      }
      walk_end(cpu);
  }
@@ -280,6 +416,65 @@
 +void hv_ret_clear(HvCpu *cpu) {
 +    memset(cpu->ret_tab, 0, sizeof cpu->ret_tab);
 +    cpu->ret_salt[0] = cpu->ret_salt[1] = 1ull << 48;
++}
++
++/* An SVC at EL0, or an ERET, with the vector registers left where they are: what hv_take_exception, hv_eret and
++   the dispatcher's fast_resume do together when nothing else is to be done first and the next block is in this
++   CPU's indirect-branch cache. Returns that block; or NULL, and then nothing has changed and hv_helper does it. */
++void *hv_sys_light(HvCpu *cpu, const HvHelperInfo *info) {
++    HvMachine *m = cpu->m;
++    HvPerCpu *p = cpu->pc_state;
++    uint32_t insn = info->insn, el, spsel;
++    int svc = (info->op & 0xff) == HV_OP_EXCEPTION;
++    if (svc && ((insn & 0xffe0001f) != 0xd4000001 || cpu->el)) return NULL;
++    if (!p || !m->chain || m->stats_interval || m->trace || m->log || cpu->halted || cpu->off ||
++        __atomic_load_n(&cpu->exit_req, __ATOMIC_RELAXED) || __atomic_load_n(&m->flush_pending, __ATOMIC_RELAXED) || __atomic_load_n(&m->stw_active, __ATOMIC_RELAXED))
++        return NULL; /* a timer that is due sets exit_req */
++    const uint64_t kept = 1ull << 22 | 1ull << 23 | 1ull << 12 | 1ull << 24 | 1ull << 25; /* PSTATE_EXTRA_MASK in exception.c */
++    uint64_t pc, extra, daif, spsr = 0;
++    if (svc) {
++        spsr = (cpu->nzcv & 0xf0000000) | (cpu->daif & HV_PSTATE_DAIF) | (cpu->pstate_extra & kept);
++        el = spsel = 1;
++        daif = HV_PSTATE_DAIF;
++        extra = cpu->pstate_extra & ~(1ull << 12);
++        if (!((cpu->sctlr_el1 >> 23) & 1)) extra |= HV_PSTATE_PAN;
++        if ((cpu->sctlr_el1 >> 44) & 1) extra |= 1ull << 12;
++        pc = (cpu->vbar_el1 & ~0x7ffull) + 0x400 + (uint64_t)HV_EXC_SYNC * 0x80;
++    } else {
++        uint32_t mode = cpu->spsr_el1 & 0x1f;
++        el = mode >> 2 & 3;
++        if ((mode & 0x10) || el > 1) return NULL;
++        spsel = el ? mode & 1 : 0;
++        daif = cpu->spsr_el1 & HV_PSTATE_DAIF;
++        extra = cpu->spsr_el1 & kept;
++        pc = cpu->elr_el1;
++        if ((p->irq_line && !(daif & HV_PSTATE_I)) || (p->fiq_line && !(daif & HV_PSTATE_F))) return NULL;
++    }
++    uint32_t fpen = (cpu->cpacr_el1 >> 20) & 3;
++    uint32_t flags = (el ? HV_BLOCK_EL1 | (spsel ? HV_BLOCK_SPX : 0) | (extra & HV_PSTATE_PAN ? HV_BLOCK_PAN : 0) : 0) | /* block_flags in dispatch.c */
++                     (fpen == 0 || fpen == 2 || (fpen == 1 && !el) ? HV_BLOCK_FPOFF : 0);
++    int kernel = el != 0;
++    if ((int)((pc >> 55) & 1) != kernel || (pc & 3) || pc == m->stop_pc || pc == m->stop_pc2) return NULL;
++    uint64_t tag = pc ^ cpu->ijc_salt[kernel];
++    uint64_t *ent = p->ijc + (size_t)(flags & (HV_IJC_TABLES - 1)) * (HV_IJC_TABLE_BYTES / 8) + (size_t)hv_ijc_index(tag) * 2;
++    void *code = ent[0] == tag ? (void *)(uintptr_t)ent[1] : ent[2] == tag ? (void *)(uintptr_t)ent[3] : NULL;
++    if (!code) return NULL;
++    if (svc) {
++        cpu->spsr_el1 = spsr;
++        cpu->elr_el1 = info->pc + 4;
++        cpu->esr_el1 = (uint32_t)HV_EC_SVC64 << 26 | 1u << 25 | ((insn >> 5) & 0xffff);
++    } else cpu->nzcv = cpu->spsr_el1 & 0xf0000000;
++    cpu->daif = daif;
++    cpu->pstate_extra = extra;
++    if (cpu->el == 0 || cpu->spsel == 0) cpu->sp_el0 = cpu->sp; /* hv_sp_switch */
++    else cpu->sp_el1 = cpu->sp;
++    cpu->el = el;
++    cpu->spsel = spsel;
++    cpu->sp = spsel ? cpu->sp_el1 : cpu->sp_el0;
++    cpu->excl_addr = ~0ull;
++    cpu->pc = pc;
++    cpu->exit_reason = HV_EXIT_BRANCH;
++    return code;
 +}
 --- a/core/mmu.h
 +++ b/core/mmu.h
@@ -384,6 +579,70 @@
      if (type < 0) type = *(volatile uint8_t *)(uintptr_t)COMMPAGE_TIMEBASE_TYPE;
      if (type == 0) return 0; /* the kernel's own path: leave it to the helper */
      int rt = insn & 0x1f;
+--- a/devices/gicv3.c
++++ b/devices/gicv3.c
+@@ -105,8 +105,9 @@
+     return best;
+ }
+ 
+-static void hv_gicv3_update_body(HvGic *g) {
+-    for (int c = 0; c < ncpus(g); c++) {
++/* Only what CPU c sees has changed: the others' lines stay as they are. */
++static void update_one(HvGic *g, int c) {
++    {
+         int grp = 1;
+         int i = hppi_ex(g, c, 1, NULL, &grp);
+         HvPerCpu *p = &g->m->percpu[c];
+@@ -118,6 +119,10 @@
+     }
+ }
+ 
++static void hv_gicv3_update_body(HvGic *g) {
++    for (int c = 0; c < ncpus(g); c++) update_one(g, c);
++}
++
+ static void hv_gicv3_set_irq_body(HvGic *g, int intid, int level) {
+     if (intid < 32 || intid >= HV_GIC_NUM_IRQS) return;
+     level = level != 0;
+@@ -134,7 +139,7 @@
+     if (k->level[intid] == level) return; /* the timer re-asserts every tick */
+     if (k->edge[intid] && level) k->latch[intid] = 1;
+     k->level[intid] = (uint8_t)level;
+-    hv_gicv3_update(g);
++    update_one(g, c);
+ }
+ 
+ static void hv_gicv3_pend_body(HvGic *g, int intid) {
+@@ -159,7 +164,7 @@
+     }
+     HvGicCpu *k = &g->cpu[c];
+     if (k->depth < 32) k->stack[k->depth++] = (HvGicActive){(uint16_t)i, prio, (uint8_t)grp};
+-    hv_gicv3_update(g);
++    update_one(g, c); /* active or no longer pending now: only c could have taken it */
+     return (uint64_t)i;
+ }
+ 
+@@ -169,7 +174,8 @@
+     HvGicCpu *k = &g->cpu[c];
+     if (k->depth) k->depth--; /* priority drop: the most recent acknowledge */
+     if (intid < HV_GIC_NUM_IRQS && !(k->icc_ctlr & 2)) F(g, c, active, intid) = 0; /* EOImode 0 also deactivates */
+-    hv_gicv3_update(g);
++    if (intid < 32 || intid >= HV_GIC_LPI_BASE) update_one(g, c);
++    else hv_gicv3_update(g); /* its route may have changed since */
+ }
+ 
+ static uint64_t icc_read_body(HvMachine *m, HvCpu *cpu, uint32_t reg) {
+@@ -205,8 +211,8 @@
+     int c = (int)cpu->index;
+     HvGicCpu *k = &g->cpu[c];
+     switch (reg) {
+-    case R(3, 0, 4, 6, 0): k->pmr = v & 0xff; break;
+-    case R(3, 0, 12, 12, 1): case R(3, 0, 12, 8, 1): end_of_interrupt(g, c, (int)(v & 0xffffff)); break; /* EOIR1/0 */
++    case R(3, 0, 4, 6, 0): k->pmr = v & 0xff; update_one(g, c); return;
++    case R(3, 0, 12, 12, 1): case R(3, 0, 12, 8, 1): end_of_interrupt(g, c, (int)(v & 0xffffff)); return; /* EOIR1/0 */
+     case R(3, 0, 12, 11, 1):                                           /* DIR */
+         if ((v & 0xffffff) < HV_GIC_NUM_IRQS) F(g, c, active, (int)(v & 0xffffff)) = 0;
+         break;
 --- a/devices/virtio.h
 +++ b/devices/virtio.h
 @@ -8,7 +8,7 @@
@@ -391,7 +650,63 @@
     virtqueues, INTx interrupts. Requests are handled synchronously when the
     driver notifies. */
 -#define HV_VIRTQ_MAX 4
-+#define HV_VIRTQ_MAX 8
++#define HV_VIRTQ_MAX 12
  #define HV_VIRTQ_MAX_SIZE 1024
  #define HV_VIRTQ_MAX_SEGS 128
  
+--- a/host/enter.S
++++ b/host/enter.S
+@@ -266,9 +266,52 @@
+     sub x6, x30, x15, lsl #2
+     ldr x30, [x28, #240]
+     ret x6
+-3:  stp x0, x1, [x28]
++3:  // SVC, HVC, ... (5) and ERET (6): a system call and the way back leave the vector registers alone (hv_sys_light)
++    ldrb w15, [x6, #12]
++    sub w15, w15, #5
++    and w15, w15, #0xfe
++    cbz w15, 4f
++5:  stp x0, x1, [x28]
+     mov x0, x6
+     b _hv_helper_entry
++4:  str x30, [x28, #CPU_REFILL_RET]
++    str x6, [x28, #0x130]         // spill[3]: free here, at a block's end
++    stp x0, x1, [x28, #0]
++    stp x2, x3, [x28, #16]
++    stp x4, x5, [x28, #32]
++    stp x8, x9, [x28, #64]
++    stp x10, x11, [x28, #80]
++    stp x12, x13, [x28, #96]
++    str x14, [x28, #112]
++    stp x16, x17, [x28, #128]
++    mrs x15, nzcv
++    str x15, [x28, #CPU_NZCV]
++    mov x15, sp
++    str x15, [x28, #CPU_SP]
++    ldr x15, [x28, #CPU_HOST_SP]
++    mov sp, x15
++    mov x0, x28
++    mov x1, x6
++    bl _hv_sys_light
++    mov x6, x0
++    ldr x0, [x28, #CPU_SP]        // the new state's
++    mov sp, x0
++    ldr x0, [x28, #CPU_NZCV]
++    msr nzcv, x0
++    ldp x0, x1, [x28, #0]
++    ldp x2, x3, [x28, #16]
++    ldp x4, x5, [x28, #32]
++    ldp x8, x9, [x28, #64]
++    ldp x10, x11, [x28, #80]
++    ldp x12, x13, [x28, #96]
++    ldr x14, [x28, #112]
++    ldp x16, x17, [x28, #128]
++    cbz x6, 6f
++    ldr x30, [x28, #240]
++    ret x6
++6:  ldr x30, [x28, #CPU_REFILL_RET]
++    ldr x6, [x28, #0x130]
++    b 5b
+ 
+ // hv_chain_thunk: a chainable exit's slow side. The site did `str x30, [x28, #x30]`
+ // and `blr`; x30 points at {slot address, target VA}. Follows the slot when

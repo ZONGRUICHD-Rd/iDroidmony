@@ -22,6 +22,9 @@
 	<key>UIRequiresFullScreen</key><true/>
 	<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 	<key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string></array>
+	<key>NSCameraUsageDescription</key><string>HarmonyOS' camera app takes its pictures with this camera. 供HarmonyOS中的相机使用。</string>
+	<key>NSMicrophoneUsageDescription</key><string>Apps in HarmonyOS record with this microphone. 供HarmonyOS中的应用录音。</string>
+	<key>NSMotionUsageDescription</key><string>HarmonyOS learns how the phone is held and moved. 让HarmonyOS感知手机的姿态和运动。</string>
 	<key>UIFileSharingEnabled</key><true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key><true/>
 	<key>ITSAppUsesNonExemptEncryption</key><false/>

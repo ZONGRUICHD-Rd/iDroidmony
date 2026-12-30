@@ -7,7 +7,7 @@
 
 iDroidmony starts HUAWEI's own HarmonyOS 7, the one of the Pura 70 Pro+, on an iPhone. iOS has no Linux kernel and lets no app start other programs, so the app brings a small Linux in a virtual machine along and runs HarmonyOS in it.
 
-> **An early version.** It has reached HarmonyOS' desktop on one phone: an iPhone 18 Pro with iOS 27.3, in LiveContainer-Ultimate, with JIT. Opening apps still stutters. No other model has been tried.
+> **An early version.** It has reached HarmonyOS' desktop on one phone: an iPhone 18 Pro with iOS 27.3, in LiveContainer-Ultimate, with JIT. Opening apps still stutters. No other model has been tried. What is marked "new" below has been checked piece by piece in an emulator and a simulator, not yet with HarmonyOS on a phone.
 
 ## What it does
 
@@ -16,13 +16,32 @@ iDroidmony starts HUAWEI's own HarmonyOS 7, the one of the Pura 70 Pro+, on an i
 - **The firmware from HUAWEI's server**, fetched and prepared by the app itself. None of it is in this repository.
 - **JIT with one button**, by StikDebug or the one inside LiveContainer-Ultimate.
 - **Touch, on-screen keyboard, power and volume buttons, logs.**
+- **The phone's own parts (new):** cameras and flashlight, microphone, vibration, motion sensors, shared brightness, turning the screen, and films (H.264, H.265) decoded by the video chip.
+- **Installing `.hap`, `.hsp` and `.app` files (new)**, signed on the phone where nobody has signed them.
+- **Files in and out, a shell, several HarmonyOS side by side, publishers you trust, a gauge for speed and memory (new).**
 
-## Not supported yet
+## What is missing
 
-- Camera, microphone, video decoding, SIM card, Bluetooth
-- Installing `.hap` files from the app, several containers, the desktop's HarmonyOS
+Compared with the original Droidmony for Android.
+
+**iOS does not allow it, so it will not come:**
+
+| What | Why |
+|---|---|
+| Running without a virtual machine | iOS has no Linux kernel, lets no app start programs, and gives apps no access to the processor's means for virtual machines |
+| The original's drivers for Adreno and Mali graphics chips | an iPhone has Apple's; the way through Metal takes their place |
+| SIM card: operator, signal, number, calls, messages, the real IMEI | iOS tells apps none of this |
+| Wi-Fi networks: name, list, choosing one | iOS gives apps no list; HarmonyOS sees one connection that is always there and uses the phone's |
+| Bluetooth and NFC of the phone inside HarmonyOS | apps get no access to the chips themselves |
+| Light and proximity sensors, fingerprint and face for HarmonyOS | iOS keeps them to itself |
+| Running on in the background | iOS halts apps that are not in front |
+| Android's settings against ended child processes, Shizuku | exist on Android only |
+
+**Possible, but not done:**
+
+- The MateBook Pro's desktop firmware: nobody here could try it
+- Going on with the firmware's download after the app was closed: a lost connection is taken up again, a closed app begins anew
 - Use without JIT: the app starts, but is far too slow
-- Sound and switching off are there, but have not been checked on a phone
 
 ## How to use it
 
@@ -71,6 +90,21 @@ If it says that JIT is off, tap "Switch JIT on with StikDebug", which uses the S
 | switch HarmonyOS off | menu › Switch off |
 | start it again | close iDroidmony, open it and switch JIT on again |
 
+### Apps, files and more
+
+These are in the menu while HarmonyOS runs (three fingers down from the top), or on the first screen before it does.
+
+| To | Do this |
+|---|---|
+| install an app | menu › Install apps, then choose `.hap`, `.hsp` or `.app` files. If HarmonyOS refuses a signed one, "Sign it anew and try again" |
+| bring files in or take them out | menu › Files; they lie under Downloads in HarmonyOS' file manager |
+| run commands as root | menu › Shell |
+| have a second HarmonyOS with its own apps and data | first screen › Several HarmonyOS |
+| accept the apps of another publisher | first screen › Trusted publishers; only add certificates you trust |
+| switch camera, turning, shared brightness or the video chip off | Settings › The phone's parts |
+
+iOS asks for the camera and the microphone when HarmonyOS first uses them. HarmonyOS' own Camera app and video player are only installed at a first start: if you come from an older version and want them, make another HarmonyOS, or erase the data.
+
 ### Suggested settings
 
 | Setting | Suggestion |
@@ -94,6 +128,7 @@ Change them before HarmonyOS is started.
 | `LiveProcess.appex` is missing | install LiveContainer-Ultimate again and keep the extensions |
 | It is very slow all the time | check that JIT is on and "Never use JIT" is off |
 | The last run ended unexpectedly | perhaps too little memory: close other apps, raise the limit as "More memory" on the first screen describes, or choose less memory in the settings |
+| HarmonyOS no longer reaches its desktop after an update | it is tried again with the older drivers by itself; otherwise switch Settings › Older drivers on |
 | Opening apps stutters | known, and being worked on |
 
 Install new versions over the old one. **Do not delete iDroidmony first**: the firmware and HarmonyOS' data would go with it.

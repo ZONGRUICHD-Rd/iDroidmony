@@ -16,6 +16,8 @@
 #include <time.h>
 std::atomic<int> slow{1};
 void say(const char*f,...){ char b[900]; va_list a; va_start(a,f); int n=vsnprintf(b,sizeof b-1,f,a); va_end(a); b[n++]='\n'; int k=open("/dev/kmsg",O_WRONLY|O_CLOEXEC); (void)!write(k,b,(size_t)n); close(k); }
+#include "../guest/phone.h"
+void phone_vibrator(int){} void phone_sensors(int){} void phone_camera(int){} bool phone_video(int,DMsg&,int){ return false; } void phone_light(uint32_t){} bool phone_hear(uint32_t,DRing*,uint32_t,uint32_t,uint32_t,uint32_t){ return false; } void phone_deaf(uint32_t){}
 void app_event(const char*,...){} void app_sound(const void*,size_t){}
 static double now(){ timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return (double)t.tv_sec+(double)t.tv_nsec/1e9; }
 static int word(const char*k,int or_){ char b[4096]={}; int f=open("/proc/cmdline",O_RDONLY); (void)!read(f,b,4095); close(f); const char*p=strstr(b,k); return p?atoi(p+strlen(k)):or_; }
@@ -32,7 +34,7 @@ int main(){ mkdir("/proc",0755); mount("p","/proc","proc",0,nullptr); mount("s",
   int al=join(); B full=make(al,W,H,12),x=make(al,W,H,11),r5=make(al,200,300,3),ten=make(al,160,160,34),half=make(al,160,160,39),bar=make(al,W,96,12); bool ok=true; auto go=[&](std::vector<DLayer> l){ ok&=show(s,l); };
   go({at(full,0,0,W,H)}); go({at(x,0,0,W,H),at(bar,0,0,W,96),at(bar,0,H-96,W,96,.5f)}); go({at(r5,40,100,200,300),at(ten,260,100,160,160),at(half,260,300,160,160)});
   { DLayer c=at(full,20,200,300,500); c.crop[0]=50; c.crop[1]=60; c.crop[2]=300; c.crop[3]=500; go({plain(0xff804020,0,0,W,H),c,plain(0x80ff0000,100,300,200,200),plain(0xff00ff00,150,350,50,50,.25f)}); }
-  go({at(x,-60,-80,W,H),at(bar,100,900,W,96)}); go({at(x,0,0,W,H),at(ten,0,0,320,320),at(half,0,400,320,320,.7f)}); go({plain(0xff0000ff,0,0,W,H),at(bar,0,500,W,96,1,2)}); { std::vector<DLayer> l={at(x,0,0,W,H)}; for(int i=0;i<11;i++)l.push_back(at(bar,i*8,i*90,W-i*16,96,1-(float)i*.05f)); go(l); } 
+  go({at(x,-60,-80,W,H),at(bar,100,900,W,96)}); go({at(x,0,0,W,H),at(ten,0,0,320,320),at(half,0,400,320,320,.7f),at(r5,10,740,150,100,1,4),at(r5,170,740,100,150,1,8),at(r5,280,740,150,100,.8f,12)}); go({plain(0xff0000ff,0,0,W,H),at(bar,0,500,W,96,1,2)}); { std::vector<DLayer> l={at(x,0,0,W,H)}; for(int i=0;i<11;i++)l.push_back(at(bar,i*8,i*90,W-i*16,96,1-(float)i*.05f)); go(l); } 
   { DMsg f; memset(&f,0,D_HEAD); f.type=D_FREE; f.seq=ten.ino; send(al,&f,D_HEAD,0); munmap(ten.p,(size_t)ten.row*160+D_META); } go({at(full,0,0,W,H)}); ok&=show(s,{at(ten,0,0,160,160)}); /* one that is gone */ go({at(full,0,0,W,H)});
   double t=now(),e=t+5; int n=0; while(ok&&now()<e){ ok&=show(s,{at(n&1?x:full,0,0,W,H),at(bar,0,0,W,96),at(bar,0,H-96,W,96,.5f)}); n++; } t=now()-t; say("test: %s, %d frames in %.2f s: %.2f ms each",ok?"good":"BAD",n,t,t*1000/n);
   double c=now(); int beats=0; double last=0,worst=0; std::vector<double> v; while(now()<c+3){ pollfd p={s,POLLIN,0}; if(poll(&p,1,500)<=0)break; hear(s,m); if(m.type!=D_VSYNC)continue; double k=now(); if(last)v.push_back((k-(double)m.seq/1e9)*1000); last=k; beats++; } for(double d:v)worst=std::max(worst,d); double sum=0; for(double d:v)sum+=d; say("test: %d beats in 3 s, late by %.2f ms, at worst %.2f ms",beats,sum/(double)v.size(),worst); close(s); reboot(LINUX_REBOOT_CMD_POWER_OFF); }
