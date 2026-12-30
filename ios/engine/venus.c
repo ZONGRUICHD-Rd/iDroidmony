@@ -57,6 +57,9 @@ static void words(enum virgl_log_level_flags level, const char *s, void *me) { (
 static int look(uint32_t rows[5]);
 int dm_venus(void *me, void (*reached)(void *, uint32_t, uint32_t, uint64_t)) { who = me, tell = reached; static const struct vkr_renderer_callbacks c = {.debug_logger = words, .retire_fence = retire}; return vkr_renderer_init(VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB, &c); }
 int dm_venus_driver(const char *path, uint32_t rows[5]) {
+#ifdef __APPLE__
+    dm_warm();
+#endif
     void *l = dlopen(path, RTLD_NOW | RTLD_LOCAL); if (!l) { fprintf(stderr, "graphics: %s\n", dlerror()); return 0; } driver = (PFN_vkGetInstanceProcAddr)dlsym(l, "vk_icdGetInstanceProcAddr"); if (!driver) driver = (PFN_vkGetInstanceProcAddr)dlsym(l, "vkGetInstanceProcAddr"); if (!driver) { fprintf(stderr, "graphics: no driver at %s\n", path); return 0; }
     VkResult (*level)(uint32_t *) = (VkResult(*)(uint32_t *))dlsym(l, "vk_icdNegotiateLoaderICDInterfaceVersion"); uint32_t v = 5; if (level) level(&v); if (look(rows)) return 1; driver = NULL; return 0; }
 static int look(uint32_t rows[5]) {

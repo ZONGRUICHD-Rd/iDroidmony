@@ -40,4 +40,4 @@ SL(Thread,sth,OFF_TH) SL(Node,snode,OFF_NODE) SL(Ref,sref,OFF_REF) SL(Txn,stxn,O
 template<class T> T*anew(){ auto&s=slab_of((T*)0); T*t=s.free; if(t)s.free=*(T**)t; else t=(T*)(ARENA+slab_off<T>())+s.top++; memset((void*)t,0,sizeof(T)); return t; }   // under the lock
 template<class T> void adel(T*t){ auto&s=slab_of((T*)0); *(T**)t=s.free; s.free=t; }
 void arena_attach(); void task_note(); Task*task_find(u32 pid); void ctx_pending(); bool arena_have(); u32 mypid(); extern int arena_fd_();
-bool binder_ioctl(u64 fd,u32 cmd,u64 arg,i64&r); i64 binder_mmap(u64*x,bool&mine); i64 binder_open(int ctx,int fl); void binder_died(u32 pid); void binder_show(); bool arena_look();
+bool binder_ioctl(u64 fd,u32 cmd,u64 arg,i64&r); i64 binder_mmap(u64*x,bool&mine); i64 binder_open(int ctx,int fl); void binder_died(u32 pid); void binder_show(); void binder_wait(u64 at,bool give); bool arena_look();

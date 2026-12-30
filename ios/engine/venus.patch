@@ -9,6 +9,40 @@
 +size_t dm_mem_size(int n);
 +int dm_mem_again(int n);
 +void dm_mem_done(int n);
+--- a/src/venus/venus-protocol/vn_protocol_renderer_cs.h
++++ b/src/venus/venus-protocol/vn_protocol_renderer_cs.h
+@@ -118,6 +118,13 @@
+    return vkr_cs_decoder_alloc_temp_array(d, size, count);
+ }
+ 
++/* see vkr_cs_decoder::keep */
++static inline void
++vn_cs_decoder_keep(struct vn_cs_decoder *dec, bool keep)
++{
++   ((struct vkr_cs_decoder *)dec)->keep = keep;
++}
++
+ static inline void
+ vn_cs_decoder_read(struct vn_cs_decoder *dec, size_t size, void *val, size_t val_size)
+ {
+--- a/src/venus/venus-protocol/vn_protocol_renderer_pipeline.h
++++ b/src/venus/venus-protocol/vn_protocol_renderer_pipeline.h
+@@ -3981,6 +3981,7 @@
+         return;
+     }
+ 
++    vn_cs_decoder_keep(ctx->decoder, !(flags & VK_COMMAND_GENERATE_REPLY_BIT_EXT));
+     vn_decode_vkCreateGraphicsPipelines_args_temp(ctx->decoder, &args);
+     if (!args.device) {
+         vn_cs_decoder_set_fatal(ctx->decoder);
+@@ -4014,6 +4015,7 @@
+         return;
+     }
+ 
++    vn_cs_decoder_keep(ctx->decoder, !(flags & VK_COMMAND_GENERATE_REPLY_BIT_EXT));
+     vn_decode_vkCreateComputePipelines_args_temp(ctx->decoder, &args);
+     if (!args.device) {
+         vn_cs_decoder_set_fatal(ctx->decoder);
 --- a/src/venus/vkr_command_buffer.c
 +++ b/src/venus/vkr_command_buffer.c
 @@ -864,6 +864,7 @@
@@ -136,6 +170,14 @@
     if (!vkr_context_import_resource_internal(ctx, res_id, blob_size, blob.type, res_fd,
                                               NULL)) {
        if (res_fd >= 0)
+@@ -624,6 +627,7 @@
+    }
+    mtx_destroy(&ctx->ring_mutex);
+ 
++   vkr_pipelines_settle(ctx);
+    vkr_context_wait_ring_fini(ctx);
+ 
+    if (ctx->ring_monitor.started)
 --- a/src/venus/vkr_context.h
 +++ b/src/venus/vkr_context.h
 @@ -31,6 +31,9 @@
@@ -148,9 +190,39 @@
     size_t size;
  };
  
+@@ -96,6 +99,10 @@
+    PFN_vkGetInstanceProcAddr get_proc_addr;
+    struct vn_global_proc_table proc_table;
+ 
++   /* vkr_pipeline.c: how many calls for pipelines are not done yet, and what is to be destroyed after them */
++   uint32_t making;
++   struct vkr_later *later;
++
+    struct vkr_queue *sync_queues[64];
+ 
+    struct vkr_instance *instance;
 --- a/src/venus/vkr_cs.h
 +++ b/src/venus/vkr_cs.h
-@@ -317,7 +317,10 @@
+@@ -66,6 +66,7 @@
+ 
+    bool *fatal_error;
+    struct vkr_cs_decoder_temp_pool temp_pool;
++   bool keep; /* what is decoded is used after the command, too: nothing may stay in the command stream */
+ 
+    /* Support vkExecuteCommandStreamsMESA for command buffer recording and indirect
+     * submission. Only a single level nested decoder state is needed. Base level is
+@@ -298,6 +299,10 @@
+    vkr_cs_decoder_peek_internal(dec, size, val, val_size);
+ }
+ 
++/* a pipeline may still be in the making: waits for it. False if it could not be made */
++bool
++vkr_pipeline_ready(struct vkr_object *obj);
++
+ static inline struct vkr_object *
+ vkr_cs_decoder_lookup_object(const struct vkr_cs_decoder *dec,
+                              vkr_object_id id,
+@@ -317,8 +322,16 @@
        if (obj)
           vkr_log("object %" PRIu64 " has type %d, not %d", id, obj->type, type);
        else
@@ -158,8 +230,23 @@
           vkr_log("failed to look up object %" PRIu64 " of type %d", id, type);
 +         vkr_tale(id);
 +      }
++      vkr_cs_decoder_set_fatal(dec);
++   } else if (type == VK_OBJECT_TYPE_PIPELINE && unlikely(!vkr_pipeline_ready(obj))) {
++      vkr_log("pipeline %" PRIu64 " could not be made", id);
++      vkr_tale(id);
        vkr_cs_decoder_set_fatal(dec);
++      obj = NULL;
     }
+ 
+    return obj;
+@@ -374,6 +387,8 @@
+ static inline void *
+ vkr_cs_decoder_get_blob_storage(struct vkr_cs_decoder *dec, size_t size)
+ {
++   if (dec->keep && size <= (size_t)(dec->end - dec->cur))
++      return vkr_cs_decoder_alloc_temp(dec, size);
+    return unlikely(size > (size_t)(dec->end - dec->cur)) ? NULL : (void *)dec->cur;
+ }
  
 --- a/src/venus/vkr_descriptor_set.c
 +++ b/src/venus/vkr_descriptor_set.c
@@ -237,6 +324,25 @@
     vn_replace_vkUpdateDescriptorSets_args_handle(args);
     vk->UpdateDescriptorSets(args->device, args->descriptorWriteCount,
                              args->pDescriptorWrites, args->descriptorCopyCount,
+--- a/src/venus/vkr_device.c
++++ b/src/venus/vkr_device.c
+@@ -12,6 +12,7 @@
+ #include "vkr_descriptor_set.h"
+ #include "vkr_device_memory.h"
+ #include "vkr_physical_device.h"
++#include "vkr_pipeline.h"
+ #include "vkr_queue.h"
+ 
+ static VkResult
+@@ -348,6 +349,8 @@
+ void
+ vkr_device_destroy(struct vkr_context *ctx, struct vkr_device *dev, bool destroy_vk)
+ {
++   vkr_pipelines_settle(ctx);
++
+    struct vn_device_proc_table *vk = &dev->proc_table;
+    VkDevice device = dev->base.handle.device;
+ 
 --- a/src/venus/vkr_device_memory.c
 +++ b/src/venus/vkr_device_memory.c
 @@ -3,6 +3,7 @@
@@ -518,10 +624,12 @@
        else if (!strcmp(props->extensionName, "VK_EXT_external_memory_dma_buf"))
 --- a/src/venus/vkr_pipeline.c
 +++ b/src/venus/vkr_pipeline.c
-@@ -7,6 +7,155 @@
+@@ -6,6 +6,440 @@
+ #include "vkr_pipeline.h"
  
  #include "vkr_pipeline_gen.h"
- 
++#include "vkr_render_pass.h"
++
 +#include <pthread.h>
 +#include <time.h>
 +#ifdef __APPLE__
@@ -641,21 +749,23 @@
 +
 +/* For the log: what all programs together have had made in the last seconds. */
 +static void
-+sum_up(uint32_t n, uint64_t took)
++sum_up(uint32_t n, uint64_t took, uint64_t waits)
 +{
 +   static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-+   static uint64_t from, all, most;
++   static uint64_t from, all, most, waited;
 +   static uint32_t made;
 +   pthread_mutex_lock(&mu);
 +   const uint64_t now = clock_ms();
 +   if (made && now - from > 10000) {
-+      vkr_log("%u pipelines took %u ms, one call %u at most", made, (unsigned)all, (unsigned)most);
++      vkr_log("%u pipelines took %u ms, one call %u at most; drawing waited %u ms for them", made,
++              (unsigned)all, (unsigned)most, (unsigned)waited);
 +      made = 0;
 +   }
 +   if (!made)
-+      from = now, all = most = 0;
++      from = now, all = most = waited = 0;
 +   made += n;
 +   all += took;
++   waited += waits;
 +   if (took > most)
 +      most = took;
 +   pthread_mutex_unlock(&mu);
@@ -666,15 +776,296 @@
 +{
 +   static atomic_uint said;
 +   const uint64_t took = clock_ms() - since;
-+   sum_up(n, took);
++   sum_up(n, took, 0);
 +   if (took >= 50 && atomic_fetch_add(&said, 1) < 80)
 +      vkr_log("context %u: %u %s took %u ms", ctx->ctx_id, n, what, (unsigned)took);
 +}
 +
++/* ---- pipelines in the making ----
++ * Metal needs 0.1 to 0.4 s for shaders it does not know, and a new page of HarmonyOS brings dozens of them. The thread
++ * that carries out a program's calls does not wait for that: others make the pipelines, several at a time. Whoever then
++ * uses one waits for that one (vkr_cs_decoder_lookup_object), or makes it itself if nobody has begun with it. Only
++ * calls without an answer: the program has not waited for these, either. */
++struct vkr_making {
++   struct vkr_making *next;
++   struct vkr_context *ctx;
++   struct vkr_device *dev;
++   bool compute, begun, boosted;
++   pthread_t by;
++   struct vkr_cs_decoder_temp_pool pool; /* args points into it */
++   union {
++      struct vn_command_vkCreateGraphicsPipelines graphics;
++      struct vn_command_vkCreateComputePipelines compute;
++   } args;
++   struct object_array arr;
++#ifdef __APPLE__
++   pthread_override_t boost;
++#endif
++};
++struct vkr_later {
++   struct vkr_later *next;
++   struct vkr_device *dev;
++   VkObjectType type;
++   uint64_t handle;
++};
++static pthread_mutex_t mk_mu = PTHREAD_MUTEX_INITIALIZER; /* all of this, vkr_context::making and ::later */
++static pthread_cond_t mk_more = PTHREAD_COND_INITIALIZER, mk_done = PTHREAD_COND_INITIALIZER;
++static struct vkr_making *mk_first, **mk_last = &mk_first;
++enum { MAKERS = 3 };
++static int mk_makers;
++
++#ifdef __APPLE__
++void *
++objc_autoreleasePoolPush(void);
++void
++objc_autoreleasePoolPop(void *);
++#endif
++
++static void
++destroy_later(struct vkr_later *l)
++{
++   while (l) {
++      struct vkr_later *next = l->next;
++      struct vn_device_proc_table *vk = &l->dev->proc_table;
++      VkDevice device = l->dev->base.handle.device;
++      if (l->type == VK_OBJECT_TYPE_SHADER_MODULE)
++         vk->DestroyShaderModule(device, (VkShaderModule)l->handle, NULL);
++      else if (l->type == VK_OBJECT_TYPE_PIPELINE_LAYOUT)
++         vk->DestroyPipelineLayout(device, (VkPipelineLayout)l->handle, NULL);
++      else if (l->type == VK_OBJECT_TYPE_RENDER_PASS)
++         vk->DestroyRenderPass(device, (VkRenderPass)l->handle, NULL);
++      free(l);
++      l = next;
++   }
++}
++
++bool
++vkr_pipelines_later(struct vkr_context *ctx, struct vkr_device *dev, struct vkr_object *obj)
++{
++   pthread_mutex_lock(&mk_mu);
++   struct vkr_later *l = ctx->making ? malloc(sizeof(*l)) : NULL;
++   if (l) {
++      *l = (struct vkr_later){ .next = ctx->later, .dev = dev, .type = obj->type, .handle = obj->handle.u64 };
++      ctx->later = l;
++   }
++   pthread_mutex_unlock(&mk_mu);
++   if (l)
++      vkr_device_remove_object(ctx, dev, obj);
++   else if (ctx->making)
++      vkr_pipelines_settle(ctx);
++   return l != NULL;
++}
++
++/* mk_mu is held; takes it out of the line */
++static void
++mk_begin(struct vkr_making *m)
++{
++   struct vkr_making **p = &mk_first;
++   while (*p != m)
++      p = &(*p)->next;
++   *p = m->next;
++   if (mk_last == &m->next)
++      mk_last = p;
++   m->begun = true;
++   m->by = pthread_self();
++}
++
++/* begun by this thread; mk_mu is not held */
++static void
++mk_make(struct vkr_making *m)
++{
++   struct vkr_context *ctx = m->ctx;
++   struct vn_device_proc_table *vk = &m->dev->proc_table;
++   const uint64_t t = clock_ms();
++   VkPipeline *made = m->arr.handle_storage;
++   VkResult ret;
++#ifdef __APPLE__
++   void *pool = objc_autoreleasePoolPush();
++#endif
++   memset(made, 0, sizeof(*made) * m->arr.count);
++   /* Without the program's pipeline cache: MoltenVK holds its lock while it makes the shaders of one, and all others
++    * would stand in line again. Metal keeps what it has made in any case. */
++   if (m->compute)
++      ret = vk->CreateComputePipelines(m->args.compute.device, VK_NULL_HANDLE, m->arr.count,
++                                       m->args.compute.pCreateInfos, NULL, made);
++   else
++      ret = vk->CreateGraphicsPipelines(m->args.graphics.device, VK_NULL_HANDLE, m->arr.count,
++                                        m->args.graphics.pCreateInfos, NULL, made);
++#ifdef __APPLE__
++   objc_autoreleasePoolPop(pool);
++#endif
++   tell_slow(ctx, m->compute ? "compute pipelines" : "graphics pipelines", m->arr.count, t);
++   if (ret != VK_SUCCESS)
++      vkr_log("%s pipelines: %d", m->compute ? "compute" : "graphics", ret);
++
++   pthread_mutex_lock(&mk_mu);
++#ifdef __APPLE__
++   if (m->boosted)
++      pthread_override_qos_class_end_np(m->boost);
++#endif
++   for (uint32_t i = 0; i < m->arr.count; i++) {
++      struct vkr_pipeline *obj = m->arr.objects[i];
++      tell(ctx, obj->base.id, 1, ret);
++      obj->base.handle.pipeline = made[i];
++      atomic_store_explicit(&obj->making, NULL, memory_order_release); /* from here on it may be destroyed */
++   }
++   pthread_cond_broadcast(&mk_done);
++   while (ctx->making == 1 && ctx->later) {
++      struct vkr_later *l = ctx->later;
++      ctx->later = NULL;
++      pthread_mutex_unlock(&mk_mu);
++      destroy_later(l);
++      pthread_mutex_lock(&mk_mu);
++   }
++   ctx->making--;
++   pthread_cond_broadcast(&mk_done);
++   pthread_mutex_unlock(&mk_mu);
++
++   m->arr.objects_stolen = true;
++   object_array_fini(&m->arr);
++   for (uint32_t i = 0; i < m->pool.buffer_count; i++)
++      free(m->pool.buffers[i]);
++   free(m->pool.buffers);
++   free(m);
++}
++
++static void *
++mk_maker(UNUSED void *arg)
++{
++#ifdef __APPLE__
++   pthread_setname_np("pipelines");
++   pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
++#endif
++   pthread_mutex_lock(&mk_mu);
++   for (;;) {
++      struct vkr_making *m = mk_first;
++      if (!m) {
++         pthread_cond_wait(&mk_more, &mk_mu);
++         continue;
++      }
++      mk_begin(m);
++      pthread_mutex_unlock(&mk_mu);
++      mk_make(m);
++      pthread_mutex_lock(&mk_mu);
++   }
++   return NULL;
++}
++
++/* mk_mu is held, and again afterwards: makes it, or waits for whoever does */
++static void
++mk_help(struct vkr_making *m)
++{
++   if (m && !m->begun) {
++      mk_begin(m);
++      pthread_mutex_unlock(&mk_mu);
++      mk_make(m);
++      pthread_mutex_lock(&mk_mu);
++      return;
++   }
++#ifdef __APPLE__
++   qos_class_t q = QOS_CLASS_UNSPECIFIED;
++   int below = 0;
++   if (m && !m->boosted && !pthread_get_qos_class_np(pthread_self(), &q, &below) && q == QOS_CLASS_USER_INTERACTIVE)
++      m->boosted = (m->boost = pthread_override_qos_class_start_np(m->by, q, 0)) != NULL;
++#endif
++   pthread_cond_wait(&mk_done, &mk_mu);
++}
++
++bool
++vkr_pipeline_ready(struct vkr_object *base)
++{
++   struct vkr_pipeline *obj = (struct vkr_pipeline *)base;
++   if (atomic_load_explicit(&obj->making, memory_order_acquire)) {
++      const uint64_t t = clock_ms();
++      struct vkr_making *m;
++      pthread_mutex_lock(&mk_mu);
++      while ((m = atomic_load_explicit(&obj->making, memory_order_relaxed)))
++         mk_help(m);
++      pthread_mutex_unlock(&mk_mu);
++      sum_up(0, 0, clock_ms() - t);
++   }
++   return base->handle.pipeline != VK_NULL_HANDLE;
++}
++
++void
++vkr_pipelines_settle(struct vkr_context *ctx)
++{
++   pthread_mutex_lock(&mk_mu);
++   while (ctx->making) {
++      struct vkr_making *m = mk_first;
++      while (m && m->ctx != ctx)
++         m = m->next;
++      mk_help(m);
++   }
++   pthread_mutex_unlock(&mk_mu);
++}
++
++/* False: it has to be made here and now, and nothing has been changed. */
++static bool
++mk_hand_over(struct vn_dispatch_context *dispatch, struct vkr_device *dev, void *args, bool compute)
++{
++   struct vkr_context *ctx = dispatch->data;
++   struct vkr_cs_decoder *dec = (struct vkr_cs_decoder *)dispatch->decoder;
++   const bool keep = dec->keep;
++   dec->keep = false;
++   /* inside of a stream the memory also holds what the call for the stream has said */
++   if (!keep || dec->saved_state_valid || !dec->temp_pool.buffer_count)
++      return false;
++
++   pthread_mutex_lock(&mk_mu);
++   while (mk_makers < MAKERS) {
++      pthread_t t;
++      if (pthread_create(&t, NULL, mk_maker, NULL))
++         break;
++      pthread_detach(t);
++      mk_makers++;
++   }
++   const bool nobody = !mk_makers;
++   pthread_mutex_unlock(&mk_mu);
++   struct vkr_making *m = nobody ? NULL : calloc(1, sizeof(*m));
++   if (!m)
++      return false;
++
++   m->ctx = ctx;
++   m->dev = dev;
++   m->compute = compute;
++   if (compute) {
++      m->args.compute = *(struct vn_command_vkCreateComputePipelines *)args;
++      vkr_compute_pipeline_init_array(ctx, &m->args.compute, &m->arr);
++      if (m->args.compute.ret == VK_SUCCESS)
++         vn_replace_vkCreateComputePipelines_args_handle(&m->args.compute);
++   } else {
++      m->args.graphics = *(struct vn_command_vkCreateGraphicsPipelines *)args;
++      vkr_graphics_pipeline_init_array(ctx, &m->args.graphics, &m->arr);
++      if (m->args.graphics.ret == VK_SUCCESS)
++         vn_replace_vkCreateGraphicsPipelines_args_handle(&m->args.graphics);
++   }
++   if ((compute ? m->args.compute.ret : m->args.graphics.ret) != VK_SUCCESS) {
++      free(m);
++      return true; /* the context is at fault, and knows it */
++   }
++
++   /* what args points to goes along */
++   m->pool = dec->temp_pool;
++   memset(&dec->temp_pool, 0, sizeof(dec->temp_pool));
++
++   for (uint32_t i = 0; i < m->arr.count; i++) {
++      struct vkr_pipeline *obj = m->arr.objects[i];
++      atomic_store_explicit(&obj->making, m, memory_order_relaxed);
++      vkr_device_add_object(ctx, dev, &obj->base);
++   }
++   pthread_mutex_lock(&mk_mu);
++   ctx->making++;
++   *mk_last = m;
++   mk_last = &m->next;
++   pthread_cond_signal(&mk_more);
++   pthread_mutex_unlock(&mk_mu);
++   return true;
++}
+ 
  static void
  vkr_dispatch_vkCreateShaderModule(struct vn_dispatch_context *dispatch,
-                                   struct vn_command_vkCreateShaderModule *args)
-@@ -41,6 +190,7 @@
+@@ -41,6 +475,7 @@
        return;
     }
  
@@ -682,7 +1073,31 @@
     vkr_shader_module_create_and_add(dispatch->data, args);
  }
  
-@@ -114,7 +264,32 @@
+@@ -48,6 +483,11 @@
+ vkr_dispatch_vkDestroyShaderModule(struct vn_dispatch_context *dispatch,
+                                    struct vn_command_vkDestroyShaderModule *args)
+ {
++   struct vkr_device *dev = vkr_device_from_handle(args->device);
++   struct vkr_shader_module *obj = vkr_shader_module_from_handle(args->shaderModule);
++   if (obj && vkr_pipelines_later(dispatch->data, dev, &obj->base))
++      return;
++
+    vkr_shader_module_destroy_and_remove(dispatch->data, args);
+ }
+ 
+@@ -62,6 +502,11 @@
+ vkr_dispatch_vkDestroyPipelineLayout(struct vn_dispatch_context *dispatch,
+                                      struct vn_command_vkDestroyPipelineLayout *args)
+ {
++   struct vkr_device *dev = vkr_device_from_handle(args->device);
++   struct vkr_pipeline_layout *obj = vkr_pipeline_layout_from_handle(args->pipelineLayout);
++   if (obj && vkr_pipelines_later(dispatch->data, dev, &obj->base))
++      return;
++
+    vkr_pipeline_layout_destroy_and_remove(dispatch->data, args);
+ }
+ 
+@@ -114,7 +559,34 @@
     struct vkr_device *dev = vkr_device_from_handle(args->device);
     struct object_array arr;
  
@@ -702,6 +1117,8 @@
 +   for (uint32_t i = 0; i < args->createInfoCount; i++)
 +      for (uint32_t j = 0; j < args->pCreateInfos[i].stageCount; j++)
 +         tidy_stage(&args->pCreateInfos[i].pStages[j]);
++   if (mk_hand_over(dispatch, dev, args, false))
++      return;
 +
 +   const uint64_t t = clock_ms();
 +   const bool back = stand_back();
@@ -716,7 +1133,7 @@
        return;
  
     vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
-@@ -129,7 +304,26 @@
+@@ -129,7 +601,28 @@
     struct vkr_device *dev = vkr_device_from_handle(args->device);
     struct object_array arr;
  
@@ -730,6 +1147,8 @@
 +   }
 +   for (uint32_t i = 0; i < args->createInfoCount; i++)
 +      tidy_stage(&args->pCreateInfos[i].stage);
++   if (mk_hand_over(dispatch, dev, args, true))
++      return;
 +
 +   const uint64_t t = clock_ms();
 +   const bool back = stand_back();
@@ -744,7 +1163,7 @@
        return;
  
     vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
-@@ -139,6 +333,8 @@
+@@ -139,6 +632,8 @@
  vkr_dispatch_vkDestroyPipeline(struct vn_dispatch_context *dispatch,
                                 struct vn_command_vkDestroyPipeline *args)
  {
@@ -752,6 +1171,30 @@
 +      tell(dispatch->data, vkr_pipeline_from_handle(args->pipeline)->base.id, 2, 0);
     vkr_pipeline_destroy_and_remove(dispatch->data, args);
  }
+ 
+--- a/src/venus/vkr_pipeline.h
++++ b/src/venus/vkr_pipeline.h
+@@ -23,11 +23,21 @@
+ };
+ VKR_DEFINE_OBJECT_CAST(pipeline_cache, VK_OBJECT_TYPE_PIPELINE_CACHE, VkPipelineCache)
+ 
++struct vkr_making;
+ struct vkr_pipeline {
+    struct vkr_object base;
++   struct vkr_making *_Atomic making; /* until it is there */
+ };
+ VKR_DEFINE_OBJECT_CAST(pipeline, VK_OBJECT_TYPE_PIPELINE, VkPipeline)
+ 
++/* waits until all pipelines of the context are there */
++void
++vkr_pipelines_settle(struct vkr_context *ctx);
++
++/* a pipeline in the making may still use this object of the device: the driver destroys it afterwards. False: nobody does, and nothing has been done */
++bool
++vkr_pipelines_later(struct vkr_context *ctx, struct vkr_device *dev, struct vkr_object *obj);
++
+ void
+ vkr_context_init_shader_module_dispatch(struct vkr_context *ctx);
  
 --- a/src/venus/vkr_queue.c
 +++ b/src/venus/vkr_queue.c
@@ -777,6 +1220,28 @@
  
     mtx_lock(&queue->sync_thread.mutex);
     while (true) {
+--- a/src/venus/vkr_render_pass.c
++++ b/src/venus/vkr_render_pass.c
+@@ -5,6 +5,7 @@
+ 
+ #include "vkr_render_pass.h"
+ 
++#include "vkr_pipeline.h"
+ #include "vkr_render_pass_gen.h"
+ 
+ static void
+@@ -44,6 +45,11 @@
+ vkr_dispatch_vkDestroyRenderPass(struct vn_dispatch_context *dispatch,
+                                  struct vn_command_vkDestroyRenderPass *args)
+ {
++   struct vkr_device *dev = vkr_device_from_handle(args->device);
++   struct vkr_render_pass *obj = vkr_render_pass_from_handle(args->renderPass);
++   if (obj && vkr_pipelines_later(dispatch->data, dev, &obj->base))
++      return;
++
+    vkr_render_pass_destroy_and_remove(dispatch->data, args);
+ }
+ 
 --- a/src/venus/vkr_renderer.c
 +++ b/src/venus/vkr_renderer.c
 @@ -16,6 +16,8 @@

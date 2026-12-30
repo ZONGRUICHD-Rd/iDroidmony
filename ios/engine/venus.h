@@ -14,6 +14,7 @@ int dm_venus_fence(uint32_t ctx, uint32_t ring, uint64_t fence);
 /// Memory for a resource: `blob` names memory the context has asked Vulkan for, 0: just memory. Its number, or -1
 int dm_venus_memory(uint32_t ctx, uint32_t id, uint64_t blob, uint64_t size, uint32_t flags, uint32_t *how);
 int dm_venus_take(uint32_t ctx, uint32_t id, int memory); void dm_venus_leave(uint32_t ctx, uint32_t id);
+void dm_warm(void); // Metal's shaders of earlier runs, made in the background (warm.m); before the driver is used
 void dm_venus_tale(void); // what has become of the last pipelines, for the log
 // Memory by number, counted: this process' own, which can be seen at several places
 int dm_mem_new(size_t size); void dm_mem_apart(int on); /* large pieces need not count for the app's limit (dm_apart): only where Metal has been seen to take such memory */ void *dm_mem_at(int n); size_t dm_mem_size(int n); uint64_t dm_mem_key(int n); /* a number no other memory ever has */ int dm_mem_again(int n); void dm_mem_done(int n);
