@@ -45,7 +45,7 @@ iDroidmony starts HUAWEI's own HarmonyOS 7, the one of the Pura 70 Pro+, on an i
 ### Step 2: install iDroidmony
 
 1. Download `iDroidmony-…-unsigned.ipa` from the [releases](../../releases/latest). Those marked Pre-release are tests and may not start.
-2. Import the IPA in LiveContainer. The app is called **iDroidmony** there (in 0.1.0 still Droidmony).
+2. Import the IPA in LiveContainer. The app is called **iDroidmony** there.
 3. Download the JIT script [`jit.js`](https://raw.githubusercontent.com/ZONGRUICHD-Rd/iDroidmony/main/ios/App/jit.js) and save it to Files.
 4. In LiveContainer hold iDroidmony, open its settings, switch "Launch with JIT" on and choose that `jit.js` as its script.
 

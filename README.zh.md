@@ -45,7 +45,7 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 ### 第 2 步：安装 iDroidmony
 
 1. 从[发布页面](../../releases/latest)下载 `iDroidmony-…-unsigned.ipa`。标有 Pre-release 的是测试版，可能无法启动。
-2. 在 LiveContainer 里导入这个 IPA。安装后显示的名称是 **iDroidmony**（0.1.0 里还显示为 Droidmony）。
+2. 在 LiveContainer 里导入这个 IPA。安装后显示的名称是 **iDroidmony**。
 3. 下载 JIT 脚本 [`jit.js`](https://raw.githubusercontent.com/ZONGRUICHD-Rd/iDroidmony/main/ios/App/jit.js)，保存到“文件”。
 4. 在 LiveContainer 里长按 iDroidmony，进入“设置”，打开“以 JIT 启动”，再点“编辑 / 选择此游戏的 JIT 脚本”，选择刚才的 `jit.js`。
 
