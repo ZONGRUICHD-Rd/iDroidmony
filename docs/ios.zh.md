@@ -1,0 +1,37 @@
+# iPhone 和 iPad 上的 Droidmony
+
+[English](ios.md)
+
+在 Android 上其实没有虚拟机：HarmonyOS 的程序直接运行在手机自己的 Linux 内核上。iOS 没有 Linux 内核，不允许应用启动其他程序，也不运行未经签名的代码。所以 iOS 版把缺少的内核一起带上：**在虚拟机里运行一个精简的 Linux，再在里面用 Droidmony 的运行时启动 HarmonyOS**，后半部分与 Android 版相同。
+
+```
+iPhone ─ Droidmony.app (Swift) ─ 引擎 ─ Linux 6.12 ─ host (ios/guest/host.cc) ─ msh ─ HarmonyOS
+             画面：内存中的图像 → Metal      触摸、按键、电量、时间：一行行文本      声音：采样 → AVAudioEngine
+```
+
+## 实际体验
+
+从 0.2.0 起，启用 JIT 时应用使用自己的新引擎。在 iPhone 18 Pro（iOS 27.3，LiveContainer-Ultimate，启用 JIT）上，它能进入 HarmonyOS 桌面。使用 GPU（MoltenVK）并设为 60 帧时，一次运行的日志显示桌面活动时约每秒 51 帧，之后降到 26 至 34 帧，并有最长约 1 秒的停顿。使用 QEMU 的 0.1.1 在 iPhone 18 Pro（iOS 27.3，LiveContainer-Ultimate，启用 JIT）上能启动到设置向导的第一页，但慢到无法使用：出一帧画面要几秒；不启用 JIT 时，约 40 分钟后仍一个应用都没装上。**尚未测试：** 声音、键盘、关机，以及设置向导之后的大部分功能。
+
+* **需要 JIT。** 手机和 HarmonyOS 用的是同一类处理器，所以引擎把 HarmonyOS 的大部分指令原样复制，只替换访问内存和系统的那些。iOS 只在调试器协助下允许应用生成新代码（JIT）。没有 JIT 时，应用会退回 QEMU，逐条解释执行指令（UTM 称之为 “SE”），慢到无法使用。
+* **启用 JIT。** 用 [StikDebug](https://github.com/StikDebug/StikDebug#how-to-enable-jit) 可以直接在手机上完成：安装后，在它的设置里配对手机（iOS 27 起不需要电脑），并设置本地回环 VPN。然后在 Droidmony 里点“用StikDebug启用JIT”，StikDebug 会重新打开 Droidmony，显示 JIT 已启用后，尽快点“启动”。iOS 26 起，需要一个脚本为引擎准备内存：点按钮时会附带 Droidmony 自己的脚本（`ios/App/jit.js`）；如果从 StikDebug 的应用列表启动，需要在那里导入并指定这个文件。每次重新打开应用都要重做一次；Droidmony 必须用开发证书签名（带 `get-task-allow`），SideStore、AltStore、Sideloadly 都是这样。
+* **在 LiveContainer 里运行**：请单独打开 Droidmony，不要用多任务窗口，否则会卡死。如果在那里打开“以 JIT 启动”，脚本请选 `ios/App/jit.js`。从 0.2.1 起，默认的 `universal.js` 应该也能用（目前只做过模拟测试）；更旧的版本不能用它。[LiveContainer-Ultimate](https://github.com/123huaiyy/LiveContainer-Ultimate) 内置了 StikDebug，点同一个按钮就会使用它。如果提示 ``missing field `public_key` ``，说明配对文件是旧格式（Lockdown），请在它的设置里重新配对手机。
+* **首次启动最慢**，因为 HarmonyOS 要在这时安装自带的应用。默认跳过 200 个中的约一半（相机、电话、信息、应用市场、语音助手、运动健康、游戏等），它们大多本来就无法在这里使用；需要的话，可在“设置 › 安装HarmonyOS的全部应用”中打开，清除数据后重新启动即可。
+* **虚拟机内的时间走得比较慢。** HarmonyOS 会结束响应超时的服务，速度太慢时会不断重启。因此启动期间，虚拟机的时钟按处理器速度放慢到真实时间的 1/2 至 1/12；启动完成后会尽量加快，最高到真实速度。速度与 iPhone 18 Pro 相近的手机从一开始就使用真实速度，但首次启动要安装应用，仍会放慢；如果启动失败或超过两分钟，时间仍会放慢。动画也会相应变慢；日期、时间和声音不受影响。可在设置中修改。
+* **内存。** 占用过多内存的应用会被 iOS 结束。可用内存不足约 2.7 GB 时，虚拟机的内存会放进文件，速度更慢。IPA 中申请了 `increased-memory-limit` 权限，是否生效取决于签名方式。
+* **画面由处理器绘制**（Mesa 的 lavapipe），因此关闭了页面切换动画。“设置 › 图形绘制”可以试验性地改用手机的 GPU：HarmonyOS 的 Vulkan 调用经 Mesa 的 Venus 交给引擎，再由 KosmicKrisp（iOS 26 及以后）或 MoltenVK 执行。用它时，HarmonyOS 在服务器和 Mac 上能启动并持续运行；MoltenVK 在 iPhone 18 Pro 上也能使用，KosmicKrisp 还没有在 iPhone 上试过；页面切换动画同样是关闭的。
+* **没有的功能：** 相机、麦克风、视频解码、SIM 卡、电脑版固件、多个容器、在应用里安装 HAP。
+* 只支持 Pura 70 Pro+ 的固件，约占 8 GB；应用要求 9.5 GB 可用空间，其中包括 HarmonyOS 的数据。
+* **已知问题：** 部分图标会显示为深色方块，例如设置向导按钮两侧的图标。
+
+## 安装
+
+[Releases](../../../releases) 里的 IPA **没有签名**，需要 iOS 16 或更高版本。请用 SideStore、AltStore、Sideloadly 或自己的证书签名安装。免费 Apple ID 的签名有效期为 7 天。
+
+1. 打开 Droidmony 下载固件（直接来自 HUAWEI 服务器，7 GB），或选择已有的完整固件包。完成前请保持应用在前台。
+2. 接上充电器，点“启动”，并保持应用在前台。
+3. 三指从顶部下滑可打开菜单：电源键、音量键、键盘、日志、关机。
+
+## 构建
+
+完整流程见 `.github/workflows-off/ios.yml`（在本仓库中不会自动运行，IPA 用 `ios/mac.sh` 在 Mac 上构建）：虚拟机部分在 Linux 上构建，应用在 macOS 上构建。各步骤和内部结构见[英文版](ios.md#building)。

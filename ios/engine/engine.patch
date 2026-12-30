@@ -1,0 +1,77 @@
+--- a/core/machine.c
++++ b/core/machine.c
+@@ -68,7 +68,7 @@
+     if (!m->blocks) return -1;
+     m->stop_pc = ~0ull;
+     m->stop_pc2 = ~0ull;
+-    m->chain = 1;
++    m->chain = getenv("HV_NO_CHAIN") == NULL;
+     m->slots = calloc(m->max_slots, sizeof *m->slots);
+     m->slot_site = calloc(m->max_slots, sizeof *m->slot_site);
+     m->slot_stub = calloc(m->max_slots, sizeof *m->slot_stub);
+@@ -227,10 +227,7 @@
+ }
+ 
+ /* Return tables: nothing to return to. A tag is never 0: salts are not, and no VA has their bits. */
+-void hv_ret_clear(HvCpu *cpu) {
+-    memset(cpu->ret_tab, 0, sizeof cpu->ret_tab);
+-    cpu->ret_salt[0] = cpu->ret_salt[1] = 1ull << 48;
+-}
++/* hv_ret_clear is in mmu.c: it runs while the guest's vector registers are in the processor. */
+ 
+ void hv_cpu_wake(HvCpu *cpu) {
+     __atomic_store_n(&cpu->exit_req, 1, __ATOMIC_SEQ_CST);
+--- a/core/mmu.c
++++ b/core/mmu.c
+@@ -5,6 +5,7 @@
+ 
+ #include "exception.h"
+ #include "machine.h"
++#include "plain.h"
+ 
+ /* VMSAv8-64 stage 1 translation for the EL1&0 regime, 4 KB, 16 KB and 64 KB
+    granules, 48-bit VA and PA. There is no stage 2: HengeVM is the hypervisor. */
+@@ -1168,3 +1169,8 @@
+     }
+     walk_end(cpu);
+ }
++
++void hv_ret_clear(HvCpu *cpu) {
++    memset(cpu->ret_tab, 0, sizeof cpu->ret_tab);
++    cpu->ret_salt[0] = cpu->ret_salt[1] = 1ull << 48;
++}
+--- a/core/sysreg.c
++++ b/core/sysreg.c
+@@ -499,7 +499,8 @@
+                 /* Done from here entirely if it can be; else c does it, and we wait.
+                    A drop that raced a page walk or cache fill of c's (they are
+                    short) is tried again a few times first. */
+-                int done = npages > 0, why = !npages ? (by_range ? 1 : 2) : 0;
++                static int post = -1; if (post < 0) post = getenv("HV_POST") != NULL;
++                int done = npages > 0 && !post, why = !npages ? (by_range ? 1 : 2) : 0;
+                 for (uint64_t p = 0; done && p < npages; p++) {
+                     uint64_t pva = va + (p << HV_TLB_PAGE_BITS);
+                     int r = 0;
+--- a/core/translate.c
++++ b/core/translate.c
+@@ -1516,6 +1516,9 @@
+ #define COMMPAGE_TIMEBASE_TYPE   0xfffffc090ull
+ static int translate_counter(Emit *e, uint32_t insn, uint64_t pc, int physical) {
+     static int type = -1;
++#ifdef __linux__
++    type = 0;
++#endif
+     if (type < 0) type = *(volatile uint8_t *)(uintptr_t)COMMPAGE_TIMEBASE_TYPE;
+     if (type == 0) return 0; /* the kernel's own path: leave it to the helper */
+     int rt = insn & 0x1f;
+--- a/devices/virtio.h
++++ b/devices/virtio.h
+@@ -8,7 +8,7 @@
+ /* virtio 1.x over PCI (modern only, as vmapple sets disable-legacy), split
+    virtqueues, INTx interrupts. Requests are handled synchronously when the
+    driver notifies. */
+-#define HV_VIRTQ_MAX 4
++#define HV_VIRTQ_MAX 8
+ #define HV_VIRTQ_MAX_SIZE 1024
+ #define HV_VIRTQ_MAX_SEGS 128
+ 

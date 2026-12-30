@@ -1,0 +1,27 @@
+--- a/src/virtio/vulkan/vn_ring.c
++++ b/src/virtio/vulkan/vn_ring.c
+@@ -475,18 +475,13 @@
+ 
+    *seqno = submit->seqno;
+ 
+-   /* Notify renderer to wake up idle ring if at least VN_RING_IDLE_TIMEOUT_NS
+-    * has passed since the last sent notification to avoid excessive wake up
+-    * calls (non-trivial since submitted via virtio-gpu kernel).
++   /* Always wake a ring that sleeps. Mesa leaves that out within
++    * VN_RING_IDLE_TIMEOUT_NS of the last time, but the clock of this machine
++    * can run slower than the renderer's (ios/guest/slow.c): the ring has gone
++    * to sleep again by then and nobody would ever wake it.
+     */
+-   if (status & VK_RING_STATUS_IDLE_BIT_MESA) {
+-      const int64_t now = os_time_get_nano();
+-      if (os_time_timeout(ring->last_notify, ring->next_notify, now)) {
+-         ring->last_notify = now;
+-         ring->next_notify = now + VN_RING_IDLE_TIMEOUT_NS;
+-         return true;
+-      }
+-   }
++   if (status & VK_RING_STATUS_IDLE_BIT_MESA)
++      return true;
+    return false;
+ }
+ 

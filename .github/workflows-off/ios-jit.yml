@@ -1,0 +1,23 @@
+# ios/App/jit.js, the script that prepares the engine's memory through StikDebug, against Apple's debugserver on a Mac.
+name: iOS JIT script
+on:
+  push:
+    branches: ["main", "claude/**"]
+    paths: ["ios/App/jit.js", "ios/test/**", ".github/workflows/ios-jit.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  script:
+    name: With debugserver
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [macos-26, macos-15]
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sh ios/test/jit.sh

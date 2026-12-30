@@ -1,0 +1,55 @@
+# Droidmony on iPhone and iPad
+
+[简体中文](ios.zh.md)
+
+On Android there is no virtual machine: HarmonyOS' programs run directly on the phone's own Linux kernel. iOS has no Linux kernel, lets no app start other programs and runs no code that Apple has not seen signed. So the iOS app brings the missing kernel along: **a small Linux in a virtual machine, and in it Droidmony's runtime with HarmonyOS**, as on Android.
+
+```
+iPhone ─ Droidmony.app (Swift) ─ engine ─ Linux 6.12 ─ host (ios/guest/host.cc) ─ msh ─ HarmonyOS
+             screen: pictures in memory → Metal     touch, keys, battery, clock: a line of text      sound: samples → AVAudioEngine
+```
+
+## What to expect
+
+Since version 0.2.0 the app has an engine of its own for phones with JIT. On an iPhone 18 Pro (iOS 27.3, in LiveContainer-Ultimate, with JIT) it brings HarmonyOS to its desktop. With the GPU (MoltenVK) and 60 pictures per second set, a log of one run showed about 51 per second while the desktop moved, but 26 to 34 later on, with halts of up to a second. Version 0.1.1, with QEMU, did start on an iPhone 18 Pro (iOS 27.3, in LiveContainer-Ultimate, with JIT) up to the setup guide's first page, but was far too slow to be used: a picture took seconds. Without JIT it had not installed a single app after about 40 minutes. **Not tested yet:** sound, the keyboard, switching off, and most of what comes after the setup guide.
+
+* **It needs JIT.** Phone and HarmonyOS have the same kind of processor, so the engine copies most of HarmonyOS' instructions as they are and only replaces those that reach memory or the system. iOS allows new code only with the help of a debugger (JIT). Without it the app falls back to QEMU, which interprets every instruction (UTM calls this engine "SE"), and that is too slow to be of use.
+* **Switching JIT on.** On the phone itself with [StikDebug](https://github.com/StikDebug/StikDebug#how-to-enable-jit): install it, pair the phone in its settings (from iOS 27 on without a computer) and set up its loopback VPN. Then tap "Switch JIT on with StikDebug" in Droidmony; StikDebug opens Droidmony again, which then says that JIT is on, and you tap Start soon after. From iOS 26 on a script has to prepare the engine's memory: the button sends Droidmony's own along (`ios/App/jit.js`); if you start Droidmony from StikDebug's own list, import that file and assign it there. It has to be done again after each start of the app, and Droidmony has to be signed with a development certificate (`get-task-allow`), as SideStore, AltStore and Sideloadly do.
+* **In LiveContainer** open Droidmony as the only app rather than in a window: in a window it froze. If you switch "Launch with JIT" on there, choose `ios/App/jit.js` as the script. From 0.2.1 on `universal.js`, its default, should do as well (so far only tried in a simulation); it does not work with older versions. [LiveContainer-Ultimate](https://github.com/123huaiyy/LiveContainer-Ultimate) has StikDebug built in and the same button uses it. If it reports ``missing field `public_key` ``, its pairing file is of the old kind (Lockdown): pair the phone anew in its settings.
+* **The first start is by far the longest**, since HarmonyOS installs its own apps then. By default half of the 200 (camera, phone, messages, AppGallery, assistant, health, games and others) are left out, most of which could not work here; Settings › Install all of HarmonyOS' apps brings them back for a fresh start.
+* **Time runs slower inside.** HarmonyOS ends services that do not answer in time, and on a slow machine it would do so for ever. While it starts, the machine's clocks therefore run at a half to a twelfth of the real time, by how fast the processor is; once it is up they go as fast as the processors allow, up to the real time. A phone about as fast as an iPhone 18 Pro uses the real time from the beginning, except for the first start, which installs the apps; if such a start fails or takes more than two minutes, time is slowed down after all. Animations are slower to the same degree, but the date, the time of day and sound are not. It can be changed in the settings.
+* **Memory.** iOS ends apps that take too much. If less than about 2.7 GB may be used, the machine's memory is put into a file, which is slower. The `increased-memory-limit` entitlement is asked for in the IPA; whether it is granted depends on how the app is signed.
+* **Graphics are drawn by the processors** (Mesa's lavapipe), so the animations between pages are off. As a trial, Settings › Drawing hands them to the phone's GPU: HarmonyOS' Vulkan calls go through Mesa's Venus to the engine, which makes them with KosmicKrisp (iOS 26 or later) or MoltenVK. On servers and a Mac HarmonyOS starts that way and keeps running; MoltenVK also works on an iPhone 18 Pro, KosmicKrisp has not been tried there, and the animations stay off with it too.
+* **Not there:** camera, microphone, video decoding, SIM, the desktop firmware, several containers, HAP installation from the app.
+* Only the firmware of the Pura 70 Pro+ is known to the app. It takes about 8 GB; the app asks for 9.5 GB, with room for HarmonyOS' data.
+* **Known faults:** some symbols, such as those beside the setup guide's button, are drawn as dark squares.
+
+## Installing
+
+The IPA in the [releases](../../../releases) is **not signed**. iOS 16 or later is needed. Sign and install it with SideStore, AltStore, Sideloadly or a certificate of your own. With a free Apple ID the signature lasts seven days.
+
+1. Open Droidmony and download the firmware (it comes from HUAWEI's server, 7 GB), or choose an update package you have. Keep the app open until it is done.
+2. Put the phone on its charger, press Start, and keep the app open.
+3. Three fingers, swiped down from the top, open the menu: power and volume buttons, keyboard, logs, switching off.
+
+## Building
+
+`.github/workflows-off/ios.yml` shows it all (it does not run in this repository; `ios/mac.sh` makes the IPA on a Mac): the machine's parts on Linux, the app on macOS. A version in `ios/VERSION` that has notes in `ios/notes/` and no release yet becomes one, `ios-vVERSION`.
+
+| Step | Script |
+|---|---|
+| Runtime and drivers, the same as Android's | `runtime/build.sh`, `drivers/build.sh`, `chip/build.sh` |
+| The first program: mounts, changes of the firmware, screen, touch, sound, clock | `ios/guest/host.sh` |
+| Linux, the clock that can run slower, and TLB invalidations that suit the engines | `ios/guest/kernel.sh`, `ios/guest/kernel.config`, `ios/guest/slow.c`, `ios/guest/kernel.patch` |
+| Mesa: zink for OpenGL ES, lavapipe for Vulkan, with LLVM inside | `drivers/mesa/mesa.sh gles`, `ios/guest/sysroot.sh`, `ios/guest/lavapipe.sh` |
+| The images that go into the app | `ios/guest/image.sh` |
+| Mesa's Venus, for drawing with the phone's GPU | `ios/guest/venus.sh` |
+| The engine: WindowsiOS with Droidmony's board and devices, and virglrenderer's Venus part | `ios/engine/engine.sh` |
+| QEMU and the Vulkan drivers, out of UTM's releases | `ios/tools/engine.py` |
+| The app and the IPA, without an Xcode project | `ios/app.sh`, `ios/tools/check.py` |
+
+How it is put together:
+
+* **The firmware is not unpacked into files.** Its images (`system`, `vendor`, ...) are written as they are and mounted read-only; Droidmony's files and what changes lie over them in an overlay on the data disk. `ios/guest/prepare.cc` changes the firmware's files as `Firmware.kt` does on Android; `ios/tools/adjust.py` compares the two on a real firmware.
+* **`host`** is the machine's process 1 and takes the place of Android's app: it answers HarmonyOS' drivers (`protocol/`), puts their pictures on the machine's display and passes on touch and keys. It listens on two virtio ports, `ctl` (lines of text) and `snd`.
+* **The app** links no engine: it loads the engine that fits and calls it on a thread. An iOS app cannot start it twice, so after HarmonyOS is switched off the app has to be opened again.

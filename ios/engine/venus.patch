@@ -1,0 +1,709 @@
+--- a/src/venus/dm_mem.h
++++ a/src/venus/dm_mem.h
+@@ -0,0 +1,8 @@
++/* The memory that the guest and the graphics chip share: this process' own, by number (ios/engine/venus.c of Droidmony). */
++#pragma once
++#include <stddef.h>
++int dm_mem_new(size_t size);
++void *dm_mem_at(int n);
++size_t dm_mem_size(int n);
++int dm_mem_again(int n);
++void dm_mem_done(int n);
+--- a/src/venus/vkr_command_buffer.c
++++ a/src/venus/vkr_command_buffer.c
+@@ -864,6 +864,7 @@
+ vkr_dispatch_vkCmdPushDescriptorSet(UNUSED struct vn_dispatch_context *dispatch,
+                                     struct vn_command_vkCmdPushDescriptorSet *args)
+ {
++   vkr_show(args->descriptorWriteCount, args->pDescriptorWrites);
+    VKR_CMD_CALL(CmdPushDescriptorSet, args, args->pipelineBindPoint, args->layout,
+                 args->set, args->descriptorWriteCount, args->pDescriptorWrites);
+ }
+--- a/src/venus/vkr_common.h
++++ a/src/venus/vkr_common.h
+@@ -192,6 +192,15 @@
+ void
+ vkr_log(const char *fmt, ...);
+ 
++void
++vkr_tale(uint64_t id);
++
++void
++vkr_shown_tale(void);
++
++void
++vkr_show(uint32_t n, const VkWriteDescriptorSet *writes);
++
+ static inline uint32_t
+ vkr_api_version_cap_minor(uint32_t version, uint32_t cap)
+ {
+--- a/src/venus/vkr_context.c
++++ a/src/venus/vkr_context.c
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include "dm_mem.h"
+ #include "vkr_context.h"
+ 
+ #include <sys/mman.h>
+@@ -190,7 +191,7 @@
+ {
+    struct vkr_resource *res = entry->data;
+    if (res->fd_type == VIRGL_RESOURCE_FD_SHM)
+-      munmap(res->u.data, res->size);
++      dm_mem_done(res->mem);
+    else if (res->u.fd >= 0)
+       close(res->u.fd);
+    free(res);
+@@ -238,8 +239,7 @@
+    res->fd_type = fd_type;
+    res->size = blob_size;
+ 
+-   /* fd and mmap_ptr cannot be valid at the same time, but allowed to be -1 and NULL */
+-   assert(fd < 0 || !mmap_ptr);
++   res->mem = fd;
+    if (mmap_ptr)
+       res->u.data = mmap_ptr;
+    else
+@@ -261,13 +261,13 @@
+ {
+    assert(!vkr_context_get_resource(ctx, res_id));
+ 
+-   void *mmap_ptr = mmap(NULL, blob_size, PROT_WRITE | PROT_READ, MAP_SHARED, fd, 0);
+-   if (mmap_ptr == MAP_FAILED)
++   if (blob_size > dm_mem_size(fd))
+       return false;
+ 
+    if (!vkr_context_import_resource_internal(ctx, res_id, blob_size,
+-                                             VIRGL_RESOURCE_FD_SHM, -1, mmap_ptr)) {
+-      munmap(mmap_ptr, blob_size);
++                                             VIRGL_RESOURCE_FD_SHM, dm_mem_again(fd),
++                                             dm_mem_at(fd))) {
++      dm_mem_done(fd);
+       return false;
+    }
+ 
+@@ -288,22 +288,16 @@
+    const size_t page_size = getpagesize();
+    const uint64_t alloc_size = (blob_size + page_size - 1) & ~(page_size - 1);
+ 
+-   int fd = os_create_anonymous_file(alloc_size, "vkr-shmem");
++   int fd = dm_mem_new(alloc_size);
+    if (fd < 0)
+       return false;
+ 
+-   void *mmap_ptr = mmap(NULL, alloc_size, PROT_WRITE | PROT_READ, MAP_SHARED, fd, 0);
+-   if (mmap_ptr == MAP_FAILED) {
+-      close(fd);
+-      return false;
+-   }
+-
+    if (!vkr_context_import_resource_internal(ctx, res_id, alloc_size,
+-                                             VIRGL_RESOURCE_FD_SHM, -1, mmap_ptr)) {
+-      munmap(mmap_ptr, alloc_size);
+-      close(fd);
++                                             VIRGL_RESOURCE_FD_SHM, fd, dm_mem_at(fd))) {
++      dm_mem_done(fd);
+       return false;
+    }
++   dm_mem_again(fd);
+ 
+    *out_blob = (struct virgl_context_blob){
+       .type = VIRGL_RESOURCE_FD_SHM,
+@@ -337,7 +331,7 @@
+     * - vkGetMemoryFdPropertiesKHR for dma_buf fd properties query
+     */
+    int res_fd = -1;
+-   if (mem->might_export) {
++   if (mem->might_export && blob.type != VIRGL_RESOURCE_FD_SHM) {
+       res_fd = os_dupfd_cloexec(blob.u.fd);
+       if (res_fd < 0) {
+          close(blob.u.fd);
+@@ -345,6 +339,15 @@
+       }
+    }
+ 
++   if (blob.type == VIRGL_RESOURCE_FD_SHM) {
++      if (!vkr_context_import_resource_from_shm(ctx, res_id, blob_size, blob.u.fd)) {
++         dm_mem_done(blob.u.fd);
++         return false;
++      }
++      *out_blob = blob;
++      return true;
++   }
++
+    if (!vkr_context_import_resource_internal(ctx, res_id, blob_size, blob.type, res_fd,
+                                              NULL)) {
+       if (res_fd >= 0)
+--- a/src/venus/vkr_context.h
++++ a/src/venus/vkr_context.h
+@@ -31,6 +31,9 @@
+       uint8_t *data;
+    } u;
+ 
++   /* shm: the memory's number (dm_mem.h) */
++   int mem;
++
+    size_t size;
+ };
+ 
+--- a/src/venus/vkr_cs.h
++++ a/src/venus/vkr_cs.h
+@@ -317,7 +317,10 @@
+       if (obj)
+          vkr_log("object %" PRIu64 " has type %d, not %d", id, obj->type, type);
+       else
++      {
+          vkr_log("failed to look up object %" PRIu64 " of type %d", id, type);
++         vkr_tale(id);
++      }
+       vkr_cs_decoder_set_fatal(dec);
+    }
+ 
+--- a/src/venus/vkr_descriptor_set.c
++++ a/src/venus/vkr_descriptor_set.c
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include "vkr_descriptor_set.h"
++#include "vkr_image.h"
+ 
+ #include "vkr_descriptor_set_gen.h"
+ 
+@@ -132,6 +133,57 @@
+    args->ret = VK_SUCCESS;
+ }
+ 
++/* The last pictures that were given to shaders, for the log when the driver falls. */
++static struct {
++   uint32_t type, binding, element;
++   uint64_t id;
++   struct vkr_image_tale t;
++} shown[16];
++static atomic_uint show_count;
++
++void
++vkr_shown_tale(void)
++{
++   const uint32_t n = atomic_load(&show_count);
++   for (uint32_t i = n > 16 ? n - 16 : 0; i < n; i++) {
++      const uint32_t k = i % 16;
++      const struct vkr_image_tale *t = &shown[k].t;
++      vkr_log("  descriptor %u (type %u, binding %u.%u): view %" PRIu64 " of format %u, aspects %x; image %ux%u, "
++              "format %u, usage %x, tiling %u, flags %x, samples %u",
++              i, shown[k].type, shown[k].binding, shown[k].element, shown[k].id, t->view, t->aspects, t->width,
++              t->height, t->format, t->usage, t->tiling, t->flags, t->samples);
++   }
++}
++
++void
++vkr_show(uint32_t n, const VkWriteDescriptorSet *writes)
++{
++   static atomic_uint said;
++   for (uint32_t i = 0; i < n; i++) {
++      const VkWriteDescriptorSet *w = &writes[i];
++      if (w->descriptorType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER &&
++          w->descriptorType != VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE &&
++          w->descriptorType != VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT)
++         continue;
++      for (uint32_t j = 0; j < w->descriptorCount; j++) {
++         const struct vkr_image_view *v = vkr_image_view_from_handle(w->pImageInfo[j].imageView);
++         if (!v)
++            continue;
++         const uint32_t k = atomic_fetch_add(&show_count, 1) % 16;
++         shown[k].type = w->descriptorType;
++         shown[k].binding = w->dstBinding;
++         shown[k].element = w->dstArrayElement + j;
++         shown[k].id = v->base.id;
++         shown[k].t = v->tale;
++         if (!(v->tale.usage & VK_IMAGE_USAGE_SAMPLED_BIT) && atomic_fetch_add(&said, 1) < 24)
++            vkr_log("not made to be sampled: type %u, view of format %u, aspects %x; image %ux%u, format %u, "
++                    "usage %x, tiling %u, flags %x",
++                    w->descriptorType, v->tale.view, v->tale.aspects, v->tale.width, v->tale.height,
++                    v->tale.format, v->tale.usage, v->tale.tiling, v->tale.flags);
++      }
++   }
++}
++
+ static void
+ vkr_dispatch_vkUpdateDescriptorSets(UNUSED struct vn_dispatch_context *dispatch,
+                                     struct vn_command_vkUpdateDescriptorSets *args)
+@@ -139,6 +191,7 @@
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   vkr_show(args->descriptorWriteCount, args->pDescriptorWrites);
+    vn_replace_vkUpdateDescriptorSets_args_handle(args);
+    vk->UpdateDescriptorSets(args->device, args->descriptorWriteCount,
+                             args->pDescriptorWrites, args->descriptorCopyCount,
+--- a/src/venus/vkr_device_memory.c
++++ a/src/venus/vkr_device_memory.c
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include "dm_mem.h"
+ #include "vkr_device_memory.h"
+ 
+ #include <math.h>
+@@ -257,18 +258,12 @@
+    if (!shm)
+       return NULL;
+ 
+-   shm->fd = os_create_anonymous_file(aligned_size, "vkr-host-mem");
++   shm->fd = dm_mem_new(aligned_size);
+    if (shm->fd < 0) {
+       free(shm);
+       return NULL;
+    }
+-
+-   shm->ptr = mmap(NULL, aligned_size, PROT_READ | PROT_WRITE, MAP_SHARED, shm->fd, 0);
+-   if (shm->ptr == MAP_FAILED) {
+-      close(shm->fd);
+-      free(shm);
+-      return NULL;
+-   }
++   shm->ptr = dm_mem_at(shm->fd);
+ 
+    shm->size = aligned_size;
+    return shm;
+@@ -280,8 +275,7 @@
+    if (!shm)
+       return;
+ 
+-   munmap(shm->ptr, shm->size);
+-   close(shm->fd);
++   dm_mem_done(shm->fd);
+    free(shm);
+ }
+ 
+@@ -304,16 +298,39 @@
+    /* translate VkImportMemoryResourceInfoMESA into VkImportMemoryFdInfoKHR in place */
+    VkImportMemoryFdInfoKHR local_import_info = { .fd = -1 };
+    VkImportMemoryResourceInfoMESA *res_info = NULL;
++   struct vkr_shm *shm = NULL;
++   VkImportMemoryHostPointerInfoEXT local_host_import;
+    VkBaseInStructure *prev_of_res_info = vkr_find_prev_struct(
+       alloc_info, VK_STRUCTURE_TYPE_IMPORT_MEMORY_RESOURCE_INFO_MESA);
+    if (prev_of_res_info) {
+       res_info = (VkImportMemoryResourceInfoMESA *)prev_of_res_info->pNext;
+-      if (!vkr_get_fd_info_from_resource_info(ctx, res_info, &local_import_info)) {
++      struct vkr_resource *res = vkr_context_get_resource(ctx, res_info->resourceId);
++      if (res && res->fd_type == VIRGL_RESOURCE_FD_SHM) {
++         /* The memory of another context or none: it is host memory here, too. */
++         shm = calloc(1, sizeof(*shm));
++         if (!shm) {
++            args->ret = VK_ERROR_OUT_OF_HOST_MEMORY;
++            return;
++         }
++         shm->fd = dm_mem_again(res->mem);
++         shm->ptr = dm_mem_at(shm->fd);
++         shm->size = dm_mem_size(shm->fd);
++         prev_of_res_info->pNext = res_info->pNext;
++         local_host_import = (VkImportMemoryHostPointerInfoEXT){
++            .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT,
++            .pNext = alloc_info->pNext,
++            .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
++            .pHostPointer = shm->ptr,
++         };
++         alloc_info->pNext = &local_host_import;
++         alloc_info->allocationSize = shm->size;
++      } else if (!vkr_get_fd_info_from_resource_info(ctx, res_info, &local_import_info)) {
+          args->ret = VK_ERROR_INVALID_EXTERNAL_HANDLE;
+          return;
+       }
+ 
+-      prev_of_res_info->pNext = (const struct VkBaseInStructure *)&local_import_info;
++      if (!shm)
++         prev_of_res_info->pNext = (const struct VkBaseInStructure *)&local_import_info;
+    }
+ 
+    VkExportMemoryAllocateInfo *export_info =
+@@ -338,9 +355,7 @@
+    uint32_t valid_fd_types = 0;
+    int udmabuf_fd = -1;
+    void *gbm_bo = NULL;
+-   struct vkr_shm *shm = NULL;
+    VkExportMemoryAllocateInfo local_export_info;
+-   VkImportMemoryHostPointerInfoEXT local_host_import;
+ 
+    /* Importing host memory is the only way this host can hand memory out as an
+     * fd, so it has to cover everything the guest may want an fd for: host
+@@ -476,6 +491,17 @@
+       }
+    }
+ 
++   if (shm && res_info) {
++      if (export_info) {
++         VkBaseInStructure *prev = vkr_find_prev_struct(
++            alloc_info, VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO);
++         if (prev)
++            prev->pNext = export_info->pNext;
++         export_info = NULL;
++      }
++      valid_fd_types = 1 << VIRGL_RESOURCE_FD_SHM;
++   }
++
+    if (export_info) {
+       if (export_info->handleTypes & VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT)
+          valid_fd_types |= 1 << VIRGL_RESOURCE_FD_OPAQUE;
+@@ -564,6 +590,24 @@
+       return;
+    }
+ 
++   if (res->fd_type == VIRGL_RESOURCE_FD_SHM) {
++      VkMemoryHostPointerPropertiesEXT host_props = {
++         .sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT,
++      };
++      args->ret = dev->GetMemoryHostPointerPropertiesEXT(
++         dev->base.handle.device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, res->u.data,
++         &host_props);
++      if (args->ret != VK_SUCCESS)
++         return;
++      args->pMemoryResourceProperties->memoryTypeBits = host_props.memoryTypeBits;
++      VkMemoryResourceAllocationSizePropertiesMESA *size_props =
++         vkr_find_struct(args->pMemoryResourceProperties->pNext,
++                         VK_STRUCTURE_TYPE_MEMORY_RESOURCE_ALLOCATION_SIZE_PROPERTIES_MESA);
++      if (size_props)
++         size_props->allocationSize = res->size;
++      return;
++   }
++
+    if (res->fd_type != VIRGL_RESOURCE_FD_DMABUF) {
+       args->ret = VK_ERROR_INVALID_EXTERNAL_HANDLE;
+       return;
+@@ -656,7 +700,7 @@
+       mem->exported = true;
+       *out_blob = (struct virgl_context_blob){
+          .type = VIRGL_RESOURCE_FD_SHM,
+-         .u.fd = os_dupfd_cloexec(mem->shm->fd),
++         .u.fd = dm_mem_again(mem->shm->fd),
+          .map_info = map_info,
+       };
+       return out_blob->u.fd >= 0;
+--- a/src/venus/vkr_device_object.py
++++ a/src/venus/vkr_device_object.py
+@@ -20,6 +20,8 @@
+    vn_replace_{create_cmd}_args_handle(args);
+    args->ret = vk->{proc_create}(args->device, args->{create_info}, NULL,
+       &obj->base.handle.{vkr_type});
++   if (args->ret != VK_SUCCESS)
++      vkr_log("{create_cmd}: %d", args->ret);
+    return args->ret;
+ }}
+ '''
+--- a/src/venus/vkr_image.c
++++ a/src/venus/vkr_image.c
+@@ -21,6 +21,28 @@
+       ext_create_info->handleTypes &= ~VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+ }
+ 
++/* HarmonyOS samples and reads as input attachments images that it has not made for that. The driver of its own
++ * phones does not mind; others crash (lavapipe) or may (Metal): such images get the usage, where the format allows it. */
++static void
++vkr_image_widen_usage(struct vkr_device *dev, VkImageCreateInfo *info)
++{
++   if (info->format == VK_FORMAT_UNDEFINED)
++      return;
++
++   VkFormatProperties props = { 0 };
++   dev->physical_device->proc_table.GetPhysicalDeviceFormatProperties(
++      dev->physical_device->base.handle.physical_device, info->format, &props);
++   const VkFormatFeatureFlags can = info->tiling == VK_IMAGE_TILING_OPTIMAL
++                                       ? props.optimalTilingFeatures
++                                       : props.linearTilingFeatures;
++
++   if ((can & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) &&
++       !(info->usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT))
++      info->usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
++   if (can & (VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT))
++      info->usage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
++}
++
+ static VkResult
+ vkr_image_fix_drm_format(struct vkr_device *dev,
+                          VkImageCreateInfo *pCreateInfo)
+@@ -74,6 +96,8 @@
+       }
+    }
+ 
++   vkr_image_widen_usage(dev, (VkImageCreateInfo *)args->pCreateInfo);
++
+    /* XXX If VkExternalMemoryImageCreateInfo is chained by the app, all is
+     * good.  If it is not chained, we might still bind an external memory to
+     * the image, because vkr_dispatch_vkAllocateMemory makes any HOST_VISIBLE
+@@ -93,7 +117,19 @@
+     * situation because the app does not consider the memory external.
+     */
+ 
+-   vkr_image_create_and_add(dispatch->data, args);
++   const VkImageCreateInfo *c = args->pCreateInfo;
++   const struct vkr_image_tale tale = { c->usage,           c->format, c->tiling, c->flags, c->samples,
++                                        c->extent.width, c->extent.height };
++   struct vkr_image *img = vkr_image_create_and_add(dispatch->data, args);
++   if (img)
++      img->tale = tale;
++   if (args->ret != VK_SUCCESS) {
++      const VkImageCreateInfo *i = args->pCreateInfo;
++      vkr_log("no image %ux%u, format %d, flags %x, tiling %d, usage %x, samples %d", i->extent.width,
++              i->extent.height, i->format, i->flags, i->tiling, i->usage, i->samples);
++      for (const VkBaseInStructure *n = i->pNext; n; n = n->pNext)
++         vkr_log("  with %d", n->sType);
++   }
+ }
+ 
+ static void
+@@ -241,7 +277,13 @@
+ vkr_dispatch_vkCreateImageView(struct vn_dispatch_context *dispatch,
+                                struct vn_command_vkCreateImageView *args)
+ {
+-   vkr_image_view_create_and_add(dispatch->data, args);
++   const struct vkr_image *img = vkr_image_from_handle(args->pCreateInfo->image);
++   struct vkr_image_tale tale = img->tale;
++   tale.view = args->pCreateInfo->format;
++   tale.aspects = args->pCreateInfo->subresourceRange.aspectMask;
++   struct vkr_image_view *view = vkr_image_view_create_and_add(dispatch->data, args);
++   if (view)
++      view->tale = tale;
+ }
+ 
+ static void
+@@ -290,6 +332,7 @@
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
+    vkr_image_fix_create_info(dev, (VkImageCreateInfo *)args->pInfo->pCreateInfo);
++   vkr_image_widen_usage(dev, (VkImageCreateInfo *)args->pInfo->pCreateInfo);
+ 
+    vn_replace_vkGetDeviceImageMemoryRequirements_args_handle(args);
+    vk->GetDeviceImageMemoryRequirements(args->device, args->pInfo,
+--- a/src/venus/vkr_image.h
++++ a/src/venus/vkr_image.h
+@@ -8,13 +8,20 @@
+ 
+ #include "vkr_common.h"
+ 
++/* How an image was made, for the log. */
++struct vkr_image_tale {
++   uint32_t usage, format, tiling, flags, samples, width, height, view, aspects;
++};
++
+ struct vkr_image {
+    struct vkr_object base;
++   struct vkr_image_tale tale;
+ };
+ VKR_DEFINE_OBJECT_CAST(image, VK_OBJECT_TYPE_IMAGE, VkImage)
+ 
+ struct vkr_image_view {
+    struct vkr_object base;
++   struct vkr_image_tale tale;
+ };
+ VKR_DEFINE_OBJECT_CAST(image_view, VK_OBJECT_TYPE_IMAGE_VIEW, VkImageView)
+ 
+--- a/src/venus/vkr_physical_device.c
++++ a/src/venus/vkr_physical_device.c
+@@ -276,6 +276,13 @@
+    for (uint32_t i = 0; i < count; i++) {
+       VkExtensionProperties *props = &exts[i];
+ 
++      /* The memory shared with the guest is this process' own (dm_mem.h), whatever the host
++       * could do with files. */
++      if (strstr(props->extensionName, "_fd") || strstr(props->extensionName, "dma_buf") ||
++          !strcmp(props->extensionName, "VK_EXT_image_drm_format_modifier") ||
++          !strcmp(props->extensionName, "VK_EXT_queue_family_foreign"))
++         continue;
++
+       if (!strcmp(props->extensionName, "VK_KHR_external_memory_fd"))
+          physical_dev->KHR_external_memory_fd = true;
+       else if (!strcmp(props->extensionName, "VK_EXT_external_memory_dma_buf"))
+--- a/src/venus/vkr_pipeline.c
++++ a/src/venus/vkr_pipeline.c
+@@ -7,6 +7,102 @@
+ 
+ #include "vkr_pipeline_gen.h"
+ 
++#include <time.h>
++
++/* What has become of the last pipelines, for the log when something is wrong with one. */
++static struct {
++   uint64_t id, more[4];
++   int what, ret;
++   uint32_t flags, stages, ctx;
++} tale[8192];
++static atomic_uint told;
++
++void
++vkr_tale(uint64_t id)
++{
++   const uint32_t n = atomic_load(&told);
++   for (uint32_t i = n > 8192 ? n - 8192 : 0; i < n; i++) {
++      const uint32_t k = i % 8192;
++      if (id ? tale[k].id == id : i + 24 >= n)
++         vkr_log("  %u: context %u, pipeline %" PRIu64 " %s: %d, flags %x, %u stages, of %" PRIu64
++                 " %" PRIu64 " %" PRIu64 " %" PRIu64,
++                 i, tale[k].ctx, tale[k].id,
++                 tale[k].what == 0   ? "to be made"
++                 : tale[k].what == 1 ? "made"
++                                     : "destroyed",
++                 tale[k].ret, tale[k].flags, tale[k].stages, tale[k].more[0], tale[k].more[1],
++                 tale[k].more[2], tale[k].more[3]);
++   }
++}
++
++static uint32_t
++tell(struct vkr_context *ctx, uint64_t id, int what, int ret)
++{
++   const uint32_t k = atomic_fetch_add(&told, 1) % 8192;
++   memset(&tale[k], 0, sizeof(tale[k]));
++   tale[k].id = id;
++   tale[k].what = what;
++   tale[k].ret = ret;
++   tale[k].ctx = ctx->ctx_id;
++   return k;
++}
++
++/* HarmonyOS' shaders write "ArrayStride 0" at types that are not laid out in memory by it. Mesa takes no
++ * such shader (KosmicKrisp and lavapipe answer VK_ERROR_UNKNOWN), and it says nothing: those words go. */
++static void
++tidy_code(const VkShaderModuleCreateInfo *info)
++{
++   VkShaderModuleCreateInfo *i = (VkShaderModuleCreateInfo *)info;
++   uint32_t *w = (uint32_t *)i->pCode;
++   const size_t n = i->codeSize / 4;
++   if (!w || n < 5 || w[0] != 0x07230203)
++      return;
++
++   size_t to = 5;
++   for (size_t at = 5; at < n;) {
++      const uint32_t len = w[at] >> 16;
++      if (!len || len > n - at)
++         return; /* not to be understood: it stays as it is */
++      at += len;
++   }
++   for (size_t at = 5; at < n;) {
++      const uint32_t len = w[at] >> 16, op = w[at] & 0xffff;
++      if (!(op == 71 /* OpDecorate */ && len == 4 && w[at + 2] == 6 /* ArrayStride */ && !w[at + 3])) {
++         memmove(w + to, w + at, len * 4);
++         to += len;
++      }
++      at += len;
++   }
++   i->codeSize = to * 4;
++}
++
++static void
++tidy_stage(const VkPipelineShaderStageCreateInfo *stage)
++{
++   const VkShaderModuleCreateInfo *i =
++      vkr_find_struct(stage->pNext, VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
++   if (i && i->codeSize % 4 == 0)
++      tidy_code(i);
++}
++
++/* Compiling holds up whoever wants to draw: a line for what took long. */
++static uint64_t
++clock_ms(void)
++{
++   struct timespec t;
++   clock_gettime(CLOCK_MONOTONIC, &t);
++   return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
++}
++
++static void
++tell_slow(struct vkr_context *ctx, const char *what, uint32_t n, uint64_t since)
++{
++   static atomic_uint said;
++   const uint64_t took = clock_ms() - since;
++   if (took >= 50 && atomic_fetch_add(&said, 1) < 80)
++      vkr_log("context %u: %u %s took %u ms", ctx->ctx_id, n, what, (unsigned)took);
++}
++
+ static void
+ vkr_dispatch_vkCreateShaderModule(struct vn_dispatch_context *dispatch,
+                                   struct vn_command_vkCreateShaderModule *args)
+@@ -41,6 +137,7 @@
+       return;
+    }
+ 
++   tidy_code(args->pCreateInfo);
+    vkr_shader_module_create_and_add(dispatch->data, args);
+ }
+ 
+@@ -114,7 +211,30 @@
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct object_array arr;
+ 
+-   if (vkr_graphics_pipeline_create_array(ctx, args, &arr) < VK_SUCCESS)
++   uint64_t ids[16];
++   const uint32_t n = MIN2(args->createInfoCount, 16);
++   for (uint32_t i = 0; i < n; i++) {
++      ids[i] = vkr_cs_handle_load_id((const void **)&args->pPipelines[i], VK_OBJECT_TYPE_PIPELINE);
++      const uint32_t k = tell(ctx, ids[i], 0, 0);
++      const VkPipelineLibraryCreateInfoKHR *l = vkr_find_struct(
++         args->pCreateInfos[i].pNext, VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR);
++      for (uint32_t j = 0; l && j < l->libraryCount && j < 4; j++)
++         tale[k].more[j] = vkr_pipeline_from_handle(l->pLibraries[j])->base.id;
++      tale[k].stages = args->pCreateInfos[i].stageCount;
++      tale[k].flags = args->pCreateInfos[i].flags;
++   }
++   for (uint32_t i = 0; i < args->createInfoCount; i++)
++      for (uint32_t j = 0; j < args->pCreateInfos[i].stageCount; j++)
++         tidy_stage(&args->pCreateInfos[i].pStages[j]);
++
++   const uint64_t t = clock_ms();
++   const VkResult ret = vkr_graphics_pipeline_create_array(ctx, args, &arr);
++   tell_slow(ctx, "graphics pipelines", args->createInfoCount, t);
++   for (uint32_t i = 0; i < n; i++)
++      tell(ctx, ids[i], 1, args->ret);
++   if (args->ret != VK_SUCCESS)
++      vkr_log("graphics pipelines: %d", args->ret);
++   if (ret < VK_SUCCESS)
+       return;
+ 
+    vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
+@@ -129,7 +249,24 @@
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct object_array arr;
+ 
+-   if (vkr_compute_pipeline_create_array(ctx, args, &arr) < VK_SUCCESS)
++   uint64_t ids[16];
++   const uint32_t n = MIN2(args->createInfoCount, 16);
++   for (uint32_t i = 0; i < n; i++) {
++      ids[i] = vkr_cs_handle_load_id((const void **)&args->pPipelines[i], VK_OBJECT_TYPE_PIPELINE);
++      const uint32_t k = tell(ctx, ids[i], 0, 0);
++      tale[k].flags = args->pCreateInfos[i].flags;
++   }
++   for (uint32_t i = 0; i < args->createInfoCount; i++)
++      tidy_stage(&args->pCreateInfos[i].stage);
++
++   const uint64_t t = clock_ms();
++   const VkResult ret = vkr_compute_pipeline_create_array(ctx, args, &arr);
++   tell_slow(ctx, "compute pipelines", args->createInfoCount, t);
++   for (uint32_t i = 0; i < n; i++)
++      tell(ctx, ids[i], 1, args->ret);
++   if (args->ret != VK_SUCCESS)
++      vkr_log("compute pipelines: %d", args->ret);
++   if (ret < VK_SUCCESS)
+       return;
+ 
+    vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
+@@ -139,6 +276,8 @@
+ vkr_dispatch_vkDestroyPipeline(struct vn_dispatch_context *dispatch,
+                                struct vn_command_vkDestroyPipeline *args)
+ {
++   if (args->pipeline)
++      tell(dispatch->data, vkr_pipeline_from_handle(args->pipeline)->base.id, 2, 0);
+    vkr_pipeline_destroy_and_remove(dispatch->data, args);
+ }
+ 
+--- a/src/venus/vkr_renderer.c
++++ a/src/venus/vkr_renderer.c
+@@ -226,7 +226,7 @@
+    TRACE_FUNC();
+ 
+    assert(res_id);
+-   assert(fd_type == VIRGL_RESOURCE_FD_DMABUF || fd_type == VIRGL_RESOURCE_FD_OPAQUE);
++   assert(fd_type == VIRGL_RESOURCE_FD_SHM);
+    assert(fd >= 0);
+    assert(size);
+ 

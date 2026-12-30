@@ -1,0 +1,97 @@
+--- a/src/gallium/frontends/lavapipe/lvp_image.c
++++ b/src/gallium/frontends/lavapipe/lvp_image.c
+@@ -133,6 +133,10 @@
+                                 VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT))
+          template.bind |= PIPE_BIND_SHADER_IMAGE;
+ 
++      /* HarmonyOS samples and reads as input attachments images that it has
++       * not made for that; other drivers do not mind. */
++      template.bind |= PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_SHADER_IMAGE;
++
+       if (pCreateInfo->flags & VK_IMAGE_CREATE_SPARSE_BINDING_BIT)
+          template.flags |= PIPE_RESOURCE_FLAG_SPARSE;
+ 
+--- a/src/gallium/frontends/lavapipe/lvp_descriptor_set.c
++++ b/src/gallium/frontends/lavapipe/lvp_descriptor_set.c
+@@ -516,7 +516,7 @@
+             VK_FROM_HANDLE(lvp_image_view, iview,
+                             write->pImageInfo[j].imageView);
+             struct lvp_image_sampler_descriptor *desc = (struct lvp_image_sampler_descriptor *)(descs + j * bind_layout->stride);
+-            if (iview) {
++            if (iview && iview->planes[0].texture_handle) {
+                unsigned plane_count = iview->plane_count;
+ 
+                for (unsigned p = 0; p < plane_count; p++) {
+@@ -546,7 +546,7 @@
+             VK_FROM_HANDLE(lvp_image_view, iview,
+                             write->pImageInfo[j].imageView);
+             struct lp_image_descriptor *desc = (struct lp_image_descriptor *)(descs + j * bind_layout->stride);
+-            if (iview) {
++            if (iview && iview->planes[0].texture_handle) {
+                unsigned plane_count = iview->plane_count;
+ 
+                for (unsigned p = 0; p < plane_count; p++) {
+@@ -565,7 +565,7 @@
+             VK_FROM_HANDLE(lvp_image_view, iview,
+                             write->pImageInfo[j].imageView);
+             struct lp_image_descriptor *desc = (struct lp_image_descriptor *)(descs + j * bind_layout->stride);
+-            if (iview) {
++            if (iview && iview->planes[0].image_handle) {
+                unsigned plane_count = iview->plane_count;
+ 
+                for (unsigned p = 0; p < plane_count; p++) {
+--- a/src/gallium/drivers/llvmpipe/lp_rast.c
++++ b/src/gallium/drivers/llvmpipe/lp_rast.c
+@@ -52,6 +52,8 @@
+ 
+ #ifdef _WIN32
+ #include <windows.h>
++#else
++#include <sys/resource.h>
+ #endif
+ 
+ #if MESA_DEBUG
+@@ -1178,6 +1180,12 @@
+    snprintf(thread_name, sizeof thread_name, "llvmpipe-%u", task->thread_index);
+    u_thread_setname(thread_name);
+ 
++#ifndef _WIN32
++   /* Drawing takes all processors there are: apps have to come first, or
++    * HarmonyOS takes them for hung. On Linux this is for the thread alone. */
++   setpriority(PRIO_PROCESS, 0, 10);
++#endif
++
+    /* Make sure that denorms are treated like zeros. This is
+     * the behavior required by D3D10. OpenGL doesn't care.
+     */
+--- a/src/gallium/drivers/llvmpipe/lp_fence.c
++++ b/src/gallium/drivers/llvmpipe/lp_fence.c
+@@ -266,9 +266,10 @@
+     * sync file we imported we can just export a dummy one that is always
+     * signalled since llvmpipe should have now finished all its work.
+     */
+-   list_for_each_entry(struct llvmpipe_context, ctx, &screen->ctx_list, list) {
+-      llvmpipe_finish((struct pipe_context *)ctx, __func__);
+-   }
++   /* Only for this fence, which is flushed already: the contexts belong to
++    * other threads, which may be in the middle of a scene. */
++   if (fence)
++      pscreen->fence_finish(pscreen, NULL, fence, OS_TIMEOUT_INFINITE);
+ 
+    if (lp_fence && lp_fence->sync_fd != -1) {
+       return os_dupfd_cloexec(lp_fence->sync_fd);
+--- a/src/gallium/frontends/lavapipe/lvp_pipe_sync.c
++++ b/src/gallium/frontends/lavapipe/lvp_pipe_sync.c
+@@ -284,11 +284,7 @@
+       *sync_file = device->pscreen->fence_get_fd(device->pscreen, sync->fence);
+       return *sync_file != -1 ? VK_SUCCESS : VK_ERROR_OUT_OF_HOST_MEMORY;
+    } else {
+-      struct pipe_fence_handle *handle = NULL;
+-      device->queue[0].ctx->flush(device->queue[0].ctx, &handle, 0);
+-      device->pscreen->fence_finish(device->pscreen, NULL,
+-                                    handle, OS_TIMEOUT_INFINITE);
+-      device->pscreen->fence_reference(device->pscreen, &handle, NULL);
++      /* The device is idle: nothing to flush, and the context is not ours. */
+       *sync_file = -1;
+       return VK_SUCCESS;
+    }
