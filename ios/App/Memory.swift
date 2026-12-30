@@ -14,6 +14,11 @@ enum Memory {
     /// What the app has taken that counts, and what is left until iOS ends it, in MB.
     static var now: (taken: Int, left: Int) { var i = task_vm_info_data_t(), n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size); let k = withUnsafeMutablePointer(to: &i) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) } }; return (k == KERN_SUCCESS ? Int(i.phys_footprint >> 20) : 0, Int(os_proc_available_memory() >> 20)) }
     static var phone: Int { Int(ProcessInfo.processInfo.physicalMemory >> 20) }
+    /// What the whole phone has free at this moment, in MB. iOS ends the largest app when that runs out, whatever the app's own limit says.
+    static var free: Int { var i = vm_statistics64_data_t(), n = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size); let k = withUnsafeMutablePointer(to: &i) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &n) } }; return k == KERN_SUCCESS ? (Int(i.free_count) + Int(i.purgeable_count)) * Int(vm_kernel_page_size) >> 20 : 0 }
+    /// How much the machine gets, in MB: the first where nothing has gone wrong yet, and one further after each start that iOS has ended. Only phones with 12 GB have been seen to carry their first one.
+    static let ladder: [Int] = phone > 11000 ? [5120, 4096, 3072, 2560] : phone > 7000 ? [3072, 2560, 2048] : [2560, 2048, 1536]
+    static var step: Int { get { let d = UserDefaults.standard; return min(max(d.integer(forKey: "lessMemory"), d.bool(forKey: "less") ? 1 : 0), ladder.count - 1) } set { UserDefaults.standard.set(min(newValue, ladder.count - 1), forKey: "lessMemory") } }
 
     /// Whether the graphics chip reads and writes memory that does not count for the app's limit: tried once with a small piece, for the engine gives Metal such memory only then (dm_mem_apart in ios/engine/venus.c).
     static func metal(_ piece: UnsafeMutableRawPointer?, _ size: Int) -> Bool {
@@ -22,6 +27,30 @@ enum Memory {
         // from there, and back into its other half
         guard let c = q.makeCommandBuffer(), let e = c.makeBlitCommandEncoder() else { return false }; e.copy(from: a, sourceOffset: 0, to: b, destinationOffset: 0, size: half); e.endEncoding(); guard let f = c.makeBlitCommandEncoder() else { return false }; f.copy(from: b, sourceOffset: 0, to: a, destinationOffset: half, size: half); f.endEncoding(); c.commit(); c.waitUntilCompleted(); guard c.status == .completed else { return false }
         for i in 0 ..< half / 4 where o[i] != UInt32(i) &* 16777619 || p[half / 4 + i] != o[i] { return false }; return true }
+}
+
+/// How the run before this one ended, out of its log, which is still there until the next start: whether iOS has ended the app, or it fell itself, and where.
+struct LastRun {
+    let fell: String? /* the signal, and the part of the app */, taken: Int?, left: Int?, free: Int?, after: Int?
+    static let it = LastRun((try? Data(contentsOf: Files.logs.appendingPathComponent("qemu.log"))).map { String(decoding: $0.suffix(200_000), as: UTF8.self) } ?? "")
+    init(_ log: String) {
+        let l = log.components(separatedBy: "\n"); var f: String?
+        // "signal 11" (the engine adds where), then one line for each place: number, part, address, name + how far
+        if let i = l.lastIndex(where: { $0.hasPrefix("signal ") && Int($0.dropFirst(7).prefix { $0 != " " }) != nil }) { var part: [String] = []; for x in l[(i + 1)...].prefix(40) { let w = x.split(separator: " ").map(String.init); if w.count > 3, Int(w[0]) != nil, w[2].hasPrefix("0x"), !w[1].hasPrefix("libsystem_"), w[1] != "???" { part.append(w[1]) } }
+            // the first is this app's own handler, which writes these lines
+            f = l[i] + (part.dropFirst().first.map { " · " + $0 } ?? "") }
+        fell = f
+        func n(_ s: String, _ before: String) -> Int? { guard let r = s.range(of: before) else { return nil }; let d = String(s[..<r.lowerBound].reversed().prefix(while: { $0.isNumber })); return Int(String(d.reversed())) }
+        let m = l.last { $0.hasPrefix("memory: ") } ?? ""; taken = n(m, " MB taken"); left = n(m, " MB left"); free = n(m, " MB free"); after = n(m, " s in")
+    }
+    var words: String {
+        if Files.before == "jit" { return t("It stopped while the memory for JIT was prepared. Close iDroidmony and StikDebug (or LiveContainer) completely, open iDroidmony, switch JIT on with its button and tap Start.", "上次停在为JIT准备内存这一步。请完全关闭iDroidmony和StikDebug（或LiveContainer），重新打开iDroidmony，用这里的按钮启用JIT，再点“启动”。") }
+        if let f = fell { return t("A part of the app crashed. Please report this line:", "应用的一个部分崩溃了，请把下面这行反馈给我们：") + "\n" + f }
+        guard ["boot", "run"].contains(Files.before) else { return t("The logs may say why.", "日志里或许有原因。") }
+        let had = Memory.ladder[Memory.step], next = Memory.ladder[min(Memory.step + (Files.before == "boot" ? 1 : Memory.step == 0 ? 1 : 0), Memory.ladder.count - 1)]
+        return t("iOS probably ended the app because it took too much memory.", "很可能是占用内存过多，被iOS结束了。") + " " + (Settings.memory > 0 ? t("Set “Memory” in the settings to Automatic, or choose less.", "请在设置里把“内存”改为“自动”，或选小一些。") : next == had ? t("HarmonyOS has only \(had) MB already; “More memory” below says how iOS allows the app more.", "HarmonyOS已经只用\(had) MB；下面的“更多内存”说明了如何让iOS允许应用多用一些。") : t("The next start gives HarmonyOS \(next) MB.", "下次启动会自动只给HarmonyOS \(next) MB。")) + " " + t("It also helps to close other apps.", "关闭其他应用也有帮助。") }
+    /// The numbers, for a picture of the screen that is sent to us.
+    var numbers: String { var a: [String] = [Files.before, "\(Memory.phone) MB"]; if let v = taken { a.append("taken \(v)") }; if let v = left { a.append("left \(v)") }; if let v = free { a.append("free \(v)") }; if let v = after { a.append("\(v) s") }; return a.joined(separator: " · ") }
 }
 @_silgen_name("csops") private func csops(_ pid: pid_t, _ op: UInt32, _ p: UnsafeMutableRawPointer, _ n: Int) -> Int32
 

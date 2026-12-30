@@ -2,6 +2,7 @@
 // Droidmony's app do on the phone is done by this program: it mounts the firmware (prepare.cc), takes the pictures and the sound (screen.cc), starts HarmonyOS, and passes on what the app on iOS says.
 //   disks, by the serial number the app gives them: guest (Droidmony's own files, image.sh), system, chip_prod, sys_prod, vendor, cust (the firmware's images), data (all that is written)
 //   ports: moe.n4tsu.droidmony.ctl (lines, see order()), moe.n4tsu.droidmony.snd (parts of sound: "PCM", stream, rate, channels | format<<8, bytes; then the samples)
+#include "pace.h"
 #include "host.h"
 #include "phone.h"
 #include "groups.h"
@@ -54,7 +55,7 @@ static int pace(){ static uint32_t m[4096]; uint64_t t=counter(); uint32_t x=1; 
 /** Once HarmonyOS is up it needs much less, and time may run as fast as the processors allow: a look at how busy they are every 4 s (of the wall's clock).
  *  With Droidmony's own engine it then always runs as on the wall: at half the time 60 pictures in a second are 30, and every movement takes twice as long, just when an app is being loaded. Nobody is ended for being late any more (prepare.cc, msh.para). */
 static std::atomic<bool> up{false};
-static void governor(int most){ static const int steps[]={1,2,3,4,6,8,12}; unsigned long long b0=0,a0=0; int full=0,waits=0; for(;;){ usleep(4000000/slow); unsigned long long v[8]={}; std::string s=read_file("/proc/stat"); if(sscanf(s.c_str(),"cpu %llu %llu %llu %llu %llu %llu %llu %llu",v,v+1,v+2,v+3,v+4,v+5,v+6,v+7)!=8)return; unsigned long long all=0; for(auto x:v)all+=x; unsigned long long busy=all-v[3]-v[4],d=all-a0; int load=a0&&d?(int)((busy-b0)*100/d):100; b0=busy; a0=all; if(!up){ if(brisk&&++waits>30)brisk=false; int k=brisk?1:most; if(slow!=k)slower(k); full=0; continue; } waits=0; if(quick){ if(slow!=1)slower(1); continue; } if(brisk)continue;
+static void governor(int most){ static const int steps[]={1,2,3,4,6,8,12}; unsigned long long b0=0,a0=0; int full=0,waits=0,rest=0; for(;;){ usleep((unsigned)((quick&&!up&&!brisk?start_look(slow):4000000)/slow)); unsigned long long v[8]={}; std::string s=read_file("/proc/stat"); if(sscanf(s.c_str(),"cpu %llu %llu %llu %llu %llu %llu %llu %llu",v,v+1,v+2,v+3,v+4,v+5,v+6,v+7)!=8)return; unsigned long long all=0; for(auto x:v)all+=x; unsigned long long busy=all-v[3]-v[4],d=all-a0; int load=a0&&d?(int)((busy-b0)*100/d):100; b0=busy; a0=all; if(!up){ if(brisk&&++waits>30)brisk=false; int k=brisk?1:quick?start_pace(slow,most,load,rest):most; if(slow!=k)slower(k); full=0; continue; } waits=0; if(quick){ if(slow!=1)slower(1); continue; } if(brisk)continue;
   int i=0; while(i<6&&steps[i]<slow)i++; full=load>=96?full+1:0; if(full>=3&&slow<most){ slower(steps[i+1]); full=0; } else if(i&&load*slow/steps[i-1]<88)slower(steps[i-1]); } }
 /** The time of day would fall behind. It is not set at every small step: HarmonyOS tells its apps each time. */
 static void set_day(bool now){ std::lock_guard<std::mutex> g(tm); if(!told)return; long long t=told+(long long)((counter()-since)*1000/counts()); timespec x; clock_gettime(CLOCK_REALTIME,&x); long long d=t-((long long)x.tv_sec*1000+x.tv_nsec/1000000); if(!now&&d<20000&&d>-20000)return; x={(time_t)(t/1000),(long)(t%1000)*1000000}; clock_settime(CLOCK_REALTIME,&x); }

@@ -130,7 +130,7 @@ Change them before HarmonyOS is started.
 | `LiveProcess.appex` is missing | install LiveContainer-Ultimate again and keep the extensions |
 | It stays at "0 apps", or the waiting page does not move | make sure that JIT is on: without it the start takes hours. Then close the app and start again: a first start that was not finished is cleaned up and begun anew by itself. "Install all of HarmonyOS' apps" makes it longer; better leave it off at first. Switched on later, it adds the missing apps at the next start |
 | It is very slow all the time | check that JIT is on and "Never use JIT" is off |
-| The last run ended unexpectedly | perhaps too little memory: close other apps, raise the limit as "More memory" on the first screen describes, or choose less memory in the settings |
+| The last run ended unexpectedly | the first screen says why. If it was the memory: leave "Memory" on Automatic and start again, the machine then gets less by itself; close other apps, or raise the limit as "More memory" describes. If a part of the app crashed, please send us a picture of that message |
 | HarmonyOS no longer reaches its desktop after an update | it is tried again with the older drivers by itself; otherwise switch Settings › Older drivers on |
 | The phone gets hot | switch on Settings › Keep the phone cool, choose a width of 720, and do not install all apps |
 | Opening apps stutters | known, and being worked on |
