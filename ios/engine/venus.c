@@ -15,7 +15,7 @@
 #include <mach/mach.h>
 #endif
 // ---- memory ----
-typedef struct { uint8_t *at; size_t size; int uses, file; } Mem; static Mem *mems; static int nmems; static pthread_mutex_t mm = PTHREAD_MUTEX_INITIALIZER; static uint64_t total;
+typedef struct { uint8_t *at; size_t size; int uses, file; uint64_t key; } Mem; static Mem *mems; static int nmems; static pthread_mutex_t mm = PTHREAD_MUTEX_INITIALIZER; static uint64_t total;
 int dm_mem_new(size_t size) {
     size_t page = 0x4000; size = (size + page - 1) & ~(page - 1); if (!size) return -1; Mem m = {.size = size, .uses = 1, .file = -1};
 #ifdef __APPLE__
@@ -23,9 +23,9 @@ int dm_mem_new(size_t size) {
 #else
     m.file = memfd_create("graphics", MFD_CLOEXEC); if (m.file < 0) return -1; if (ftruncate(m.file, (off_t)size) || (m.at = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, m.file, 0)) == MAP_FAILED) { close(m.file); return -1; }
 #endif
-    pthread_mutex_lock(&mm); int n = 0; while (n < nmems && mems[n].uses) n++; if (n == nmems) { nmems = nmems ? 2 * nmems : 1024; mems = realloc(mems, (size_t)nmems * sizeof *mems); memset(mems + n, 0, (size_t)(nmems - n) * sizeof *mems); } mems[n] = m; total += size; pthread_mutex_unlock(&mm); return n; }
+    pthread_mutex_lock(&mm); int n = 0; while (n < nmems && mems[n].uses) n++; if (n == nmems) { nmems = nmems ? 2 * nmems : 1024; mems = realloc(mems, (size_t)nmems * sizeof *mems); memset(mems + n, 0, (size_t)(nmems - n) * sizeof *mems); } static uint64_t keys; m.key = ++keys; mems[n] = m; total += size; pthread_mutex_unlock(&mm); return n; }
 static Mem mem(int n) { Mem m = {0}; pthread_mutex_lock(&mm); if (n >= 0 && n < nmems) m = mems[n]; pthread_mutex_unlock(&mm); return m; }
-void *dm_mem_at(int n) { return mem(n).at; } size_t dm_mem_size(int n) { return mem(n).size; }
+void *dm_mem_at(int n) { return mem(n).at; } size_t dm_mem_size(int n) { return mem(n).size; } uint64_t dm_mem_key(int n) { return mem(n).key; }
 int dm_mem_again(int n) { pthread_mutex_lock(&mm); mems[n].uses++; pthread_mutex_unlock(&mm); return n; }
 void dm_mem_done(int n) { Mem m = {0}; pthread_mutex_lock(&mm); if (!--mems[n].uses) m = mems[n], total -= m.size, memset(&mems[n], 0, sizeof m); pthread_mutex_unlock(&mm); if (!m.at) return;
 #ifdef __APPLE__

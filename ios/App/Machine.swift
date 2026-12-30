@@ -7,12 +7,15 @@ import os
 struct Settings {
     private static var d: UserDefaults { .standard }
     static func number(_ k: String, _ or: Int) -> Int { d.object(forKey: k) == nil ? or : d.integer(forKey: k) }
-    static var width: Int { number("width", 480) }
-    static var fps: Int { number("fps", 30) }
+    /// Whether the phone's graphics chip draws HarmonyOS: then more dots and pictures cost next to nothing.
+    static var chip: Bool { graphics != 0 && !noJit && Engine.has(.jit) }
+    static var width: Int { number("width", chip ? 720 : 480) }
+    static var fps: Int { number("fps", chip ? 60 : 30) }
+    static var moves: Bool { number("moves", 1) != 0 } // HarmonyOS' animations; never where the processors draw
     static var cores: Int { let n = number("cores", 0); return n > 0 ? n : max(2, min(6, ProcessInfo.processInfo.activeProcessorCount)) }
     static var memory: Int { number("memory", 0) } // MB, 0: as much as iOS gives
     static var stored: Int { number("stored", 0) } // memory in a file: 0 if it has to be, 1 always, 2 never
-    static var graphics: Int { number("graphics", 0) } // 0: the processors draw, 1 MoltenVK, 2 KosmicKrisp
+    static var graphics: Int { number("graphics", 1) } // 0: the processors draw, 1 MoltenVK, 2 KosmicKrisp
     static var noJit: Bool { d.bool(forKey: "noJit") }
     static var keepAll: Bool { d.bool(forKey: "allApps") }
     static var slow: Int { number("slow", 0) } // how many times slower time runs in the machine, 0: by how fast it is
@@ -80,7 +83,7 @@ final class Machine: ObservableObject {
     }
     private func join() throws { let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); tellTime(); Thread.detachNewThread { self.listen(c) } }
     /// The machine stands still while the app is in the background.
-    private var hold: (@convention(c) (Int32) -> Void)?; func rest(_ on: Bool) { hold?(on ? 1 : 0) }
+    private var hold: (@convention(c) (Int32) -> Void)?; func rest(_ on: Bool) { if on { screen.rest(true) }; hold?(on ? 1 : 0); if !on { screen.rest(false) } }
     /// With JIT: Droidmony's own engine.
     private func fast(_ run: URL) throws {
         let e = try Engine.Own(), has = Int(ProcessInfo.processInfo.physicalMemory >> 20), jit = (has > 11000 ? 512 : 256) << 20 /* when it is full everything is translated anew, with all processors standing still */; func own(_ s: String) -> UnsafePointer<CChar> { UnsafePointer(strdup(s)!) }
@@ -92,13 +95,14 @@ final class Machine: ObservableObject {
         var disks: Int32 = 0; withUnsafeMutableBytes(of: &c.disk) { r in let d = r.bindMemory(to: DmDisk.self); var k = 0; func add(_ n: String, _ u: URL, _ ro: Bool) { d[k] = DmDisk(name: own(n), path: own(u.path), readonly: ro ? 1 : 0); k += 1 }
             for p in Firmware.wanted where Files.has(Files.image(p)) { add(p, Files.image(p), true) }; add("guest", Files.resource("guest.erofs"), true); add("data", Files.data, false); disks = Int32(k) }; c.disks = disks
         c.me = Unmanaged.passUnretained(screen).toOpaque(); c.picture = { me, p, w, h, row in guard let me, let p else { return }; Unmanaged<Screen>.fromOpaque(me).takeUnretainedValue().show(p, Int(w), Int(h), Int(row)) }
+        c.layers = { me, n, l, k, w, h in guard let me else { return }; Unmanaged<Screen>.fromOpaque(me).takeUnretainedValue().show(n, UnsafeBufferPointer(start: l, count: Int(k)), Int(w), Int(h)) }; screen.shown = e.shown; screen.stay = 0.9 / Double(max(1, Settings.fps)) // a little less than one: the panel makes whole steps of it
         hold = e.hold
         try Engine.run(e, c, folder: run) { r in print("end: \(r)"); Files.remove(run); if r == 2 { self.set(.failed(t("The engine has given up; the logs say more.", "引擎已停止运行，详情见日志。"))) } else { Files.remove(Files.flag); self.set(.ended) } }
         try join()
     }
     private func words() -> String { // %XX for what a word of the kernel's command line cannot hold
         var ok = CharacterSet.alphanumerics; ok.insert(charactersIn: "-_./:+"); func e(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: ok.intersection(CharacterSet(charactersIn: Unicode.Scalar(33)...Unicode.Scalar(126)))) ?? "" }
-        let (l, s) = Machine.battery(); var m = ["w": "\(width)", "h": "\(height)", "hz": "\(Settings.fps)", "dpi": "\(width * 160 / 360)", "zone": TimeZone.current.identifier, "battery": "\(l)", "charging": "\(s)", "apps": Settings.keepAll ? "all" : "few", "slow": "\(Settings.slow)"]
+        let (l, s) = Machine.battery(); var m = ["w": "\(width)", "h": "\(height)", "hz": "\(Settings.fps)", "dpi": "\(width * 160 / 360)", "zone": TimeZone.current.identifier, "battery": "\(l)", "charging": "\(s)", "apps": Settings.keepAll ? "all" : "few", "slow": "\(Settings.slow)", "anim": Settings.moves ? "" : "0"]
         for (k, v) in ["device.name": "name", "device.model": "model", "device.serial": "serial"] { m[k] = Settings.text(v) }
         return "console=ttyAMA0 loglevel=6 panic=-1 " + m.filter { !$0.value.isEmpty }.map { "drmy.\($0.key)=\(e($0.value))" }.sorted().joined(separator: " ") }
     /// Android's numbers for the battery's state: 1 charging, 2 discharging, 4 full.

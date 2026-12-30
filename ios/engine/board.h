@@ -9,6 +9,11 @@ extern "C" {
 typedef struct { const char *name, *path; int readonly; } DmDisk;
 /// Four bytes for each dot, red first; pixels stay valid until the next call.
 typedef void (*DmPicture)(void *me, const uint8_t *pixels, uint32_t width, uint32_t height, uint32_t stride);
+/// One picture of several that lie on the screen: `row` bytes for each line, `format` HarmonyOS' number (3: 565, 11: RGBX, 12: RGBA, 34: 1010102, 39: half floats), colours multiplied by their opacity; `at` begins a page and `key` is never given
+/// to other memory. flags 1: no picture, just `color` (red in the lowest byte, not multiplied); 2: its opacity does not count. dst: x, y, width, height on a screen of width x height; crop: the part of the picture.
+typedef struct { void *at; size_t size; uint64_t key; uint32_t row, format, flags, color; int32_t dst[4], crop[4]; float alpha; } DmLayer;
+/// `n` pictures, the lowest first. They stay as they are until dm_shown is told of a later frame. May not take long; `layer` is only there during the call.
+typedef void (*DmLayers)(void *me, uint64_t frame, const DmLayer *layer, uint32_t n, uint32_t width, uint32_t height);
 typedef struct {
     const char *kernel, *initrd, *words;
     DmDisk disk[12]; int disks;
@@ -19,6 +24,7 @@ typedef struct {
     const char *ports[2]; // sockets of the serial ports "ctl" and "snd"
     const char *serial; // a file for the kernel's messages
     DmPicture picture; void *me;
+    DmLayers layers; // if the program puts the pictures together itself, or NULL: then the machine does it, with its processors
     const char *vulkan; // Vulkan drivers, one in a line, for drawing with the graphics chip: the first that works is taken; or NULL
     int stats; // seconds between figures on stderr, 0: none
 } DmConfig;
@@ -29,6 +35,8 @@ int dm_run(void);
 void dm_stop(void);
 /// Holds the processors still (or lets them go on): iOS lets no app in the background use the graphics chip
 void dm_hold(int on);
+/// The program shows this frame now and has done with those before it: HarmonyOS may draw in their pictures again. kept 0: with this one, too
+void dm_shown(uint64_t frame, int kept);
 #ifdef __APPLE__
 const char *dm_jit(size_t bytes, void **rx, void **rw);
 void *dm_apart(size_t bytes);

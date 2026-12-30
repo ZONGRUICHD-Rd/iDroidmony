@@ -1,5 +1,5 @@
 --- a/src/venus/dm_mem.h
-+++ a/src/venus/dm_mem.h
++++ b/src/venus/dm_mem.h
 @@ -0,0 +1,8 @@
 +/* The memory that the guest and the graphics chip share: this process' own, by number (ios/engine/venus.c of Droidmony). */
 +#pragma once
@@ -10,7 +10,7 @@
 +int dm_mem_again(int n);
 +void dm_mem_done(int n);
 --- a/src/venus/vkr_command_buffer.c
-+++ a/src/venus/vkr_command_buffer.c
++++ b/src/venus/vkr_command_buffer.c
 @@ -864,6 +864,7 @@
  vkr_dispatch_vkCmdPushDescriptorSet(UNUSED struct vn_dispatch_context *dispatch,
                                      struct vn_command_vkCmdPushDescriptorSet *args)
@@ -20,7 +20,7 @@
                  args->set, args->descriptorWriteCount, args->pDescriptorWrites);
  }
 --- a/src/venus/vkr_common.h
-+++ a/src/venus/vkr_common.h
++++ b/src/venus/vkr_common.h
 @@ -192,6 +192,15 @@
  void
  vkr_log(const char *fmt, ...);
@@ -38,7 +38,7 @@
  vkr_api_version_cap_minor(uint32_t version, uint32_t cap)
  {
 --- a/src/venus/vkr_context.c
-+++ a/src/venus/vkr_context.c
++++ b/src/venus/vkr_context.c
 @@ -3,6 +3,7 @@
   * SPDX-License-Identifier: MIT
   */
@@ -137,7 +137,7 @@
                                               NULL)) {
        if (res_fd >= 0)
 --- a/src/venus/vkr_context.h
-+++ a/src/venus/vkr_context.h
++++ b/src/venus/vkr_context.h
 @@ -31,6 +31,9 @@
        uint8_t *data;
     } u;
@@ -149,7 +149,7 @@
  };
  
 --- a/src/venus/vkr_cs.h
-+++ a/src/venus/vkr_cs.h
++++ b/src/venus/vkr_cs.h
 @@ -317,7 +317,10 @@
        if (obj)
           vkr_log("object %" PRIu64 " has type %d, not %d", id, obj->type, type);
@@ -162,7 +162,7 @@
     }
  
 --- a/src/venus/vkr_descriptor_set.c
-+++ a/src/venus/vkr_descriptor_set.c
++++ b/src/venus/vkr_descriptor_set.c
 @@ -4,6 +4,7 @@
   */
  
@@ -238,7 +238,7 @@
     vk->UpdateDescriptorSets(args->device, args->descriptorWriteCount,
                              args->pDescriptorWrites, args->descriptorCopyCount,
 --- a/src/venus/vkr_device_memory.c
-+++ a/src/venus/vkr_device_memory.c
++++ b/src/venus/vkr_device_memory.c
 @@ -3,6 +3,7 @@
   * SPDX-License-Identifier: MIT
   */
@@ -383,7 +383,7 @@
        };
        return out_blob->u.fd >= 0;
 --- a/src/venus/vkr_device_object.py
-+++ a/src/venus/vkr_device_object.py
++++ b/src/venus/vkr_device_object.py
 @@ -20,6 +20,8 @@
     vn_replace_{create_cmd}_args_handle(args);
     args->ret = vk->{proc_create}(args->device, args->{create_info}, NULL,
@@ -394,7 +394,7 @@
  }}
  '''
 --- a/src/venus/vkr_image.c
-+++ a/src/venus/vkr_image.c
++++ b/src/venus/vkr_image.c
 @@ -21,6 +21,28 @@
        ext_create_info->handleTypes &= ~VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
  }
@@ -478,7 +478,7 @@
     vn_replace_vkGetDeviceImageMemoryRequirements_args_handle(args);
     vk->GetDeviceImageMemoryRequirements(args->device, args->pInfo,
 --- a/src/venus/vkr_image.h
-+++ a/src/venus/vkr_image.h
++++ b/src/venus/vkr_image.h
 @@ -8,13 +8,20 @@
  
  #include "vkr_common.h"
@@ -501,7 +501,7 @@
  VKR_DEFINE_OBJECT_CAST(image_view, VK_OBJECT_TYPE_IMAGE_VIEW, VkImageView)
  
 --- a/src/venus/vkr_physical_device.c
-+++ a/src/venus/vkr_physical_device.c
++++ b/src/venus/vkr_physical_device.c
 @@ -276,6 +276,13 @@
     for (uint32_t i = 0; i < count; i++) {
        VkExtensionProperties *props = &exts[i];
@@ -517,7 +517,7 @@
           physical_dev->KHR_external_memory_fd = true;
        else if (!strcmp(props->extensionName, "VK_EXT_external_memory_dma_buf"))
 --- a/src/venus/vkr_pipeline.c
-+++ a/src/venus/vkr_pipeline.c
++++ b/src/venus/vkr_pipeline.c
 @@ -7,6 +7,102 @@
  
  #include "vkr_pipeline_gen.h"
@@ -721,7 +721,7 @@
     mtx_lock(&queue->sync_thread.mutex);
     while (true) {
 --- a/src/venus/vkr_renderer.c
-+++ a/src/venus/vkr_renderer.c
++++ b/src/venus/vkr_renderer.c
 @@ -226,7 +226,7 @@
     TRACE_FUNC();
  
@@ -743,7 +743,43 @@
  
  #include "venus-protocol/vn_protocol_renderer_dispatches.h"
  
-@@ -254,6 +257,10 @@
+@@ -186,8 +189,24 @@
+ }
+ 
+ static void
+-vkr_ring_relax(uint32_t *iter)
++vkr_ring_relax(struct vkr_ring *ring, uint32_t *iter)
+ {
++#ifdef __aarch64__
++   /* The next command often comes some microseconds later: the processor sleeps
++    * until the guest writes to the tail (or a moment is over), which costs next to
++    * nothing and is noticed at once.
++    */
++   if (*iter < 32) {
++      uint32_t tail;
++      (*iter)++;
++      __asm__ volatile("ldaxr %w0, [%1]" : "=r"(tail) : "r"(ring->control.tail) : "memory");
++      if (tail == ring->buffer.cur)
++         __asm__ volatile("wfe" ::: "memory");
++      else
++         __asm__ volatile("clrex" ::: "memory");
++      return;
++   }
++#endif
+    /* TODO do better */
+    const uint32_t busy_wait_order = 4;
+    const uint32_t base_sleep_us = 10;
+@@ -199,7 +218,8 @@
+    }
+ 
+    const uint32_t shift = util_last_bit(*iter) - busy_wait_order - 1;
+-   const uint32_t us = base_sleep_us << shift;
++   /* the guest may stand still until this is over */
++   const uint32_t us = MIN2(base_sleep_us << shift, 40);
+    const struct timespec ts = {
+       .tv_sec = us / 1000000,
+       .tv_nsec = (us % 1000000) * 1000,
+@@ -254,6 +274,10 @@
  
     snprintf(thread_name, ARRAY_SIZE(thread_name), "vkr-ring-%d", ctx->ctx_id);
     u_thread_setname(thread_name);
@@ -754,3 +790,12 @@
     if (ring->prio_valid && setpriority(PRIO_PROCESS, 0, ring->prio)) {
  #ifdef DEBUG
        /* Currently venus doesn't forward the CAP_SYS_NICE request upon forking, so
+@@ -335,7 +359,7 @@
+             }
+          }
+ 
+-         vkr_ring_relax(&relax_iter);
++         vkr_ring_relax(ring, &relax_iter);
+       }
+    }
+ 

@@ -1,7 +1,8 @@
 // The other end of drivers/display, drivers/audio (protocol/disp.h, pcm.h): what native/screen.cc is on Android. Pictures lie in dma-bufs of the kernel's heap; the finished ones are put together
-// here and handed to QEMU's virtio-gpu. The colours stay in HarmonyOS' order (red first), though virtio-gpu calls it "blue first": the app knows it (ios/App/Engine/Screen.swift).
+// here and handed to QEMU's virtio-gpu. With Droidmony's own engine nothing is put together here: it is told which pictures lie where, and the iPhone's graphics chip does it (give(), protocol/layers.h). The colours stay in HarmonyOS' order (red first), though virtio-gpu calls it "blue first": the app knows it (ios/App/Engine/Screen.swift).
 #include "host.h"
 #include "../../protocol/disp.h"
+#include "../../protocol/layers.h"
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
 #include <drm/virtgpu_drm.h>
@@ -21,11 +22,13 @@
 #include <time.h>
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <thread>
-volatile uint64_t frames; volatile int asleep;
+volatile uint64_t frames; volatile int asleep; bool layers;
 static uint64_t now(){ timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return (uint64_t)t.tv_sec*1000000000ull+(uint64_t)t.tv_nsec; }
 static int W,H,HZ,DPI;
 // ---- the panel ----
@@ -41,12 +44,13 @@ bool screen_open(int w,int h,int hz,int dpi){ W=w; H=h; HZ=hz; DPI=dpi; int f=-1
 static void flush(int y0,int y1){ if(panel.fd<0||y0>=y1)return; drm_clip_rect c{0,(unsigned short)y0,(unsigned short)W,(unsigned short)y1}; drm_mode_fb_dirty_cmd d{}; d.fb_id=panel.fb; d.num_clips=1; d.clips_ptr=(uint64_t)&c; xioctl(panel.fd,DRM_IOCTL_MODE_DIRTYFB,&d); }
 
 // ---- pictures ---- a dma-buf is known everywhere by the number of its file
-struct Pic{ uint8_t*p; size_t n; ~Pic(){ munmap(p,n); } }; typedef std::shared_ptr<Pic> P; static std::map<uint64_t,P> pics; static std::mutex bm;
+struct Pic{ uint8_t*p; size_t n; uint32_t id=0; /* the engine's number for it, 0: it does not see it */ ~Pic(){ munmap(p,n); } }; typedef std::shared_ptr<Pic> P; static std::map<uint64_t,P> pics; static std::mutex bm;
 static P pic(uint64_t ino){ std::lock_guard<std::mutex> g(bm); auto i=pics.find(ino); return i==pics.end()?nullptr:i->second; }
-/** Memory of the engine's that the graphics chip sees, too (ios/engine/gpu.c). Only programs of Venus may ask for some, so this passes for one. */
-static int shared(size_t n){ static int g=[]{ int f=open("/dev/dri/renderD128",O_RDWR|O_CLOEXEC); drm_virtgpu_context_set_param c{VIRTGPU_CONTEXT_PARAM_CAPSET_ID,4}; drm_virtgpu_context_init i{}; i.num_params=1; i.ctx_set_params=(uint64_t)&c; if(f>=0&&ioctl(f,(int)DRM_IOCTL_VIRTGPU_CONTEXT_INIT,&i)){ close(f); f=-1; } if(f<0)say("graphics: no memory: %s",strerror(errno)); return f; }(); if(g<0)return -1;
-  drm_virtgpu_resource_create_blob b{}; b.blob_mem=VIRTGPU_BLOB_MEM_HOST3D; b.blob_flags=VIRTGPU_BLOB_FLAG_USE_MAPPABLE|VIRTGPU_BLOB_FLAG_USE_SHAREABLE; b.size=(n+16383)&~(size_t)16383; if(xioctl(g,DRM_IOCTL_VIRTGPU_RESOURCE_CREATE_BLOB,&b))return -1; drm_prime_handle p{}; p.handle=b.bo_handle; p.flags=DRM_CLOEXEC|DRM_RDWR; p.fd=-1; int r=xioctl(g,DRM_IOCTL_PRIME_HANDLE_TO_FD,&p); drm_gem_close q{}; q.handle=b.bo_handle; xioctl(g,DRM_IOCTL_GEM_CLOSE,&q); return r?-1:p.fd; }
-static int heap(size_t n){ static bool chip=access("/dev/dma_heap/system",F_OK)!=0; if(chip)return shared(n); static int h=open("/dev/dma_heap/system",O_RDONLY|O_CLOEXEC); dma_heap_allocation_data a{}; a.len=(n+4095)&~(size_t)4095; a.fd_flags=O_RDWR|O_CLOEXEC; return h<0||ioctl(h,(int)DMA_HEAP_IOCTL_ALLOC,&a)?-1:(int)a.fd; }
+/** Memory of the engine's that the graphics chip sees, too (ios/engine/gpu.c). Only programs of Venus may ask for some, so this passes for one; with a row of orders of its own (1), whose fences say when a picture has left the screen. */
+static int card(){ static int g=[]{ int f=open("/dev/dri/renderD128",O_RDWR|O_CLOEXEC); drm_virtgpu_context_set_param c[2]={{VIRTGPU_CONTEXT_PARAM_CAPSET_ID,4},{VIRTGPU_CONTEXT_PARAM_NUM_RINGS,2}}; drm_virtgpu_context_init i{}; i.num_params=2; i.ctx_set_params=(uint64_t)c; if(f>=0&&ioctl(f,(int)DRM_IOCTL_VIRTGPU_CONTEXT_INIT,&i)){ close(f); f=-1; } if(f<0)say("graphics: no memory: %s",strerror(errno)); return f; }(); return g; }
+static int shared(size_t n,uint32_t*id){ int g=card(); if(g<0)return -1;
+  drm_virtgpu_resource_create_blob b{}; b.blob_mem=VIRTGPU_BLOB_MEM_HOST3D; b.blob_flags=VIRTGPU_BLOB_FLAG_USE_MAPPABLE|VIRTGPU_BLOB_FLAG_USE_SHAREABLE; b.size=(n+16383)&~(size_t)16383; if(xioctl(g,DRM_IOCTL_VIRTGPU_RESOURCE_CREATE_BLOB,&b))return -1; drm_prime_handle p{}; p.handle=b.bo_handle; p.flags=DRM_CLOEXEC|DRM_RDWR; p.fd=-1; int r=xioctl(g,DRM_IOCTL_PRIME_HANDLE_TO_FD,&p); drm_gem_close q{}; q.handle=b.bo_handle; xioctl(g,DRM_IOCTL_GEM_CLOSE,&q); if(id)*id=b.res_handle; return r?-1:p.fd; }
+static int heap(size_t n,uint32_t*id=nullptr){ static bool chip=access("/dev/dma_heap/system",F_OK)!=0; if(chip||(id&&layers)){ int f=shared(n,id); if(chip||f>=0)return f; if(id)*id=0; } static int h=open("/dev/dma_heap/system",O_RDONLY|O_CLOEXEC); dma_heap_allocation_data a{}; a.len=(n+4095)&~(size_t)4095; a.fd_flags=O_RDWR|O_CLOEXEC; return h<0||ioctl(h,(int)DMA_HEAP_IOCTL_ALLOC,&a)?-1:(int)a.fd; }
 
 static inline uint32_t half(uint16_t h){ int e=h>>10&31; if(h&0x8000||!e)return 0; float f=ldexpf((float)((h&1023)|1024),e-25); f=f>=1?1:f<=.0031308f?f*12.92f:1.055f*powf(f,1/2.4f)-.055f; return (uint32_t)(f*255+.5f); }
 /** One dot as red, green, blue, opacity, from the lowest byte on. */
@@ -67,8 +71,17 @@ static bool put(int s,const DMsg&m,int fd,int how=0){ iovec v={(void*)&m,D_HEAD}
 static int get(int s,DMsg&m,int*fds){ iovec v={&m,sizeof m}; alignas(8) char c[CMSG_SPACE(4*(D_MAXL+1))]; msghdr h{}; h.msg_iov=&v; h.msg_iovlen=1; h.msg_control=c; h.msg_controllen=sizeof c; ssize_t r; do r=recvmsg(s,&h,MSG_CMSG_CLOEXEC); while(r<0&&errno==EINTR); if(r<(ssize_t)D_HEAD)return -1; int n=0; for(cmsghdr*q=CMSG_FIRSTHDR(&h);q;q=CMSG_NXTHDR(&h,q))if(q->cmsg_type==SCM_RIGHTS){ int k=(int)((q->cmsg_len-CMSG_LEN(0))/4); for(int i=0;i<k;i++){ int f; memcpy(&f,CMSG_DATA(q)+4*i,4); if(n<=D_MAXL)fds[n++]=f; else close(f); } } return n; }
 static int comp=-1; static std::mutex cm; static void tell(uint32_t type,uint64_t seq){ std::lock_guard<std::mutex> g(cm); if(comp<0)return; DMsg m; memset(&m,0,D_HEAD); m.type=type; m.seq=seq; put(comp,m,-1,type==D_VSYNC?MSG_DONTWAIT:0); }
 static void beats(){ setpriority(PRIO_PROCESS,(id_t)syscall(SYS_gettid),-8); uint64_t len=1000000000ull/(uint64_t)HZ,t=now(); for(;;){ t+=len; uint64_t n=now(); if(t<n)t=n; timespec x={(time_t)(t/1000000000),(long)(t%1000000000)}; clock_nanosleep(CLOCK_MONOTONIC,TIMER_ABSTIME,&x,nullptr); tell(D_VSYNC,t); } }
-static void show(DMsg&m,int*fds,int nf){ for(int i=0;i<nf;i++){ pollfd q={fds[i],POLLIN,0}; poll(&q,1,3000); close(fds[i]); } { std::lock_guard<std::mutex> g(pm); if(panel.p){ if(m.n>D_MAXL)m.n=D_MAXL; bool whole=m.n&&!(m.l[0].flags&1)&&m.l[0].dst[0]<=0&&m.l[0].dst[1]<=0&&m.l[0].dst[0]+m.l[0].dst[2]>=W&&m.l[0].dst[1]+m.l[0].dst[3]>=H; if(!whole)for(int y=0;y<H;y++)memset(panel.p+(size_t)y*panel.row,0,(size_t)W*4); for(uint32_t i=0;i<m.n;i++)draw(m.l[i],i==0); flush(0,H); } } if(!frames++){ say("first picture: %u layers",m.n); app_event("picture"); } tell(D_DONE,m.seq); }
-static void alloc(int s,DMsg&m,std::set<uint64_t>&mine){ size_t n=((m.size+4095)&~4095ull)+D_META; int f=m.size&&m.size<1ull<<31?heap(n):-1; if(f>=0){ struct stat st; void*p=fstat(f,&st)?MAP_FAILED:mmap(nullptr,n,PROT_READ|PROT_WRITE,MAP_SHARED,f,0); if(p==MAP_FAILED){ close(f); f=-1; } else { auto b=std::make_shared<Pic>(); b->p=(uint8_t*)p; b->n=n; { std::lock_guard<std::mutex> g(bm); pics[st.st_ino]=b; } { std::lock_guard<std::mutex> g(sm); strides[st.st_ino]=m.stride; } m.seq=st.st_ino; mine.insert(st.st_ino); } } if(f<0)say("no memory for a picture of %dx%d (%llu bytes): %s",m.w,m.h,(unsigned long long)m.size,strerror(errno)); put(s,m,f); if(f>=0)close(f); }
+// ---- without copying ----
+/** Those that wait until the pictures before them are free. */
+static struct { std::mutex m; std::condition_variable c; std::deque<std::pair<int,uint64_t>> q; } leaves;
+static void leaving(){ setpriority(PRIO_PROCESS,(id_t)syscall(SYS_gettid),-8); for(;;){ std::pair<int,uint64_t> x; { std::unique_lock<std::mutex> l(leaves.m); leaves.c.wait(l,[]{ return !leaves.q.empty(); }); x=leaves.q.front(); leaves.q.pop_front(); } pollfd p={x.first,POLLIN,0}; poll(&p,1,3000); close(x.first); tell(D_DONE,x.second); } }
+/** Tells the engine which pictures lie where; false if it does not see one of them. */
+static bool give(const DMsg&m){ if(!layers||m.n>DM_LAYERS_MOST)return false; DmShownList s; memset(&s,0,sizeof s); s.word=DM_LAYERS; s.version=1; s.width=(uint32_t)W; s.height=(uint32_t)H;
+  for(uint32_t i=0;i<m.n;i++){ const DLayer&d=m.l[i]; DmShownLayer&o=s.l[s.n]; if(d.dst[2]<=0||d.dst[3]<=0||d.alpha<=0)continue; memcpy(o.dst,d.dst,16); memcpy(o.crop,d.crop,16); if(o.crop[2]<=0)o.crop[2]=o.dst[2]; if(o.crop[3]<=0)o.crop[3]=o.dst[3]; o.alpha=d.alpha; o.format=d.fmt; o.flags=(d.flags&3)|(i?0:2); o.color=d.color; if(!(d.flags&1)){ P b=pic(d.ino); if(!b||!b->id)return false; o.id=b->id; std::lock_guard<std::mutex> g(sm); o.row=strides[d.ino]; } s.n++; }
+  drm_virtgpu_execbuffer x{}; x.flags=VIRTGPU_EXECBUF_RING_IDX|VIRTGPU_EXECBUF_FENCE_FD_OUT; x.ring_idx=1; x.command=(uint64_t)&s; x.size=(uint32_t)(DM_LAYERS_HEAD+s.n*sizeof(DmShownLayer)); x.fence_fd=-1; if(xioctl(card(),DRM_IOCTL_VIRTGPU_EXECBUFFER,&x)){ static int said; if(said++<5)say("graphics: list of pictures: %s",strerror(errno)); return false; }
+  { std::lock_guard<std::mutex> g(leaves.m); if(static bool on;!on){ on=true; std::thread(leaving).detach(); } leaves.q.push_back({x.fence_fd,m.seq}); } leaves.c.notify_one(); return true; }
+static void show(DMsg&m,int*fds,int nf){ for(int i=0;i<nf;i++){ pollfd q={fds[i],POLLIN,0}; poll(&q,1,3000); close(fds[i]); } if(m.n>D_MAXL)m.n=D_MAXL; bool given=give(m); if(!given){ std::lock_guard<std::mutex> g(pm); if(panel.p){ bool whole=m.n&&!(m.l[0].flags&1)&&m.l[0].dst[0]<=0&&m.l[0].dst[1]<=0&&m.l[0].dst[0]+m.l[0].dst[2]>=W&&m.l[0].dst[1]+m.l[0].dst[3]>=H; if(!whole)for(int y=0;y<H;y++)memset(panel.p+(size_t)y*panel.row,0,(size_t)W*4); for(uint32_t i=0;i<m.n;i++)draw(m.l[i],i==0); flush(0,H); } } if(!frames++){ say("first picture: %u layers%s",m.n,given?", put together by the phone":""); app_event("picture"); } if(!given)tell(D_DONE,m.seq); }
+static void alloc(int s,DMsg&m,std::set<uint64_t>&mine){ size_t n=((m.size+4095)&~4095ull)+D_META; uint32_t id=0; int f=m.size&&m.size<1ull<<31?heap(n,&id):-1; if(f>=0){ struct stat st; void*p=fstat(f,&st)?MAP_FAILED:mmap(nullptr,n,PROT_READ|PROT_WRITE,MAP_SHARED,f,0); if(p==MAP_FAILED){ close(f); f=-1; } else { auto b=std::make_shared<Pic>(); b->p=(uint8_t*)p; b->n=n; b->id=id; { std::lock_guard<std::mutex> g(bm); pics[st.st_ino]=b; } { std::lock_guard<std::mutex> g(sm); strides[st.st_ino]=m.stride; } m.seq=st.st_ino; mine.insert(st.st_ino); } } if(f<0)say("no memory for a picture of %dx%d (%llu bytes): %s",m.w,m.h,(unsigned long long)m.size,strerror(errno)); put(s,m,f); if(f>=0)close(f); }
 static void drop(uint64_t ino){ { std::lock_guard<std::mutex> g(bm); pics.erase(ino); } std::lock_guard<std::mutex> g(sm); strides.erase(ino); }
 
 // ---- sound ---- the clock takes the samples out of the driver's memory and hands them to the app

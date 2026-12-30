@@ -12,7 +12,7 @@ iDroidmony starts HUAWEI's own HarmonyOS 7, the one of the Pura 70 Pro+, on an i
 ## What it does
 
 - **An engine for JIT.** iPhone and HarmonyOS have the same kind of processor, so most instructions are taken over as they are.
-- **Drawing with the phone's GPU**, as a trial: HarmonyOS' Vulkan goes to Metal through MoltenVK or KosmicKrisp.
+- **Drawing with Metal:** HarmonyOS' Vulkan goes to Metal through MoltenVK or KosmicKrisp, and Metal puts the screen together straight from the machine's memory.
 - **The firmware from HUAWEI's server**, fetched and prepared by the app itself. None of it is in this repository.
 - **JIT with one button**, by StikDebug or the one inside LiveContainer-Ultimate.
 - **Touch, on-screen keyboard, power and volume buttons, logs.**
@@ -75,9 +75,10 @@ If it says that JIT is off, tap "Switch JIT on with StikDebug", which uses the S
 
 | Setting | Suggestion |
 |---|---|
-| Drawing | "GPU, a trial: MoltenVK", used on an iPhone 18 Pro; go back to "Processors" if the picture is wrong |
-| Pictures per second | 60 with the GPU |
-| Width | 480; more is sharper, but slower |
+| Drawing | "Metal: MoltenVK" (the default), used on an iPhone 18 Pro; choose "Processors" if HarmonyOS does not start or the picture is wrong |
+| Animations | on; off makes slow phones quicker |
+| Pictures per second | 60 (the default) |
+| Width | 720 (the default); 480 is quicker, 1080 sharper |
 | Memory, Processor cores, Time in HarmonyOS | Automatic |
 
 Change them before HarmonyOS is started.

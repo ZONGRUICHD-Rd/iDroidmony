@@ -1,20 +1,63 @@
-// The machine's screen: QEMU gives it as a VNC server on a unix socket, only what has changed since the last time. The fingers go back over the control line, not over VNC, which knows one pointer only.
-import MetalKit
+// The machine's screen. Droidmony's own engine tells which of HarmonyOS' pictures lie where, and the phone's graphics chip puts them together straight on the panel (Compose.swift), from a thread of its own: neither the machine's processors nor
+// the app's main thread have to do with it. QEMU gives the screen as a VNC server on a unix socket, only what has changed since the last time. The fingers go back over the control line, not over VNC, which knows one pointer only.
+import Metal
+import QuartzCore
 import SwiftUI
 import UIKit
 
-/// A small VNC client: raw pictures in QEMU's own form. The bytes come as HarmonyOS has drawn them, red first (ios/guest/screen.cc).
 final class Screen {
-    private(set) var width = 0, height = 0, pixels: UnsafeMutableRawPointer?; let lock = NSLock(); var dirty = false; private(set) var updates = 0
+    private(set) var width = 0, height = 0, pixels: UnsafeMutableRawPointer?; private let lock = NSCondition(), drawing = NSLock()
+    // what is to be shown: the engine's latest list, or `pixels`
+    private var layers: [DmLayer] = [], size = (w: 0, h: 0), frame: UInt64 = 0, listed = false, new = false
+    // where to
+    private var panel: CAMetalLayer?, rests = false, going = false; private let device = MTLCreateSystemDefaultDevice()
+    /// The shortest time one picture stays: so they come evenly, though HarmonyOS is done with one sooner and with another later.
+    var stay = 0.0
+    /// Tells the engine what is on the screen, so that HarmonyOS gets its other pictures back (dm_shown).
+    var shown: ((UInt64, Int32) -> Void)?; private var reading: [UInt64: Int] = [:], taken: UInt64 = 0, told: (UInt64, Int32) = (0, 0)
+
+    /// A list of Droidmony's own engine.
+    func show(_ n: UInt64, _ l: UnsafeBufferPointer<DmLayer>, _ w: Int, _ h: Int) { let a = Array(l); lock.lock(); frame = n; layers = a; size = (w, h); listed = true; new = true; lock.signal(); lock.unlock() }
+    /// Where the pictures go from now on.
+    func attach(_ p: CAMetalLayer) { lock.lock(); panel = p; new = true; let first = !going; going = true; lock.signal(); lock.unlock(); if first { let t = Thread { self.run() }; t.name = "screen"; t.qualityOfService = .userInteractive; t.start() } }
+    /// iOS ends an app that uses the graphics chip in the background. When this returns, nothing is under way.
+    func rest(_ on: Bool) { drawing.lock(); lock.lock(); rests = on; new = true; lock.signal(); lock.unlock(); drawing.unlock() }
+
+    private func run() {
+        guard let device, let queue = device.makeCommandQueue(), let c = Composer(device, .bgra8Unorm) else { print("screen: no Metal"); return }; var turn = 0, copies: [MTLTexture?] = [nil, nil, nil], count = 0, short = 0, long = 0, last = 0.0, since = CACurrentMediaTime()
+        while true { autoreleasepool {
+            lock.lock(); while !new { lock.wait() }; new = false; let p = rests ? nil : panel; lock.unlock()
+            let d = p?.nextDrawable() // waits while the panel still has enough: what has come in the meantime is shown at once then
+            drawing.lock(); defer { drawing.unlock() }; lock.lock(); new = false; let away = rests, list = listed, n = frame, ls = layers, s = list ? size : (w: width, h: height); if list { taken = n }; var t: MTLTexture?
+            if !list, !away, d != nil, let q = pixels, s.w > 0 { turn = (turn + 1) % 3; if copies[turn]?.width != s.w || copies[turn]?.height != s.h { let m = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: s.w, height: s.h, mipmapped: false); m.usage = .shaderRead; copies[turn] = device.makeTexture(descriptor: m) }; t = copies[turn]; t?.replace(region: MTLRegionMake2D(0, 0, s.w, s.h), mipmapLevel: 0, withBytes: q, bytesPerRow: s.w * 4) }
+            lock.unlock(); report(); guard !away, let d, s.w > 0, s.h > 0, list || t != nil else { if !away, p != nil, d == nil { again() }; return }
+            let r = MTLRenderPassDescriptor(), a = r.colorAttachments[0]!; a.texture = d.texture; a.loadAction = .clear; a.storeAction = .store; a.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1); guard let b = queue.makeCommandBuffer(), let e = b.makeRenderCommandEncoder(descriptor: r) else { return }
+            let target = MTLSize(width: d.texture.width, height: d.texture.height, depth: 1), tw = Float(target.width) / Float(s.w), th = Float(target.height) / Float(s.h), f = SIMD2(min(tw, th) / tw, min(tw, th) / th) // as large as possible, never out of shape
+            if list { c.draw(ls, s.w, s.h, e, target: target, scale: f) } else if let t { c.draw(t, e, target: target, scale: f) }; e.endEncoding()
+            if list { lock.lock(); reading[n, default: 0] += 1; lock.unlock(); b.addCompletedHandler { [self] _ in lock.lock(); reading[n]! -= 1; if reading[n] == 0 { reading[n] = nil }; lock.unlock(); report() } }
+            #if targetEnvironment(simulator)
+            b.present(d)
+            #else
+            if stay > 0 { b.present(d, afterMinimumDuration: stay) } else { b.present(d) }
+            #endif
+            b.commit(); b.waitUntilScheduled()
+            // for the log: how even it is
+            let now = CACurrentMediaTime(), gap = now - last; last = now; count += 1; if gap > 0.025, gap < 0.2 { if gap < 0.05 { short += 1 } else { long += 1 } }; if now - since > 10 { if count > 100 { print(String(format: "screen: %.0f pictures in a second, %d after 25 ms or more, %d after 50 or more", Double(count) / (now - since), short, long)) }; count = 0; short = 0; long = 0; since = now } } }
+    }
+    /// The panel gave nothing to draw on: once more, a little later.
+    private func again() { DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.05) { [self] in lock.lock(); new = true; lock.signal(); lock.unlock() } }
+    /// Frames before the one that was taken last are free, but for those the chip still reads.
+    private func report() { lock.lock(); defer { lock.unlock() }; guard taken > 0 else { return }; let low = reading.keys.min(), x: (UInt64, Int32) = low.map { ($0, 1) } ?? (taken, listed ? 1 : 0); if x.0 > told.0 || (x.0 == told.0 && x.1 < told.1) { told = x; shown?(x.0, x.1) } }
+
     func connect(_ w: Wire) throws {
         let no = Trouble(t("QEMU does not show the screen.", "QEMU没有提供画面。")); guard w.read(12) != nil else { throw no }; w.send(Data("RFB 003.008\n".utf8)); guard let n = w.read(1), n[0] > 0, w.read(Int(n[0])) != nil else { throw no }; w.send(Data([1])); guard let r = w.read(4), r.u32(0) == 0 else { throw no }; w.send(Data([1])); guard let i = w.read(24), let _ = w.read(Int(i.be32(20))) else { throw no }
         size(Int(i.be16(0)), Int(i.be16(2)))
         w.send(Data([0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0])); w.send(Data([2, 0, 0, 2, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0x21])) // 32 bits, the lowest byte first; raw, and the size may change
         let th = Thread { self.ask(w, false); while self.next(w) {} }; th.qualityOfService = .userInteractive; th.name = "screen"; th.start()
     }
-    /// A picture of Droidmony's own engine.
-    func show(_ p: UnsafePointer<UInt8>, _ w: Int, _ h: Int, _ row: Int) { size(w, h); lock.lock(); if let q = pixels { if row == w * 4 { memcpy(q, p, row * h) } else { for y in 0 ..< h { memcpy(q + y * w * 4, p + y * row, w * 4) } } }; dirty = true; updates += 1; lock.unlock() }
-    private func size(_ w: Int, _ h: Int) { lock.lock(); defer { lock.unlock() }; if w == width, h == height { return }; pixels?.deallocate(); width = w; height = h; pixels = .allocate(byteCount: max(4, w * h * 4), alignment: 16384); memset(pixels!, 0, w * h * 4); dirty = true }
+    /// A picture of Droidmony's own engine where the machine has put it together itself.
+    func show(_ p: UnsafePointer<UInt8>, _ w: Int, _ h: Int, _ row: Int) { size(w, h); lock.lock(); if let q = pixels { if row == w * 4 { memcpy(q, p, row * h) } else { for y in 0 ..< h { memcpy(q + y * w * 4, p + y * row, w * 4) } } }; listed = false; new = true; lock.signal(); lock.unlock() }
+    private func size(_ w: Int, _ h: Int) { lock.lock(); defer { lock.unlock() }; if w == width, h == height { return }; pixels?.deallocate(); width = w; height = h; pixels = .allocate(byteCount: max(4, w * h * 4), alignment: 16384); memset(pixels!, 0, w * h * 4) }
     private func ask(_ w: Wire, _ more: Bool) { w.send(Data([3, more ? 1 : 0, 0, 0, 0, 0, UInt8(width >> 8), UInt8(width & 255), UInt8(height >> 8), UInt8(height & 255)])) }
     private func next(_ w: Wire) -> Bool {
         guard let k = w.read(1) else { return false }
@@ -22,7 +65,7 @@ final class Screen {
         case 0: guard let h = w.read(3) else { return false }; var all = true
             for _ in 0 ..< h.be16(1) { guard let r = w.read(12) else { return false }; let x = Int(r.be16(0)), y = Int(r.be16(2)), rw = Int(r.be16(4)), rh = Int(r.be16(6)); let e = Int32(bitPattern: r.be32(8)); if e == -223 { size(rw, rh); all = false; continue }; guard e == 0, x + rw <= width, y + rh <= height, let p = pixels else { return false }
                 if x == 0, rw == width { guard w.read(p + y * width * 4, rw * rh * 4) else { return false } } else { for l in y ..< y + rh { guard w.read(p + (l * width + x) * 4, rw * 4) else { return false } } } }
-            lock.lock(); dirty = true; updates += 1; lock.unlock(); ask(w, all)
+            lock.lock(); listed = false; new = true; lock.signal(); lock.unlock(); ask(w, all)
         case 1: guard let h = w.read(5), w.read(Int(h.be16(3)) * 6) != nil else { return false }
         case 2: break
         case 3: guard let h = w.read(7), w.read(Int(h.be32(3))) != nil else { return false }
@@ -33,30 +76,16 @@ final class Screen {
 private extension Data { func be16(_ o: Int) -> UInt16 { UInt16(self[startIndex + o]) << 8 | UInt16(self[startIndex + o + 1]) }; func be32(_ o: Int) -> UInt32 { UInt32(be16(o)) << 16 | UInt32(be16(o + 2)) } }
 
 /// Shows the picture and takes fingers and keys.
-final class ScreenView: MTKView, MTKViewDelegate, UIKeyInput {
-    private let machine: Machine; private let queue: MTLCommandQueue, pipe: MTLRenderPipelineState; private var texture: MTLTexture?; private var fingers: [UITouch: Int] = [:]; private var three: [UITouch: CGPoint] = [:], taken = false; var menu: () -> Void = {}
-    init?(_ m: Machine) {
-        guard let d = MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue() else { return nil }; machine = m; queue = q
-        let s = """
-        #include <metal_stdlib>
-        using namespace metal; struct V { float4 p [[position]]; float2 t; };
-        vertex V v(uint i [[vertex_id]], constant float2 &s [[buffer(0)]]) { float2 c = float2(i & 1, i >> 1); return { float4((c * 2 - 1) * s * float2(1, -1), 0, 1), c }; }
-        fragment float4 f(V i [[stage_in]], texture2d<float> x [[texture(0)]]) { constexpr sampler a(filter::linear); return float4(x.sample(a, i.t).rgb, 1); }
-        """
-        let p = MTLRenderPipelineDescriptor(); guard let l = try? d.makeLibrary(source: s, options: nil) else { return nil }; p.vertexFunction = l.makeFunction(name: "v"); p.fragmentFunction = l.makeFunction(name: "f"); p.colorAttachments[0].pixelFormat = .bgra8Unorm; guard let r = try? d.makeRenderPipelineState(descriptor: p) else { return nil }; pipe = r
-        super.init(frame: .zero, device: d); colorPixelFormat = .bgra8Unorm; clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1); delegate = self; isMultipleTouchEnabled = true; preferredFramesPerSecond = 60; isOpaque = true
-    }
+final class ScreenView: UIView, UIKeyInput {
+    private let machine: Machine; private var fingers: [UITouch: Int] = [:]; private var three: [UITouch: CGPoint] = [:], taken = false; var menu: () -> Void = {}
+    override class var layerClass: AnyClass { CAMetalLayer.self }
+    init(_ m: Machine) { machine = m; super.init(frame: .zero); let l = layer as! CAMetalLayer; l.device = MTLCreateSystemDefaultDevice(); l.pixelFormat = .bgra8Unorm; l.framebufferOnly = true; l.maximumDrawableCount = 3; l.isOpaque = true; l.backgroundColor = UIColor.black.cgColor; isMultipleTouchEnabled = true; isOpaque = true }
     required init(coder: NSCoder) { fatalError() }
     /// Where the picture lies in the view: as large as possible, never out of shape.
     private var place: CGRect { let w = CGFloat(machine.width), h = CGFloat(machine.height), k = min(bounds.width / w, bounds.height / h); return CGRect(x: (bounds.width - w * k) / 2, y: (bounds.height - h * k) / 2, width: w * k, height: h * k) }
-    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { machine.screen.lock.lock(); machine.screen.dirty = true; machine.screen.lock.unlock() }
-    func draw(in view: MTKView) {
-        let s = machine.screen; s.lock.lock(); guard s.dirty, let p = s.pixels, s.width > 0 else { s.lock.unlock(); return }
-        if texture?.width != s.width || texture?.height != s.height { let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: s.width, height: s.height, mipmapped: false); t.usage = .shaderRead; texture = device?.makeTexture(descriptor: t) }
-        texture?.replace(region: MTLRegionMake2D(0, 0, s.width, s.height), mipmapLevel: 0, withBytes: p, bytesPerRow: s.width * 4); s.dirty = false; s.lock.unlock()
-        guard let t = texture, bounds.width > 0, let d = currentDrawable, let r = currentRenderPassDescriptor, let b = queue.makeCommandBuffer(), let e = b.makeRenderCommandEncoder(descriptor: r) else { return }
-        var k = SIMD2<Float>(Float(place.width / bounds.width), Float(place.height / bounds.height)); e.setRenderPipelineState(pipe); e.setVertexBytes(&k, length: 8, index: 0); e.setFragmentTexture(t, index: 0); e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4); e.endEncoding(); b.present(d); b.commit()
-    }
+    override func layoutSubviews() { super.layoutSubviews(); lay() }
+    override func didMoveToWindow() { super.didMoveToWindow(); lay() }
+    private func lay() { guard bounds.width > 0, bounds.height > 0, let w = window else { return }; let l = layer as! CAMetalLayer, k = w.screen.nativeScale; l.contentsScale = k; l.drawableSize = CGSize(width: (bounds.width * k).rounded(), height: (bounds.height * k).rounded()); machine.screen.attach(l) }
 
     // ---- fingers ----  three from the top open Droidmony's menu; HarmonyOS no longer has them then
     private func point(_ t: UITouch) -> CGPoint { let q = t.location(in: self), r = place; return CGPoint(x: (q.x - r.minX) / r.width * CGFloat(machine.width), y: (q.y - r.minY) / r.height * CGFloat(machine.height)) }
@@ -88,6 +117,6 @@ enum Keys {
 
 struct ScreenBox: UIViewRepresentable {
     let machine: Machine; @Binding var typing: Bool; let menu: () -> Void
-    func makeUIView(context: Context) -> UIView { guard let v = ScreenView(machine) else { return UIView() }; v.menu = menu; DispatchQueue.main.async { v.becomeFirstResponder() }; return v }
+    func makeUIView(context: Context) -> UIView { let v = ScreenView(machine); v.menu = menu; DispatchQueue.main.async { v.becomeFirstResponder() }; return v }
     func updateUIView(_ u: UIView, context: Context) { guard let v = u as? ScreenView else { return }; v.menu = menu; if v.typing != typing { v.typing = typing; v.becomeFirstResponder() } }
 }

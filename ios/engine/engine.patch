@@ -44,7 +44,35 @@
      }
      b = find(m, h, va, pa, flags, gen); /* another CPU may have just made it: ours is dropped (its space stays used until a flush) */
      if (b) {
-@@ -758,7 +754,9 @@
+@@ -485,7 +481,26 @@
+         __asm__ volatile("clrex" ::: "memory");
+     }
+     pthread_mutex_lock(&p->wake_mu);
+-    if (!p->wake_pending) {
++    if (deadline && t0 + wait_ticks >= deadline) {
++        /* The guest's timer has to come in time: its screen beats hang on it. iOS lets
++           a sleep end later than asked, by up to a quarter of its length, to wake up
++           for several at once. So only a part of the rest is asked for at a time, and
++           the last 40 us are waited for awake. */
++        while (!p->wake_pending) {
++            now = mach_absolute_time();
++            if (now >= deadline) break;
++            uint64_t rest = deadline - now;
++            if (rest > 24 * 40) {
++                rest = rest * 3 / 4;
++                struct timespec ts = {0, (long)rest * 1000 / 24};
++                pthread_cond_timedwait_relative_np(&p->wake_cv, &p->wake_mu, &ts);
++            } else {
++                pthread_mutex_unlock(&p->wake_mu);
++                while (!__atomic_load_n(&p->wake_pending, __ATOMIC_ACQUIRE) && mach_absolute_time() < deadline) __asm__ volatile("yield" ::: "memory");
++                pthread_mutex_lock(&p->wake_mu);
++            }
++        }
++    } else if (!p->wake_pending) {
+         struct timespec ts = {(time_t)(wait_ticks / 24000000), (long)(wait_ticks % 24000000) * 1000 / 24};
+         pthread_cond_timedwait_relative_np(&p->wake_cv, &p->wake_mu, &ts);
+     }
+@@ -758,7 +773,9 @@
              return;
          }
          m->slot_xpa[idx] = page_pa | 1;

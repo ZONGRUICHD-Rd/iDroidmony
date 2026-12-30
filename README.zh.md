@@ -12,7 +12,7 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 ## 功能
 
 - **支持 JIT 的引擎。** iPhone 和 HarmonyOS 用的是同一类处理器，大部分指令可以原样执行。
-- **用手机的 GPU 绘制**（试验）：HarmonyOS 的 Vulkan 经 MoltenVK 或 KosmicKrisp 转为 Metal。
+- **用 Metal 绘制**：HarmonyOS 的 Vulkan 经 MoltenVK 或 KosmicKrisp 转为 Metal，屏幕也由 Metal 直接从虚拟机的内存合成。
 - **自动获取固件。** 由应用从 HUAWEI 的服务器下载并处理，本仓库不包含任何固件。
 - **一键启用 JIT**，通过 StikDebug 或 LiveContainer-Ultimate 内置的 StikDebug。
 - **触摸、屏幕键盘、电源键和音量键、日志。**
@@ -75,9 +75,10 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 
 | 设置 | 建议 |
 |---|---|
-| 图形绘制 | “GPU（试验）：MoltenVK”，已在 iPhone 18 Pro 上用过；画面异常时改回“处理器” |
-| 每秒帧数 | 使用 GPU 时选 60 |
-| 宽度 | 480；数值越大越清晰，也越慢 |
+| 图形绘制 | “Metal：MoltenVK”（默认），已在 iPhone 18 Pro 上用过；无法启动或画面异常时改用“处理器” |
+| 动画效果 | 打开；手机较慢时可以关闭 |
+| 每秒帧数 | 60（默认） |
+| 宽度 | 720（默认）；480 更快，1080 更清晰 |
 | 内存、处理器核心、HarmonyOS内的时间 | 保持“自动” |
 
 请在启动 HarmonyOS 之前修改。

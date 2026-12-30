@@ -28,5 +28,5 @@ bool prepare(const Conf&c); void set_battery(int level,int state); void set_zone
 extern int input[4];            // the pipes HarmonyOS takes for the kernel's devices: touch screen, buttons, keyboard, mouse
 extern std::atomic<int> slow;    // how many times slower the time runs in the machine
 // screen.cc
-bool screen_open(int w,int h,int hz,int dpi); bool screen_listen(uint64_t magic); void screen_forget(); extern volatile uint64_t frames; extern volatile int asleep;
+bool screen_open(int w,int h,int hz,int dpi); bool screen_listen(uint64_t magic); void screen_forget(); extern volatile uint64_t frames; extern volatile int asleep; extern bool layers; // the engine takes lists of pictures
 void app_event(const char*f,...) __attribute__((format(printf,1,2))); void app_sound(const void*p,size_t n);
