@@ -44,7 +44,29 @@
      }
      b = find(m, h, va, pa, flags, gen); /* another CPU may have just made it: ours is dropped (its space stays used until a flush) */
      if (b) {
-@@ -485,7 +481,26 @@
+@@ -465,7 +461,10 @@
+     /* A thread on another CPU often has something for this one microseconds later
+        (a pipe, a Mach message: macOS is made of these), and waking a sleeping host
+        thread takes far longer than that: watch for it a little first. HV_WFI_SPIN: microseconds. */
+-    int spin_us = hv_knob[HV_K_WFI_SPIN];
++    /* Only where it has been so just before: waits that ended soon make the next one
++       begin awake, long ones let the host's processor sleep at once. */
++    static uint8_t soon[HV_MAX_CPUS];
++    int spin_us = hv_knob[HV_K_WFI_SPIN] ? hv_knob[HV_K_WFI_SPIN] : soon[cpu->index] ? 60 : 0;
+     if (spin_us) {
+         static int sleep_ok = -1; /* does the host's WFE come back soon by itself? (see wfe()) */
+         if (sleep_ok < 0) {
+@@ -474,7 +473,8 @@
+             __asm__ volatile("wfe" ::: "memory");
+             sleep_ok = mach_absolute_time() - t < 24 * 20;
+         }
+-        uint64_t until = mach_absolute_time() + (uint64_t)spin_us * 24;
++        uint64_t until = mach_absolute_time() + (spin_us > 0 ? (uint64_t)spin_us * 24 : 0);
++        if (deadline && deadline < until) until = deadline;
+         for (;;) {
+             uint32_t v;
+             __asm__ volatile("ldaxr %w0, [%1]" : "=r"(v) : "r"(&p->wake_pending) : "memory"); /* a store to it wakes the WFE */
+@@ -485,10 +485,31 @@
          __asm__ volatile("clrex" ::: "memory");
      }
      pthread_mutex_lock(&p->wake_mu);
@@ -72,7 +94,12 @@
          struct timespec ts = {(time_t)(wait_ticks / 24000000), (long)(wait_ticks % 24000000) * 1000 / 24};
          pthread_cond_timedwait_relative_np(&p->wake_cv, &p->wake_mu, &ts);
      }
-@@ -758,7 +773,9 @@
++    if (p->wake_pending && mach_absolute_time() - t0 < 24 * 100) soon[cpu->index] = 4;
++    else if (soon[cpu->index]) soon[cpu->index]--;
+     p->wake_pending = 0;
+     pthread_mutex_unlock(&p->wake_mu);
+     unpark(cpu);
+@@ -758,7 +779,9 @@
              return;
          }
          m->slot_xpa[idx] = page_pa | 1;

@@ -1,0 +1,3 @@
+// The page about memory, and whether Metal takes a piece of memory from outside; in an iPhone simulator: MAIN=room sh ios/test/show.sh OUT
+import SwiftUI
+@main struct Show: App { var body: some Scene { WindowGroup { MemoryPage().onAppear { var a: vm_address_t = 0; vm_allocate(mach_task_self_, &a, 1 << 20, 1); let ok = Memory.metal(UnsafeMutableRawPointer(bitPattern: UInt(a)), 1 << 20), none = Memory.metal(nil, 1 << 20); print("metal: \(ok), without memory: \(none)"); print("limit \(Memory.now), rights \(Memory.rights.map { "\($0.count)" } ?? "unknown")"); DispatchQueue.main.asyncAfter(deadline: .now() + 22) { print("done") } } } } }

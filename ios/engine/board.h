@@ -26,6 +26,7 @@ typedef struct {
     DmPicture picture; void *me;
     DmLayers layers; // if the program puts the pictures together itself, or NULL: then the machine does it, with its processors
     const char *vulkan; // Vulkan drivers, one in a line, for drawing with the graphics chip: the first that works is taken; or NULL
+    int apart; // the graphics chip can use memory of dm_apart, too: the program has tried it
     int stats; // seconds between figures on stderr, 0: none
 } DmConfig;
 /// NULL, or what went wrong.

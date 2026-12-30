@@ -1,0 +1,27 @@
+// two programs that draw at once: one makes big shaders all the time, as an app does while it opens; how long does the other one, the desktop, wait for its own small things?
+//   lanes: first alone, then beside the other one
+#include <vulkan/vulkan.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
+#define C(x) do { VkResult r = x; if (r) { printf("lanes: %s: %d\n", #x, r); return 1; } } while (0)
+static VkDevice d; static VkQueue q; static uint32_t type;
+static int open_(void) { VkApplicationInfo ai = {VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_2}; VkInstanceCreateInfo ic = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &ai}; VkInstance in; C(vkCreateInstance(&ic, 0, &in)); uint32_t n = 1; VkPhysicalDevice p; vkEnumeratePhysicalDevices(in, &n, &p); if (!n) return 1; float one = 1; VkDeviceQueueCreateInfo qc = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1, .pQueuePriorities = &one}; VkDeviceCreateInfo dc = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qc}; C(vkCreateDevice(p, &dc, 0, &d)); vkGetDeviceQueue(d, 0, 0, &q); VkPhysicalDeviceMemoryProperties mp; vkGetPhysicalDeviceMemoryProperties(p, &mp); while ((mp.memoryTypes[type].propertyFlags & 6) != 6) type++; return 0; }
+/// Memory of the chip's that this program sees: made, written, given back.
+static int piece(void) { VkMemoryAllocateInfo ma = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = 1 << 20, .memoryTypeIndex = type}; VkDeviceMemory m; C(vkAllocateMemory(d, &ma, 0, &m)); volatile uint32_t *a; C(vkMapMemory(d, m, 0, VK_WHOLE_SIZE, 0, (void **)&a)); a[1000] = 7; int bad = a[1000] != 7; vkFreeMemory(d, m, 0); return bad; }
+/// A program for the chip that only calculates, `n` steps long, written down word by word.
+static uint32_t *code(uint32_t n, size_t *bytes) { uint32_t *w = malloc((n * 5 + 200) * 4), k = 0, id = 20;
+#define OP(o, ...) do { uint32_t a[] = {__VA_ARGS__}; w[k++] = (uint32_t)(sizeof a / 4 + 1) << 16 | (o); memcpy(w + k, a, sizeof a); k += sizeof a / 4; } while (0)
+    w[k++] = 0x07230203; w[k++] = 0x10000; w[k++] = 0; w[k++] = n + 40; w[k++] = 0; OP(17, 1); OP(14, 0, 1); OP(15, 5, 1, 0x6e69616d, 0); OP(16, 1, 17, 1, 1, 1); OP(71, 6, 6, 4); OP(72, 7, 0, 35, 0); OP(71, 7, 3); OP(71, 9, 34, 0); OP(71, 9, 33, 0);
+    OP(19, 2); OP(33, 3, 2); OP(22, 4, 32); OP(21, 5, 32, 0); OP(29, 6, 4); OP(30, 7, 6); OP(32, 8, 2, 7); OP(59, 8, 9, 2); OP(32, 10, 2, 4); OP(43, 5, 11, 0); OP(43, 4, 12, 0x3f8ccccd); OP(54, 2, 1, 0, 3); OP(248, 13); OP(65, 10, 14, 9, 11, 11); OP(61, 4, 15, 14); uint32_t v = 15; for (uint32_t i = 0; i < n; i++) { OP(i & 1 ? 129 : 133, 4, id, v, i & 2 ? 12 : 15); v = id++; } OP(62, 14, v); w[k++] = 1 << 16 | 253; w[k++] = 1 << 16 | 56; *bytes = k * 4; return w; }
+static int busy(uint32_t n) { if (open_()) return 1; VkDescriptorSetLayoutBinding b = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT}; VkDescriptorSetLayoutCreateInfo sc = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &b}; VkDescriptorSetLayout s; C(vkCreateDescriptorSetLayout(d, &sc, 0, &s)); VkPipelineLayoutCreateInfo lc = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &s}; VkPipelineLayout l; C(vkCreatePipelineLayout(d, &lc, 0, &l)); size_t bytes; uint32_t *w = code(n, &bytes); double t0 = now(); int k = 0;
+    for (; now() - t0 < 14000; k++) { VkShaderModuleCreateInfo mc = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = bytes, .pCode = w}; VkShaderModule m; C(vkCreateShaderModule(d, &mc, 0, &m)); VkComputePipelineCreateInfo pc = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"}, .layout = l}; VkPipeline p; C(vkCreateComputePipelines(d, 0, 1, &pc, 0, &p)); if (piece()) puts("lanes: BAD memory"); vkDestroyPipeline(d, p, 0); vkDestroyShaderModule(d, m, 0); } printf("lanes: %d big shaders, %.0f ms each\n", k, (now() - t0) / k); fflush(stdout); return 0; }
+static int cmp(const void *a, const void *b) { double x = *(double *)a, y = *(double *)b; return x < y ? -1 : x > y; }
+static int small(const char *what, double len) { static double t[4000]; int n = 0, bad = 0; VkFenceCreateInfo fc = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; VkFence f; C(vkCreateFence(d, &fc, 0, &f)); double t0 = now(); while (now() - t0 < len && n < 4000) { double s = now(); bad += piece(); C(vkQueueSubmit(q, 0, 0, f)); C(vkWaitForFences(d, 1, &f, 1, 9000000000ull)); C(vkResetFences(d, 1, &f)); t[n++] = now() - s; usleep(4000); } qsort(t, n, sizeof *t, cmp); printf("lanes: %s: %d rounds, %d bad, middle %.1f ms, 95%% below %.1f, worst %.1f\n", what, n, bad, t[n / 2], t[n * 95 / 100], t[n - 1]); fflush(stdout); vkDestroyFence(d, f, 0); return bad; }
+int main(int n, char **v) { uint32_t len = n > 1 ? (uint32_t)atoi(v[1]) : 20000; pid_t p = fork(); if (!p) { usleep(6000000); return busy(len); } if (open_()) { puts("lanes: no chip"); return 1; } int r = small("alone", 4000); usleep(3000000); r |= small("beside a program that makes shaders", 9000); int st = 0; waitpid(p, &st, 0); printf("lanes: end %d %d\n", r, st); return r || st; }

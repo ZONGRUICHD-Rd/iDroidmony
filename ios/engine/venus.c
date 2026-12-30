@@ -16,10 +16,17 @@
 #endif
 // ---- memory ----
 typedef struct { uint8_t *at; size_t size; int uses, file; uint64_t key; } Mem; static Mem *mems; static int nmems; static pthread_mutex_t mm = PTHREAD_MUTEX_INITIALIZER; static uint64_t total;
+static int apart; void dm_mem_apart(int on) { apart = on; }
+#ifdef __APPLE__
+extern kern_return_t mach_memory_entry_ownership(mem_entry_name_port_t, task_t, int, int);
+/// As dm_apart (apple.c), in one piece: 0 if the system does not give it.
+static vm_address_t away(size_t size) { memory_object_size_t got = size; mach_port_t e = MACH_PORT_NULL; vm_address_t at = 0; kern_return_t k = mach_make_memory_entry_64(mach_task_self(), &got, 0, 0x20000 | 0x2000 | VM_PROT_READ | VM_PROT_WRITE, &e, MACH_PORT_NULL); if (!k && got < size) k = KERN_FAILURE; if (!k) k = mach_memory_entry_ownership(e, TASK_NULL, 1, 1);
+    if (!k) k = vm_map(mach_task_self(), &at, size, 0, VM_FLAGS_ANYWHERE, e, 0, FALSE, VM_PROT_READ | VM_PROT_WRITE, VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_NONE); if (e) mach_port_deallocate(mach_task_self(), e); return k ? 0 : at; }
+#endif
 int dm_mem_new(size_t size) {
     size_t page = 0x4000; size = (size + page - 1) & ~(page - 1); if (!size) return -1; Mem m = {.size = size, .uses = 1, .file = -1};
 #ifdef __APPLE__
-    vm_address_t a = 0; if (vm_allocate(mach_task_self(), &a, size, VM_FLAGS_ANYWHERE | VM_MAKE_TAG(88))) return -1; m.at = (uint8_t *)a;
+    vm_address_t a = apart && size >= 1 << 20 ? away(size) : 0; if (!a && vm_allocate(mach_task_self(), &a, size, VM_FLAGS_ANYWHERE | VM_MAKE_TAG(88))) return -1; m.at = (uint8_t *)a;
 #else
     m.file = memfd_create("graphics", MFD_CLOEXEC); if (m.file < 0) return -1; if (ftruncate(m.file, (off_t)size) || (m.at = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, m.file, 0)) == MAP_FAILED) { close(m.file); return -1; }
 #endif

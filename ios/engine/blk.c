@@ -1,4 +1,4 @@
-// blk.c: a disk of the machine: a file with a name the guest can ask for. Requests are done by threads of their own; the first processor hands them out and back (dm_blk_poll, with the devices' lock).
+// blk.c: a disk of the machine: a file with a name the guest can ask for. Requests are done by threads of their own, which also hand them back (dm_blk_poll, with the devices' lock): the first processor may be asleep, or busy with something else.
 #ifdef __linux__
 #define _GNU_SOURCE
 #endif
@@ -36,7 +36,7 @@ static void serve(DmBlk *b, Req *r) {
     default: ok = 2; }
     if (ok) { static int said; if (said++ < 20) fprintf(stderr, "disk %s: request %u at %llu failed\n", b->name, h.type, (unsigned long long)h.sector); } hv_virtq_write(v, &r->e, w - 1, &ok, 1); r->written++;
 }
-static void *worker(void *me) { DmBlk *b = me; for (;;) { pthread_mutex_lock(&b->mu); while (b->taken == b->in) pthread_cond_wait(&b->cv, &b->mu); Req *r = &b->ring[b->taken++ % RING]; pthread_mutex_unlock(&b->mu); serve(b, r); __atomic_store_n(&r->done, 1, __ATOMIC_RELEASE); hv_machine_wake(b->v.m); } return NULL; }
+static void *worker(void *me) { DmBlk *b = me; for (;;) { pthread_mutex_lock(&b->mu); while (b->taken == b->in) pthread_cond_wait(&b->cv, &b->mu); Req *r = &b->ring[b->taken++ % RING]; pthread_mutex_unlock(&b->mu); serve(b, r); __atomic_store_n(&r->done, 1, __ATOMIC_RELEASE); hv_dev_lock(b->v.m); dm_blk_poll(b); hv_dev_unlock(b->v.m); } return NULL; }
 static void notify(HvVirtio *v, int q) { DmBlk *b = v->dev; int any = 0; while (b->in - b->out < RING) { Req *r = &b->ring[b->in % RING]; int k = hv_virtq_pop(v, q, &r->e); if (!k) break; if (k < 0) { fprintf(stderr, "disk %s: broken request\n", b->name); hv_virtq_push(v, q, &r->e, 0); hv_virtio_interrupt(v); continue; } r->done = r->given = 0; pthread_mutex_lock(&b->mu); b->in++; pthread_mutex_unlock(&b->mu); any = 1; } if (any) pthread_cond_broadcast(&b->cv); }
 void dm_blk_poll(DmBlk *b) { int any = 0; for (uint32_t i = b->out; i != b->in; i++) { Req *r = &b->ring[i % RING]; if (r->given || !__atomic_load_n(&r->done, __ATOMIC_ACQUIRE)) continue; hv_virtq_push(&b->v, 0, &r->e, r->written); r->given = any = 1; } while (b->out != b->in && b->ring[b->out % RING].given) b->out++; if (any) { hv_virtio_interrupt(&b->v); notify(&b->v, 0); } }
 void dm_blk_sync(DmBlk *b) { if (!b->ro) fsync(b->fd); }

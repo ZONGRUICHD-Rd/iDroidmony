@@ -722,7 +722,66 @@
     while (true) {
 --- a/src/venus/vkr_renderer.c
 +++ b/src/venus/vkr_renderer.c
-@@ -226,7 +226,7 @@
+@@ -16,6 +16,8 @@
+ 
+    /* track the vkr_context */
+    struct list_head contexts;
++   /* The programs' orders come from threads of their own (gpu.c of Droidmony). */
++   mtx_t mutex;
+ };
+ 
+ struct vkr_renderer_state vkr_state;
+@@ -75,6 +77,7 @@
+ 
+    vkr_state.cbs = cbs;
+    list_inithead(&vkr_state.contexts);
++   mtx_init(&vkr_state.mutex, mtx_plain);
+ 
+    return true;
+ }
+@@ -99,12 +102,18 @@
+ static struct vkr_context *
+ vkr_renderer_lookup_context(uint32_t ctx_id)
+ {
++   struct vkr_context *found = NULL;
++
++   mtx_lock(&vkr_state.mutex);
+    list_for_each_entry (struct vkr_context, ctx, &vkr_state.contexts, head) {
+-      if (ctx->ctx_id == ctx_id)
+-         return ctx;
++      if (ctx->ctx_id == ctx_id) {
++         found = ctx;
++         break;
++      }
+    }
++   mtx_unlock(&vkr_state.mutex);
+ 
+-   return NULL;
++   return found;
+ }
+ 
+ bool
+@@ -131,7 +140,9 @@
+    if (!ctx)
+       return false;
+ 
++   mtx_lock(&vkr_state.mutex);
+    list_addtail(&ctx->head, &vkr_state.contexts);
++   mtx_unlock(&vkr_state.mutex);
+ 
+    return true;
+ }
+@@ -145,7 +156,9 @@
+    if (!ctx)
+       return;
+ 
++   mtx_lock(&vkr_state.mutex);
+    list_del(&ctx->head);
++   mtx_unlock(&vkr_state.mutex);
+    vkr_context_destroy(ctx);
+ }
+ 
+@@ -226,7 +239,7 @@
     TRACE_FUNC();
  
     assert(res_id);
