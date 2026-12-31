@@ -23,6 +23,7 @@ struct Proc{ u32 pid; int ctx; bool used,dead; u32 euid; u64 ubase,size; u64 cap
 struct Perm{ u32 token; u32 bits[64]; Perm*nx; };
 struct Exec{ u32 pid; bool ns; Ids ids; };
 struct Net{ u32 ids,up,addr,link; u64 l[256]; };                        // the pretended interfaces, a bit each: switched on, has its address, logged in; and who listens (net.cc)
+struct Lib{ u64 key,at,len; }; enum{ NLIB=16384 };                      // where a library belongs, in every process (libs.h): the hash of its path, its place, how much room its loader takes
 struct Task{ u32 pid,uid,gid; char ctx[96]; };                         // who a process says it is, for those who ask the socket
 template<class T> struct Slab{ T*free; u32 top; };
 enum{ MAXPROC=1024 }; constexpr u64 BUFSZ=4ul<<20;
@@ -30,7 +31,7 @@ enum{ MAXPROC=1024 }; constexpr u64 BUFSZ=4ul<<20;
 #include "mnt.h"
 struct Arena{ u64 magic; Lock l; u32 ready; Node*mgr[3]; u32 mgruid[3];
   Slab<Thread> sth; Slab<Node> snode; Slab<Ref> sref; Slab<Txn> stxn; Slab<Buf> sbuf; Slab<Death> sdeath; Slab<Perm> sperm;
-  Node*nh[8192]; Ref*rh[16384]; Ref*rn[16384]; Perm*perm[1024]; Exec exec[4096]; u32 boot_pid,init_pid; Task task[8192]; u8 qos[65536]; i8 was[65536]; Net net; u32 gm_l; GMounts gm; Proc proc[MAXPROC]; };
+  Node*nh[8192]; Ref*rh[16384]; Ref*rn[16384]; Perm*perm[1024]; Exec exec[4096]; u32 boot_pid,init_pid; Task task[8192]; u8 qos[65536]; i8 was[65536]; Net net; u32 gm_l; GMounts gm; Proc proc[MAXPROC]; u64 lib_top; u32 lib_kept,lib_else; Lib lib[NLIB]; };
 #define A ((Arena*)ARENA)
 constexpr u64 OFF_TH=16ul<<20,OFF_NODE=64ul<<20,OFF_REF=128ul<<20,OFF_TXN=256ul<<20,OFF_BUF=320ul<<20,OFF_DEATH=384ul<<20,OFF_PERM=448ul<<20,OFF_DATA=512ul<<20,ARENA_SIZE=OFF_DATA+MAXPROC*BUFSZ;
 static_assert(sizeof(Arena)<OFF_TH);

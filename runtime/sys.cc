@@ -1,5 +1,6 @@
 // The system calls that must not reach Android's kernel as they are: paths, identity, mounts, programs, signals.
 #include "arena.h"
+#include "libs.h"
 // ---- paths ---- HarmonyOS' "/" is the folder ROOT. Its own absolute links were made relative when it was unpacked, so the kernel follows them.
 static const char*const realdev[]={"null","zero","full","random","urandom","tty","ptmx","fd","stdin","stdout","stderr","kgsl-3d0","mali0","dma_heap","dma_heap/system","dma_heap/system-uncached","udmabuf","sw_sync","dri","dri/renderD128",0};
 // the kernel may know ROOT by another name (an app's /data/user/0/X is /data/data/X): its answers have that one
@@ -140,7 +141,7 @@ static i64 go(u64*x){ long nr=x[8]; if(i64 r;from_cwd(x,r))return r; switch(nr){
     struct Quota{ u64 limits_and_usage[8]; u32 valid,pad; };
     memset((void*)x[3],0,sizeof(Quota)); return 0; }
   case 56:{ const char*g=(const char*)x[1]; if(ns&&ns->rl&&ids.e>=10000&&g&&g[0]=='/'&&!g[1]&&!(x[2]&010000000))return -13; /* an app may pass through its root directory but not list it; the UI framework tells by this whether its files are unpacked */
-    if(g&&(pre(g,"/dev/")||pre(g,"/sys/fs/selinux/")||pre(g,"/proc/"))){ i64 r=dev_open(g,(int)x[2]); if(r!=-ENOENT)return r; } Path p1; if(int e=tr(g,p1,(x[2]&3)!=0))return e; return sc(56,x[0],(u64)p1.p,x[2],x[3]); }
+    if(g&&(pre(g,"/dev/")||pre(g,"/sys/fs/selinux/")||pre(g,"/proc/"))){ i64 r=dev_open(g,(int)x[2]); if(r!=-ENOENT)return r; } Path p1; if(int e=tr(g,p1,(x[2]&3)!=0))return e; i64 r=sc(56,x[0],(u64)p1.p,x[2],x[3]); if(!(x[2]&3)&&g)lib_opened(r,p1.p); return r; }
   case 437:{ P(1); return sc(437,x[0],(u64)p1.p,x[2],x[3]); }
   case 78:{ const char*g=(const char*)x[1]; if(eq(g,"/proc/self/exe")){ extern const char*prog; u64 l=strlen(prog); if(l>x[3])l=x[3]; memcpy((void*)x[2],prog,l); return l; } P(1); i64 r=sc(78,x[0],(u64)p1.p,x[2],x[3]); return r>0?back((char*)x[2],r):r; }
   case 79:{ P(1); return own(sc(79,x[0],(u64)p1.p,x[2],x[3]),x[2]); } case 80:{ i64 r=own(sc(80,x[0],x[1]),x[1]); St*s=(St*)x[1]; if(!r&&s&&((!s->nlink&&(s->mode&0170000)==0100000)||!(s->mode&0170000))){ char l[48]="/proc/self/fd/",t[24]; char*w=l+14; int k=0; u64 v=x[0]; do t[k++]='0'+v%10; while(v/=10); while(k)*w++=t[--k]; *w=0; char g[32]; i64 n=sc(78,-100,(u64)l,(u64)g,31); g[n>0?n:0]=0; if((s->mode&0170000)==0100000&&pre(g,"/memfd:ashmem")){ s->mode=020666; s->rdev=10<<8|58; } else if(!(s->mode&0170000)&&eq(g,"anon_inode:sync_file")){ s->mode|=0020000; } } return r; } // libutils wants /dev/ashmem as a device; Flutter OHOS checks S_ISCHR on anon_inode:sync_file
@@ -170,6 +171,7 @@ static i64 go(u64*x){ long nr=x[8]; if(i64 r;from_cwd(x,r))return r; switch(nr){
   case 204: case 205:{ i64 r=sc(nr,x[0],x[1],x[2]); if(!r&&x[1]){ unsun(x[1],(u32*)x[2]); net_name(x[1],(u32*)x[2],nr==204); } return r; }
   case 211:{ i64 z; if(net_sendmsg(x,z))return z; u64 h[7]; memcpy(h,(void*)x[1],56); if(!h[0])return sc(211,x[0],x[1],x[2]); Sun o; char g[110]; u64 len=(u32)h[1]; h[0]=sun(h[0],len,o,g); h[1]=len; return sc(211,x[0],(u64)h,x[2]); }
   case 221: return do_exec((const char*)x[0],(char**)x[1],(char**)x[2]); case 280: return net_bpf((int)x[0],(u32*)x[1],x[2]); case 281: return -ENOSYS;
-  case 222:{ bool m; i64 r=binder_mmap(x,m); if(m)return r; } return sc(222,x[0],x[1],x[2]&7,x[3]&~0x1040ul,x[4],x[5]);
+  case 278: if(lib_shuffle(x[1],x[2]))return -11; return sc(278,x[0],x[1],x[2]);
+  case 222:{ bool m; i64 r=binder_mmap(x,m); if(m)return r; if(lib_mmap(x,r))return r; } return sc(222,x[0],x[1],x[2]&7,x[3]&~0x1040ul,x[4],x[5]);
   } return sc(nr,x[0],x[1],x[2],x[3],x[4],x[5]); }
 extern "C" i64 rt_sys(u64*x){ if(!trace)return go(x); u64 a=x[0],b=x[1],c=x[2],nr=x[8]; i64 r=go(x); bool p0=nr==221||nr==49||nr==43,p1=nr==56||nr==79||nr==48||nr==439||nr==78||nr==291||nr==34||nr==35; say("[%d] %s/%d(%x%s%s, %x%s%s, %x) = %d\n",sc(N_gettid),name(nr),nr,a,p0?" ":"",p0?(char*)a:"",b,p1?" ":"",p1?(char*)b:"",c,r); return r; }
