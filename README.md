@@ -96,7 +96,7 @@ These are in the menu while HarmonyOS runs (three fingers down from the top), or
 
 | To | Do this |
 |---|---|
-| install HAP apps | first page or menu › Install apps (HAP), then choose `.hap`, `.hsp` or `.app` files (not Android's APK). This also works before HarmonyOS runs: they are installed once the desktop is there. Or put them into the folder `HAP` of iDroidmony in the Files app |
+| install HAP apps | first page or menu › Install apps (HAP), then choose `.hap`, `.hsp` or `.app` files (not Android's APK). This also works before HarmonyOS runs: they are installed once the desktop is there. If choosing a file does nothing: hold the package in the Files app, tap Copy, and tap "Paste a copied file" here; or tap "Open the HAP folder in Files" and put it there |
 | bring files in or take them out | menu › Files; they lie under Downloads in HarmonyOS' file manager |
 | run commands as root | menu › Shell |
 | have a second HarmonyOS with its own apps and data | first screen › Several HarmonyOS |

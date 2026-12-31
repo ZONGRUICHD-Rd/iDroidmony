@@ -15,7 +15,7 @@ let blue = Color(red: 0.043, green: 0.341, blue: 0.816)
 
 struct Root: View {
     @EnvironmentObject var m: Machine
-    var body: some View { ZStack { if m.state == .off { Home() } else { Running().ignoresSafeArea() } }.onOpenURL { u in if u.isFileURL, Parcels.wanted(u) { Parcels.it.add([u], m) } }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in m.tellBattery() }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in m.tellBattery() } }
+    var body: some View { ZStack { if m.state == .off { Home() } else { Running().ignoresSafeArea() } }.onOpenURL { u in if u.isFileURL { Parcels.it.add([u], m) } }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in m.tellBattery() }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in m.tellBattery() } }
 }
 
 /// Getting the firmware onto the phone.
@@ -64,7 +64,7 @@ struct Home: View {
             Card { Row("plus.app", t("Install apps (HAP)", "安装HAP应用") + (parcels.items.isEmpty ? "" : t(" · \(parcels.items.count) waiting", " · \(parcels.items.count)个等待安装"))) { sheet = .install } }
             Card { Row("gearshape", t("Settings", "设置")) { sheet = .settings }; Divider(); Row("square.stack.3d.up", t("Several HarmonyOS", "多个HarmonyOS")) { sheet = .boxes }; Divider(); Row("checkmark.seal", t("Trusted publishers", "信任的发布者")) { sheet = .roots }; Divider(); Row("memorychip", t("More memory", "更多内存")) { sheet = .memory }; Divider(); Row("doc.text", t("Logs", "日志")) { sheet = .logs }; Divider(); Row("info.circle", t("About", "关于")) { sheet = .about } }
         }.padding().frame(maxWidth: 560).frame(maxWidth: .infinity) }.background(Color(.systemGroupedBackground).ignoresSafeArea()).navigationTitle("iDroidmony") }.navigationViewStyle(.stack)
-        .fileImporter(isPresented: $pick, allowedContentTypes: [.zip, .data]) { r in if case .success(let u) = r { s.take { try FileSource(u) } } }
+        .choose($pick) { l in if let u = l.first { s.take { try FileSource(u) } } }
         .alert(t("Address of a full package", "完整固件包的网址"), isPresented: $ask) { TextField("https://update.dbankcdn.com/…", text: $address); Button(t("Download", "下载")) { let a = address; s.take { try NetSource(a) } }; Button(t("Cancel", "取消"), role: .cancel) {} }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in if jit != Engine.jit { jit.toggle() } } // the debugger comes when the app is already open
         .onAppear { parcels.look(); News.look { newer = $0 }; if UserDefaults.standard.bool(forKey: "startNow"), s.installed { m.start(UIScreen.main.bounds.size, plain: true) } } // for ios/tools/start.sh
