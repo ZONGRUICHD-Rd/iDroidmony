@@ -97,6 +97,7 @@ These are in the menu while HarmonyOS runs (three fingers down from the top), or
 | To | Do this |
 |---|---|
 | install HAP apps | first page or menu › Install apps (HAP), then choose `.hap`, `.hsp` or `.app` files (not Android's APK). This also works before HarmonyOS runs: they are installed once the desktop is there. If choosing a file does nothing: hold the package in the Files app, tap Copy, and tap "Paste a copied file" here; or tap "Open the HAP folder in Files" and put it there |
+| choose which of HarmonyOS' own apps are installed | first page › Preinstalled apps: "Usual", "Least", "All", or one by one. Before the first start only the chosen ones are installed; changed later, the next start adds and removes. **Removing an app deletes its data.** "All" is not recommended: many more programs run in the background, everything gets slower and the phone hotter |
 | bring files in or take them out | menu › Files; they lie under Downloads in HarmonyOS' file manager |
 | run commands as root | menu › Shell |
 | have a second HarmonyOS with its own apps and data | first screen › Several HarmonyOS |
@@ -114,7 +115,7 @@ iOS asks for the camera and the microphone when HarmonyOS first uses them. Harmo
 | Liquid glass | "As on the Pura 70" (the default); "Full" has more of it, "Least" is quicker |
 | Pictures per second | 60 (the default); 120 can be chosen on a phone whose screen has 120 Hz, which makes it much warmer |
 | Keep the phone cool | for a phone that gets hot: 60 pictures in a second at most and more work for the efficient cores, a little slower |
-| Install all of HarmonyOS' apps | **not recommended**, leave it off: with all 200 many more programs run in the background, everything gets slower and the phone hotter. If they are there already: "Remove the additional apps" below it |
+| Preinstalled apps | on the first page, not in the settings: choose which of HarmonyOS' own apps are installed (see above) |
 | Width | 720 (the default); 480 is quicker, 1080 sharper |
 | Memory, Processor cores, Time in HarmonyOS | Automatic |
 
@@ -128,11 +129,11 @@ Change them before HarmonyOS is started.
 | ``missing field `public_key` `` | the pairing file is of the old kind: pair the phone anew in LiveContainer-Ultimate |
 | `10.7.0.1` cannot be reached | switch LocalDevVPN on and other VPNs off |
 | `LiveProcess.appex` is missing | install LiveContainer-Ultimate again and keep the extensions |
-| It stays at "0 apps", or the waiting page does not move | make sure that JIT is on: without it the start takes hours. Then close the app and start again: a first start that was not finished is cleaned up and begun anew by itself. "Install all of HarmonyOS' apps" makes it longer; better leave it off at first. Switched on later, it adds the missing apps at the next start |
+| It stays at "0 apps", or the waiting page does not move | make sure that JIT is on: without it the start takes hours. Then close the app and start again: a first start that was not finished is cleaned up and begun anew by itself. The more preinstalled apps are chosen, the longer it takes; more can be added later |
 | It is very slow all the time | check that JIT is on and "Never use JIT" is off |
 | The last run ended unexpectedly | the first screen says why. If it was the memory: leave "Memory" on Automatic and start again, the machine then gets less by itself; close other apps, or raise the limit as "More memory" describes. If a part of the app crashed, please send us a picture of that message |
 | HarmonyOS no longer reaches its desktop after an update | it is tried again with the older drivers by itself; otherwise switch Settings › Older drivers on |
-| The phone gets hot | switch on Settings › Keep the phone cool, choose a width of 720, and do not install all apps |
+| The phone gets hot | switch on Settings › Keep the phone cool, choose a width of 720, and choose fewer preinstalled apps |
 | Opening apps stutters | known, and being worked on |
 
 Install new versions over the old one. **Do not delete iDroidmony first**: the firmware and HarmonyOS' data would go with it.

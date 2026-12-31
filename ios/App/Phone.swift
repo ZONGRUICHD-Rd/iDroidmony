@@ -6,15 +6,15 @@ import CoreMotion
 import UIKit
 
 final class Phone {
-    enum K { static let answer: UInt32 = 1, land: UInt32 = 2, vibrate: UInt32 = 3, light: UInt32 = 4, sensors: UInt32 = 5, sensor: UInt32 = 6, sensed: UInt32 = 7, torch: UInt32 = 8, cameras: UInt32 = 9, camera: UInt32 = 10, set: UInt32 = 11, shot: UInt32 = 12, shut: UInt32 = 13, frame: UInt32 = 14, photo: UInt32 = 15, mic: UInt32 = 16, micShut: UInt32 = 17, heard: UInt32 = 18, video: UInt32 = 19, videoDo: UInt32 = 20, videoShut: UInt32 = 21, file: UInt32 = 22, part: UInt32 = 23, end: UInt32 = 24, fetch: UInt32 = 25, fetched: UInt32 = 26 }
-    private let wire: Wire, shared: ((UInt32, UnsafeMutablePointer<Int>) -> UnsafeMutableRawPointer?)?, trust: () -> String
+    enum K { static let answer: UInt32 = 1, land: UInt32 = 2, vibrate: UInt32 = 3, light: UInt32 = 4, sensors: UInt32 = 5, sensor: UInt32 = 6, sensed: UInt32 = 7, torch: UInt32 = 8, cameras: UInt32 = 9, camera: UInt32 = 10, set: UInt32 = 11, shot: UInt32 = 12, shut: UInt32 = 13, frame: UInt32 = 14, photo: UInt32 = 15, mic: UInt32 = 16, micShut: UInt32 = 17, heard: UInt32 = 18, video: UInt32 = 19, videoDo: UInt32 = 20, videoShut: UInt32 = 21, file: UInt32 = 22, part: UInt32 = 23, end: UInt32 = 24, fetch: UInt32 = 25, fetched: UInt32 = 26, apps: UInt32 = 27 }
+    private let wire: Wire, shared: ((UInt32, UnsafeMutablePointer<Int>) -> UnsafeMutableRawPointer?)?, trust: () -> String, apps: () -> String
     private let haptics = Haptics(), work = DispatchQueue(label: "phone", qos: .userInitiated, attributes: .concurrent), lens = DispatchQueue(label: "camera", qos: .userInitiated), lock = NSLock()
     private lazy var motion = Motion { [weak self] d in self?.tell(K.sensed, 0, d) }
     private var ears: [UInt32: Ear] = [:], films: [UInt32: (Decoder, DispatchQueue)] = [:], open: Lens?, waits: [UInt32: (Data) -> Void] = [:], comes: [UInt32: (Data) -> Void] = [:], n: UInt32 = 1 << 30
     let light = Light()
 
-    init(_ w: Wire, trust: @escaping () -> String, shared: ((UInt32, UnsafeMutablePointer<Int>) -> UnsafeMutableRawPointer?)?) {
-        wire = w; self.trust = trust; self.shared = shared
+    init(_ w: Wire, trust: @escaping () -> String, apps: @escaping () -> String, shared: ((UInt32, UnsafeMutablePointer<Int>) -> UnsafeMutableRawPointer?)?) {
+        wire = w; self.trust = trust; self.apps = apps; self.shared = shared
         let th = Thread { [self] in while let h = w.read(16) { let n = Int(h.u32(12)); guard h.u32(0) == 0x31564544, n <= 1 << 20, let d = n == 0 ? Data() : w.read(n) else { print("phone: the machine says something strange"); break }; hear(h.u32(4), h.u32(8), d) } }; th.name = "phone"; th.qualityOfService = .userInitiated; th.start()
     }
     @discardableResult func tell(_ kind: UInt32, _ id: UInt32, _ d: Data = Data()) -> Bool { var o = Data(capacity: 16 + d.count); for v in [0x31564544, kind, id, UInt32(d.count)] { o.put(v) }; o.append(d); return wire.send(o) }
@@ -26,6 +26,7 @@ final class Phone {
         switch kind {
         case K.answer: lock.lock(); let f = waits.removeValue(forKey: id); lock.unlock(); f?(d)
         case K.land: work.async { self.answer(id, Data(self.trust().utf8)) }
+        case K.apps: work.async { self.answer(id, Data(self.apps().utf8)) }
         case K.vibrate: if d.count >= 180 { haptics.play(d) }
         case K.light: if d.count == 4 { light.harmony(Int(d.u32(0))) }
         case K.sensors: answer(id, motion.list())

@@ -55,7 +55,7 @@ enum Boxes {
     static func name(_ n: Int) -> String { UserDefaults.standard.string(forKey: "box-\(n)") ?? (n == 0 ? "HarmonyOS" : "HarmonyOS \(n + 1)") }
     static func add() { let n = (all.max() ?? 0) + 1; UserDefaults.standard.set(all.dropFirst() + [n], forKey: "boxes"); UserDefaults.standard.set(n, forKey: "box") }
     static func rename(_ n: Int, _ s: String) { let s = s.trimmingCharacters(in: .whitespacesAndNewlines); if s.isEmpty { UserDefaults.standard.removeObject(forKey: "box-\(n)") } else { UserDefaults.standard.set(s, forKey: "box-\(n)") } }
-    static func remove(_ n: Int) { Files.remove(Files.data(n)); UserDefaults.standard.removeObject(forKey: "installed-\(n)"); guard n > 0 else { return }; UserDefaults.standard.set(all.dropFirst().filter { $0 != n }, forKey: "boxes"); UserDefaults.standard.removeObject(forKey: "box-\(n)"); if Settings.box == n { UserDefaults.standard.set(0, forKey: "box") } }
+    static func remove(_ n: Int) { Files.remove(Files.data(n)); Apps.forget(n, choice: true); UserDefaults.standard.removeObject(forKey: "installed-\(n)"); guard n > 0 else { return }; UserDefaults.standard.set(all.dropFirst().filter { $0 != n }, forKey: "boxes"); UserDefaults.standard.removeObject(forKey: "box-\(n)"); if Settings.box == n { UserDefaults.standard.set(0, forKey: "box") } }
 }
 struct BoxesPage: View {
     @AppStorage("box") private var box = 0; @State private var all = Boxes.all; @State private var gone: Int?; @State private var named: Int?; @State private var name = ""

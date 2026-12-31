@@ -2,9 +2,9 @@
 import SwiftUI
 import UIKit
 extension Bundle { @objc var otherName: String? { self == Bundle.main ? "moe.n4tsu.inside" : self.otherName } }
-@main struct Try: App { @StateObject var m = Machine(); @ObservedObject var p = Parcels.it
-    init() { let e = ProcessInfo.processInfo.environment, real = Bundle.main.bundleIdentifier!, docs = Files.logs.deletingLastPathComponent(); for u in (try? Files.fm.contentsOfDirectory(at: Parcels.folder, includingPropertiesForKeys: nil)) ?? [] { Files.remove(u) }
+@main struct Try: App { @StateObject var m = Machine(); @ObservedObject var p = Parcels.it; @State var picks = false
+    init() { let e = ProcessInfo.processInfo.environment; if e["APPS"] != nil { for k in ["apps-0", "apps-there-0", "offer"] { UserDefaults.standard.removeObject(forKey: k) }; try? Data("x".utf8).write(to: Files.data) }; let real = Bundle.main.bundleIdentifier!, docs = Files.logs.deletingLastPathComponent(); for u in (try? Files.fm.contentsOfDirectory(at: Parcels.folder, includingPropertiesForKeys: nil)) ?? [] { Files.remove(u) }
         try? Files.fm.copyItem(at: Bundle.main.url(forResource: "probe", withExtension: "hap")!, to: docs.appendingPathComponent("probe.hap"))
         if e["HOSTED"] != nil { method_exchangeImplementations(class_getInstanceMethod(Bundle.self, #selector(getter: Bundle.bundleIdentifier))!, class_getInstanceMethod(Bundle.self, #selector(getter: Bundle.otherName))!); Chooser.signed = e["PLAIN"] == nil ? real : nil }
         if e["PASTE"] != nil { UIPasteboard.general.itemProviders = [NSItemProvider(contentsOf: docs.appendingPathComponent("probe.hap"))!] } }
-    var body: some Scene { WindowGroup { VStack { Text("name \(Bundle.main.bundleIdentifier ?? "?") waiting \(p.items.map { "\($0.name) \($0.bytes)" }.joined(separator: ",")) told [\(Chooser.told)]").accessibilityIdentifier("state").font(.caption2); InstallPage().environmentObject(m) } } } }
+    var body: some Scene { WindowGroup { VStack { Text("name \(Bundle.main.bundleIdentifier ?? "?") waiting \(p.items.map { "\($0.name) \($0.bytes)" }.joined(separator: ",")) told [\(Chooser.told)]").accessibilityIdentifier("state").font(.caption2); Button("picks") { picks = true }; Text("kept " + (Apps.chosen(0) ?? "nothing").split(separator: "\n").filter { !$0.hasPrefix("-") || $0 == "-Clock" }.joined(separator: " ")).accessibilityIdentifier("kept").id(picks).font(.caption2).sheet(isPresented: $picks) { AppsPage() }; InstallPage().environmentObject(m) } } } }

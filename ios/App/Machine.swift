@@ -22,9 +22,6 @@ struct Settings {
     static var stored: Int { number("stored", 0) } // memory in a file: 0 if it has to be, 1 always, 2 never
     static var graphics: Int { number("graphics", 1) } // 0: the processors draw, 1 MoltenVK, 2 KosmicKrisp
     static var noJit: Bool { d.bool(forKey: "noJit") }
-    static var keepAll: Bool { d.bool(forKey: "allApps") }
-    /// The additional apps are to go at the next start (ios/guest/first.h); off again once HarmonyOS has come to its desktop.
-    static var trim: Bool { !keepAll && d.bool(forKey: "trim") }
     /// Less heat and a longer battery: 60 pictures in a second at most, and the machine's slower processors stay on the efficient cores. The phone's own low power mode asks for the same.
     static var cool: Bool { d.bool(forKey: "cool") || ProcessInfo.processInfo.isLowPowerModeEnabled }
     /// Which of several HarmonyOS on the same firmware: each has its own data disk (Boxes).
@@ -102,7 +99,8 @@ final class Machine: ObservableObject {
         try Engine.run(kind, a, folder: run) { Files.remove(Files.flag); Files.remove(run); self.set(.ended) }
         try join(); try screen.connect(Wire("v"))
     }
-    private func join() throws { let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); let p = Phone(try Wire("dev"), trust: Install.trust, shared: share); p.light.say = { [weak self] v in self?.say("L \(v)") }; phone = p; tellTime(); Thread.detachNewThread { self.listen(c) }; if Settings.turns { DispatchQueue.main.async { UIDevice.current.beginGeneratingDeviceOrientationNotifications(); NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.turn() }; self.turn() } } }
+    private lazy var began = (box: Settings.box, apps: Apps.chosen(Settings.box)) // which HarmonyOS this run is, and the choice of apps it began with
+    private func join() throws { let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); let p = Phone(try Wire("dev"), trust: Install.trust, apps: { [began] in began.apps ?? "" }, shared: share); p.light.say = { [weak self] v in self?.say("L \(v)") }; phone = p; tellTime(); Thread.detachNewThread { self.listen(c) }; if Settings.turns { DispatchQueue.main.async { UIDevice.current.beginGeneratingDeviceOrientationNotifications(); NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.turn() }; self.turn() } } }
     /// Quarters as Android counts them. The app itself stays upright: HarmonyOS turns its own pages.
     private func turn() { let q: Int; switch UIDevice.current.orientation { case .portrait: q = 0; case .landscapeLeft: q = 1; case .landscapeRight: q = 3; case .portraitUpsideDown: guard UIDevice.current.userInterfaceIdiom == .pad else { return }; q = 2; default: return }; if q != turned { turned = q; say("V \(q)") } }
     /// The machine stands still while the app is in the background.
@@ -131,7 +129,7 @@ final class Machine: ObservableObject {
     func seen(_ on: Bool) { if running, state != .ended, Files.has(Files.flag) { Files.doing(on ? (up ? "run" : "boot") : "rest") } }
     private func words() -> String { // %XX for what a word of the kernel's command line cannot hold
         var ok = CharacterSet.alphanumerics; ok.insert(charactersIn: "-_./:+"); func e(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: ok.intersection(CharacterSet(charactersIn: Unicode.Scalar(33)...Unicode.Scalar(126)))) ?? "" }
-        let (l, s) = Machine.battery(); var m = ["w": "\(width)", "h": "\(height)", "hz": "\(Settings.fps)", "dpi": "\(width * 160 / 360)", "zone": TimeZone.current.identifier, "battery": "\(l)", "charging": "\(s)", "apps": Settings.keepAll ? "all" : Settings.trim ? "trim" : "few", "slow": "\(Settings.slow)", "anim": Settings.moves ? "" : "0", "glass": "\(Settings.glass)", "film": Films.word, "drivers": UserDefaults.standard.bool(forKey: "oldDrivers") ? "old" : ""]
+        let (l, s) = Machine.battery(); var m = ["w": "\(width)", "h": "\(height)", "hz": "\(Settings.fps)", "dpi": "\(width * 160 / 360)", "zone": TimeZone.current.identifier, "battery": "\(l)", "charging": "\(s)", "apps": began.apps == nil ? "few" : "some", "slow": "\(Settings.slow)", "anim": Settings.moves ? "" : "0", "glass": "\(Settings.glass)", "film": Films.word, "drivers": UserDefaults.standard.bool(forKey: "oldDrivers") ? "old" : ""]
         for (k, v) in ["device.name": "name", "device.model": "model", "device.serial": "serial"] { m[k] = Settings.text(v) }
         return "console=ttyAMA0 loglevel=6 panic=-1 " + m.filter { !$0.value.isEmpty }.map { "drmy.\($0.key)=\(e($0.value))" }.sorted().joined(separator: " ") }
     /// Android's numbers for the battery's state: 1 charging, 2 discharging, 4 full.
@@ -140,8 +138,10 @@ final class Machine: ObservableObject {
     private func listen(_ c: Wire) { var b = Data(); while let d = c.some(65536) { b.append(d); while let i = b.firstIndex(of: 10) { heard(String(decoding: b[b.startIndex ..< i], as: UTF8.self)); b = Data(b[(i + 1)...]) } } }
     private func heard(_ l: String) { let w = l.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false).map(String.init); DispatchQueue.main.async { self.boot.heard() }; switch w[0] {
         case "hello": tellTime(); set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS")))
-        case "state": switch w.count > 1 ? w[1] : "" { case "preparing": set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS"))); case "cleaning": DispatchQueue.main.async { self.boot.cleaned = true }; case "starting": set(.starting(t("HarmonyOS is starting", "HarmonyOS正在启动"))); DispatchQueue.main.async { self.boot.programs = 0; self.boot.apps = 0; self.boot.had = 0; self.boot.desktop = false }; case "running": set(.running); DispatchQueue.main.async { self.up = true; if Files.before("boot") { Files.doing("run") } }; UserDefaults.standard.removeObject(forKey: "trim"); phone?.light.start(); case "stopping", "off": set(.stopping); default: break }
+        case "state": switch w.count > 1 ? w[1] : "" { case "preparing": set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS"))); case "cleaning": DispatchQueue.main.async { self.boot.cleaned = true }; case "starting": set(.starting(t("HarmonyOS is starting", "HarmonyOS正在启动"))); DispatchQueue.main.async { self.boot.programs = 0; self.boot.apps = 0; self.boot.had = 0; self.boot.desktop = false }; case "running": set(.running); DispatchQueue.main.async { self.up = true; if Files.before("boot") { Files.doing("run") } }; phone?.light.start(); case "stopping", "off": set(.stopping); default: break }
         case "apps": if w.count == 3, let n = Int(w[1]), let all = Int(w[2]) { DispatchQueue.main.async { if n > self.boot.apps { self.boot.stuck = nil }; if self.boot.apps == 0 { self.boot.had = n }; self.boot.apps = n; self.boot.all = all } }
+        case "offer": if w.count == 3 { Apps.offered(w[2]) }
+        case "chosen": if let c = began.apps { Apps.done(began.box, c) }
         case "installs": if w.count == 2, let n = Int(w[1]) { DispatchQueue.main.async { self.boot.installs = n } }
         case "boot": let k = l.split(separator: " ").compactMap { Int($0) }; if k.count == 5 { DispatchQueue.main.async { self.boot.programs = k[1]; self.boot.busy = k[2]; self.boot.desktop = k[4] == 1 } }
         case "stuck": let c = w.dropFirst().joined(separator: " "); DispatchQueue.main.async { self.boot.stuck = c }

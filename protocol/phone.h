@@ -31,6 +31,7 @@ enum {
     PH_FILE_END,
     PH_FETCH,       // app: a path; the guest sends PH_FETCHED with parts, the last one empty; id as asked
     PH_FETCHED,
+    PH_APPS,        // guest asks, once, before HarmonyOS starts: which of its apps the user wants. Answer: text, see ios/guest/apps.h (Chosen)
 };
 typedef struct { uint32_t memory, camera; uint64_t room; int32_t w, h, pw, ph, stride, slots, err; float zoom; uint32_t frame, at; } PhoneCamera; // memory: the resource; asked for: w, h, pw, ph (photos). Answer: what it is, `slots` pictures of `frame` bytes each (NV21), then, at `at`, the photo
 typedef struct { uint32_t id, len; int32_t err, raw, w, h, stride, rest; } PhonePhoto;                                                                  // raw: NV21, else JPEG

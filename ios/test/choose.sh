@@ -1,5 +1,5 @@
 #!/bin/sh
-# choose.sh [TEST…]: chooses a file with real taps in an iPhone simulator on a Mac (choose.swift, chooseui.swift). TEST: testDirect, testHosted, testHostedPlain, testPaste, testFolder.
+# choose.sh [TEST…]: chooses a file with real taps in an iPhone simulator on a Mac (choose.swift, chooseui.swift). TEST: testDirect, testHosted, testHostedPlain, testPaste, testFolder, testApps (the page of the preinstalled apps).
 set -e; cd "$(dirname "$0")/../.."; W=$PWD/build/ios/choose; ID=moe.n4tsu.droidmony.show; A=$(uname -m); P=$(xcode-select -p)/Platforms/iPhoneSimulator.platform/Developer
 if [ -z "$AGAIN" ]; then rm -rf "$W"; mkdir -p "$W/Show.app"; for f in ios/App/*.swift; do sed 's/^@main struct DroidmonyApp/struct DroidmonyApp/' "$f" > "$W/${f##*/}"; done; cp ios/test/choose.swift "$W/"
 (xcrun -sdk iphonesimulator swiftc -target $A-apple-ios16.0-simulator -swift-version 5 -Onone -parse-as-library -import-objc-header ios/engine/board.h -module-name Droidmony "$W"/*.swift -o "$W/Show.app/Show") &
