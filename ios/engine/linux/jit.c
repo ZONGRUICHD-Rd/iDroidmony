@@ -21,3 +21,4 @@ int __ulock_wake(uint32_t op, void *at, uint64_t v) { (void)op; (void)v; return 
 uint32_t *hv_jit_reserve(HvJitRegion *r, size_t words) { words = (words + 1) & ~(size_t)1; size_t at = __atomic_fetch_add(&r->used, words, __ATOMIC_RELAXED), cap = r->limit && r->limit < r->capacity ? r->limit : r->capacity; return at + words > cap ? NULL : r->base + at; }
 void hv_jit_reset(HvJitRegion *r) { r->used = 0; }
 int dm_power(uint64_t *out) { (void)out; return 0; }
+void dm_threads(char *out, size_t n, double seconds) { (void)seconds; if (n) *out = 0; }

@@ -77,3 +77,9 @@ int dm_power(uint64_t *o) {
     o[2] = v.task_energy;
 #endif
     return 1; }
+void dm_threads(char *out, size_t size, double seconds) {
+    enum { MOST = 256 }; static struct { uint64_t id, t; } old[MOST], now[MOST]; static int olds; struct { double k; char name[32]; } l[MOST]; int n = 0, c = 0; thread_act_array_t a; mach_msg_type_number_t m; *out = 0; if (task_threads(mach_task_self(), &a, &m)) return;
+    for (mach_msg_type_number_t i = 0; i < m; i++) { thread_identifier_info_data_t d; thread_extended_info_data_t x; mach_msg_type_number_t k = THREAD_IDENTIFIER_INFO_COUNT, j = THREAD_EXTENDED_INFO_COUNT;
+        if (n < MOST && !thread_info(a[i], THREAD_IDENTIFIER_INFO, (thread_info_t)&d, &k) && !thread_info(a[i], THREAD_EXTENDED_INFO, (thread_info_t)&x, &j)) { uint64_t t = x.pth_user_time + x.pth_system_time, was = 0; for (int q = 0; q < olds; q++) if (old[q].id == d.thread_id) was = old[q].t; now[n].id = d.thread_id, now[n++].t = t; if (t > was) { l[c].k = (double)(t - was) / 1e7 / seconds; x.pth_name[sizeof l[c].name - 1] = 0; strcpy(l[c].name, x.pth_name[0] ? x.pth_name : "a queue"); c++; } } mach_port_deallocate(mach_task_self(), a[i]); }
+    vm_deallocate(mach_task_self(), (vm_address_t)a, m * sizeof *a); memcpy(old, now, sizeof old); olds = n; size_t at = 0; for (int r = 0; r < 12; r++) { int b = -1; for (int i = 0; i < c; i++) if (l[i].k >= 0.5 && (b < 0 || l[i].k > l[b].k)) b = i; if (b < 0 || at + 48 > size) break; at += (size_t)snprintf(out + at, size - at, "%s%s %.1f", r ? ", " : "", l[b].name, l[b].k); l[b].k = 0; }
+}

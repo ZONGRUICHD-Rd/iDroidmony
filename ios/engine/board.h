@@ -47,6 +47,8 @@ void *dm_borrow(uint32_t id, size_t *size, int *hold);
 void dm_give_back(int hold);
 /// What the app has cost the phone so far (apple.c): 0: not known.
 enum { DM_POWER = 4 }; int dm_power(uint64_t *out);
+/// The program's threads that took most of a processor since the last call, with how much (%); "" if the system does not tell.
+void dm_threads(char *out, size_t n, double seconds);
 #ifdef __APPLE__
 const char *dm_jit(size_t bytes, void **rx, void **rw);
 void *dm_apart(size_t bytes);

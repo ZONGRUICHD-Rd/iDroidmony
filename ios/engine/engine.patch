@@ -4271,6 +4271,21 @@
      case R(3, 0, 12, 11, 1):                                           /* DIR */
          if ((v & 0xffffff) < HV_GIC_NUM_IRQS) F(g, c, active, (int)(v & 0xffffff)) = 0;
          break;
+--- a/devices/virtio.c
++++ b/devices/virtio.c
+@@ -166,6 +166,12 @@
+     hv_pci_set_intx(&v->pci, 1);
+ }
+ 
++int hv_virtq_quiet(HvVirtio *v, int qi) {
++    uint16_t *avail = hv_phys_ptr(v->m, v->q[qi].avail, 4);
++    __atomic_thread_fence(__ATOMIC_SEQ_CST); /* the used index is out before its flag is read: it clears the flag, then looks at the index once more */
++    return avail && (__atomic_load_n(&avail[0], __ATOMIC_RELAXED) & 1);
++}
++
+ int hv_virtq_pop(HvVirtio *v, int qi, HvVirtqElem *e) {
+     HvVirtq *q = &v->q[qi];
+     uint16_t *avail = hv_phys_ptr(v->m, q->avail, 4 + 2u * q->size);
 --- a/devices/virtio.h
 +++ b/devices/virtio.h
 @@ -8,7 +8,7 @@
@@ -4282,6 +4297,15 @@
  #define HV_VIRTQ_MAX_SIZE 1024
  #define HV_VIRTQ_MAX_SEGS 128
  
+@@ -55,6 +55,8 @@
+ int hv_virtq_pop(HvVirtio *v, int q, HvVirtqElem *e);
+ void hv_virtq_push(HvVirtio *v, int q, const HvVirtqElem *e, uint32_t written);
+ void hv_virtio_interrupt(HvVirtio *v);
++/* After hv_virtq_push: the driver is looking at this queue just now and asks not to be told. */
++int hv_virtq_quiet(HvVirtio *v, int qi);
+ 
+ /* Copy between an element's buffers and host memory, skipping `off` bytes of
+    the readable (to) or writable (from) segments. Return bytes copied. */
 --- a/host/enter.S
 +++ b/host/enter.S
 @@ -16,6 +16,7 @@

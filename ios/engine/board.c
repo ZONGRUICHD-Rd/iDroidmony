@@ -76,7 +76,11 @@ static void urgency(int cpu) {
     if (cpu < big && h < 3) pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, -10); /* still behind the threads that draw the screen */ else pthread_set_qos_class_self_np(cpu < big || h < 2 || !big ? QOS_CLASS_USER_INITIATED : QOS_CLASS_UTILITY, 0);
 #endif
 }
-static void ready(int cpu) { static __thread int done; if (done) return; done = 1; stack_t s = {.ss_sp = malloc(1 << 16), .ss_size = 1 << 16}; sigaltstack(&s, NULL); sigset_t b; sigfillset(&b); sigdelset(&b, SIGSEGV); sigdelset(&b, SIGBUS); sigdelset(&b, SIGILL); sigdelset(&b, SIGTRAP); sigdelset(&b, SIGFPE); sigdelset(&b, SIGABRT); pthread_sigmask(SIG_BLOCK, &b, NULL);
+static void ready(int cpu) { static __thread int done; if (done) return; done = 1; 
+#ifdef __APPLE__
+    char name[16]; snprintf(name, sizeof name, "cpu %d", cpu); pthread_setname_np(name);
+#endif
+    stack_t s = {.ss_sp = malloc(1 << 16), .ss_size = 1 << 16}; sigaltstack(&s, NULL); sigset_t b; sigfillset(&b); sigdelset(&b, SIGSEGV); sigdelset(&b, SIGBUS); sigdelset(&b, SIGILL); sigdelset(&b, SIGTRAP); sigdelset(&b, SIGFPE); sigdelset(&b, SIGABRT); pthread_sigmask(SIG_BLOCK, &b, NULL);
     urgency(cpu);
 }
 static void *other(void *p) { ready((int)((HvCpu *)p - cpus)); hv_run(p); return NULL; }
@@ -92,13 +96,14 @@ static void cost(void) {
     static HvStats old; static uint64_t at, was[DM_POWER]; uint64_t now = mach_absolute_time(), p[DM_POWER] = {0}; double s = (double)(now - at) / 24e6; if (at && s < 30) return; HvStats n = m.stats; int known = dm_power(p);
     if (at) { char e[120] = ""; if (known) snprintf(e, sizeof e, "; the app: %.0f %% of one processor, %.0f wake-ups/s, %.0f mW, graphics %.1f %%", (double)(p[0] - was[0]) / 1e7 / s, (double)(p[1] - was[1]) / s, (double)(p[2] - was[2]) / 1e6 / s, (double)(p[3] - was[3]) / 1e7 / s);
 #define PER(x) ((double)(n.x - old.x) / s)
-        fprintf(stderr, "cost: processors asleep %.0f %%, waiting awake %.1f %%; in a second %.0f sleeps (%.0f woken, %.0f by time), %.0f waits for them, %.0f not needed%s\n", PER(wfi_ticks) / 24e4 / ncpus, PER(wfi_awake) / 24e4 / ncpus, PER(wfi_woken) + PER(wfi_timed), PER(wfi_woken), PER(wfi_timed), PER(wfi_naps), PER(wfi_none), e); }
+        fprintf(stderr, "cost: processors asleep %.0f %%, waiting awake %.1f %%; in a second %.0f sleeps (%.0f woken, %.0f by time), %.0f waits for them, %.0f not needed%s\n", PER(wfi_ticks) / 24e4 / ncpus, PER(wfi_awake) / 24e4 / ncpus, PER(wfi_woken) + PER(wfi_timed), PER(wfi_woken), PER(wfi_timed), PER(wfi_naps), PER(wfi_none), e);
+        char w[700]; dm_threads(w, sizeof w, s); if (*w) fprintf(stderr, "cost: threads, %% of a processor: %s; %.0f pieces translated in a second, %.1f %%; %.0f waits for a TLB order, %.1f %%\n", w, PER(translations), PER(translate_ticks) / 24e4, PER(syncs), PER(sync_ticks) / 24e4); }
 #undef PER
     old = n; memcpy(was, p, sizeof was); at = now; }
 static int active(void) { int n = 0; for (int k = 0; k < ncpus; k++) n |= __atomic_load_n(&m.percpu[k].active, __ATOMIC_SEQ_CST); return n; } 
 static void *kicks(void *p) {
 #ifdef __APPLE__
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    pthread_setname_np("kicks");     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 #endif
     uint64_t all = 0; int still = 0; while (!over) { int busy = active();
         if (busy) still = 0; else if (++still > 1) { pthread_mutex_lock(&m.kicker_mu); __atomic_store_n(&m.kicker_sleeps, 1, __ATOMIC_SEQ_CST); if (!active() && !over) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t); t.tv_sec += 5; while (m.kicker_sleeps && !over && !pthread_cond_timedwait(&m.kicker_cv, &m.kicker_mu, &t)) {} } __atomic_store_n(&m.kicker_sleeps, 0, __ATOMIC_SEQ_CST); pthread_mutex_unlock(&m.kicker_mu); still = 0; busy = 1; }

@@ -69,7 +69,7 @@ static uint32_t answer(DmGpu *g, Order *w, uint8_t *out, uint32_t room, Frame **
     if (o->type >= BAD) { static int said; if (said++ < 20) fprintf(stderr, "graphics: order %x: %x\n", h.type, o->type); }
     return len; }
 
-static void done(DmGpu *g, int q, const HvVirtqElem *e, uint32_t n) { hv_dev_lock(g->v.m); hv_virtq_push(&g->v, q, e, n); hv_virtio_interrupt(&g->v); hv_dev_unlock(g->v.m); }
+static void done(DmGpu *g, int q, const HvVirtqElem *e, uint32_t n) { hv_dev_lock(g->v.m); hv_virtq_push(&g->v, q, e, n); if (!hv_virtq_quiet(&g->v, q)) hv_virtio_interrupt(&g->v); hv_dev_unlock(g->v.m); }
 /// The chip has come to a fence (one of its threads tells).
 static void reached(void *me, uint32_t ctx, uint32_t ring, uint64_t fence) { DmGpu *g = me; Wait *l = NULL, **end = &l; pthread_mutex_lock(&g->wm); for (Wait **p = &g->waits; *p;) if ((*p)->ctx == ctx && (*p)->ring == ring && (*p)->fence <= fence) { Wait *w = *p; *p = w->next; w->next = NULL; *end = w; end = &w->next; } else p = &(*p)->next; pthread_mutex_unlock(&g->wm); while (l) { Wait *w = l; l = w->next; done(g, 0, &w->e, w->n); free(w); } }
 /// The app has a frame on the screen, and the chip reads no picture of those before any more.
