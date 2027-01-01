@@ -17,7 +17,7 @@ for f in "$A"/Frameworks/*.framework; do codesign --force -s - "$f" 2> /dev/null
 D=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for k,v in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if "iOS" in k for d in v if "Pro" in d["name"] and "iPhone" in d["name"]))')
 xcrun simctl boot "$D" 2> /dev/null || true; xcrun simctl bootstatus "$D" -b > /dev/null; xcrun simctl uninstall "$D" $ID 2> /dev/null || true; xcrun simctl install "$D" "$A"; C=$(xcrun simctl get_app_container "$D" $ID data); H="$C/Library/Application Support/HarmonyOS"; L=$C/Documents/Logs; mkdir -p "$H"
 for f in "$F"/*.img; do cp -c "$f" "$H/"; done; echo "measured" > "$H/firmware.txt" # the copies take no room
-xcrun simctl launch "$D" $ID -startNow YES -jitAnyway YES -graphics 0 -memory 4096 -cores 4 -news NO > /dev/null; T0=$(date +%s); N=0; S=30
+P=$(xcrun simctl launch "$D" $ID -startNow YES -jitAnyway YES -graphics 0 -memory 4096 -cores 4 -news NO | sed 's/.*: //'); T0=$(date +%s); N=0; S=30; (sleep 75; sample "$P" 5 1 -file "$O/sample.txt" > /dev/null 2>&1) & # where its threads are, in the busiest minute
 while [ $N -lt $((M * 60)) ]; do sleep 5; N=$(($(date +%s) - T0)); xcrun simctl spawn "$D" launchctl list | grep -q "$ID" || { echo "the app has ended after $N s"; break; }; if [ $N -ge $S ]; then S=$((S + 60)); xcrun simctl io "$D" screenshot "$O/$(printf %04d $N).png" > /dev/null 2>&1 || true; fi; done
 cp "$L"/*.log "$O/" 2> /dev/null || true; cp ~/Library/Logs/DiagnosticReports/Droidmony*.ips "$O/" 2> /dev/null || true; xcrun simctl uninstall "$D" $ID || true; xcrun simctl shutdown "$D" || true; rm -rf "$W"
 python3 - "$O" <<'P'

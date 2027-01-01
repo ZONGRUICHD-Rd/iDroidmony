@@ -1563,16 +1563,17 @@
      uint64_t reset_why[8];    /* cache drops: full flush, TLBI by ASID, TLBI user VA, TLBI kernel VA, code change, user VA in every ASID (whole user half), keyed filter full, big user range */
      uint64_t why[6];          /* dispatcher entries by cause: chain fill, kick, exception/sysreg, interrupt, cached target, cache miss */
      uint64_t miss_kind[7];    /* cache misses by the branch that missed: RET, BR/BLR, B/BL, conditional, MSR, other, unknown */
-@@ -105,6 +130,8 @@
+@@ -105,6 +130,9 @@
      uint64_t helper[12];      /* by HV_OP_* */
      uint64_t tlb_flushes, fetch_walks, exceptions, interrupts;
      uint64_t wfi, wfi_ticks;  /* WFI exits, host ticks spent asleep */
 +    uint64_t place_ticks;     /* of translate_ticks: putting the code into the region, with the caches */
++    uint64_t place_part[3];   /* of place_ticks: room and early links, writing, the caches */
 +    uint64_t parts_emptied, part_ticks, part_worst; /* hv_next_part: how often, how long, the longest */
  } HvStats;
  
  #if TARGET_OS_IPHONE
-@@ -123,7 +150,7 @@
+@@ -123,7 +151,7 @@
     tagged by ASID keeps them. Any TLBI that could touch the address space
     (here or from another CPU) bumps gen; a stash whose gen moved is dropped. */
  #define HV_STASHES 8
@@ -1581,7 +1582,7 @@
  typedef struct HvTlbStash {
      uint64_t ttbr0;      /* the address space (0: empty); read by other CPUs */
      uint32_t gen;        /* bumped by TLBIs (atomic) */
-@@ -134,7 +161,7 @@
+@@ -134,7 +162,7 @@
      HvTlbEntry *ent;
  } HvTlbStash;
  
@@ -1590,7 +1591,7 @@
      /* Interrupt lines into this CPU, driven by the GIC. First and together:
         translated code reads both with one load (HvCpu.lines_ptr). */
      int irq_line, fiq_line;
-@@ -175,13 +202,19 @@
+@@ -175,13 +203,19 @@
      uint32_t req_flags;          /* HV_REQ_* */
      uint32_t nreq;
      struct { uint32_t op1, crn, crm, op2; uint64_t xt; } req[64]; /* TLBIs to apply */
@@ -1610,7 +1611,7 @@
      HvTlbStash stash[HV_STASHES];
      uint64_t stash_clock;
      /* Bloom filters for >4 KB block/large-page descriptors expanded into 4 KB TLB entries,
-@@ -189,12 +222,17 @@
+@@ -189,12 +223,17 @@
      uint64_t large_2m_bloom[64];
      uint64_t large_big_bloom[8];
      uint64_t last_refill_key;
@@ -1628,7 +1629,7 @@
      HvRam ram[HV_MAX_RAM];
      int nram;
      HvRam *main_ram;     /* the largest region: guest RAM */
-@@ -206,6 +244,17 @@
+@@ -206,6 +245,17 @@
      HvBlock *blocks;
      int nblocks;
      uint32_t max_blocks, max_slots; /* sized from the JIT region (machine.c) */
@@ -1646,7 +1647,7 @@
      int flush_pending;   /* set by helpers; the dispatcher flushes once the block has left */
  
      void *gic;
-@@ -217,6 +266,14 @@
+@@ -217,6 +267,14 @@
      uint64_t (*icc_read)(struct HvMachine *m, HvCpu *cpu, uint32_t reg);
      void (*icc_write)(struct HvMachine *m, HvCpu *cpu, uint32_t reg, uint64_t v);
  
@@ -1661,7 +1662,7 @@
      uint64_t stop_pc;    /* tests: leave the dispatcher when pc reaches this */
      void (*stop_hook)(HvCpu *cpu); /* debugging: call this there instead of leaving */
      uint64_t stop_pc2;   /* debugging: a second such place */
-@@ -225,6 +282,7 @@
+@@ -225,6 +283,7 @@
      int trace;           /* print every block entered */
      int log;             /* 1: unknown sysregs, undefined instructions, unmapped accesses; 2: also every exception */
      int slow_mem;        /* tests: send every load and store through hv_mem_emulate */
@@ -1669,7 +1670,7 @@
      uint64_t stat_slow_mem; /* hv_mem_emulate calls */
      uint64_t access_pc;  /* guest PC of the load/store being emulated, for logs */
      uint64_t watch_va;   /* debugging: log every write that touches this guest VA (0: off) */
-@@ -232,15 +290,16 @@
+@@ -232,15 +291,16 @@
      HvStats stats;
      int chain;               /* block chaining and the indirect-branch cache are enabled */
      uint64_t *slots;         /* chainable exits' targets (0: not chained) */
@@ -1691,7 +1692,7 @@
      uint32_t nslots;
      HvCpu *cpu;              /* CPU 0: the one that polls devices */
      HvCpu *cpus[HV_MAX_CPUS]; /* every CPU, so device and invalidation code can ask them to leave */
-@@ -264,6 +323,11 @@
+@@ -264,6 +324,11 @@
      /* --profile: host PCs of the CPU thread sampled every millisecond, drained by the stats line. */
      uint64_t *prof;
      uint32_t prof_head, prof_tail;
@@ -1703,7 +1704,7 @@
  } HvMachine;
  
  static inline uint32_t hv_block_hash(uint64_t va, uint64_t pa, uint32_t flags) {
-@@ -272,12 +336,18 @@
+@@ -272,12 +337,18 @@
  }
  
  /* Lock-free: blocks are only added (release store) until a flush, which stops every CPU. */
@@ -1722,7 +1723,7 @@
  int hv_machine_init(HvMachine *m, size_t jit_bytes);
  /* The same with JIT memory the host provides (iOS: the region a debugger granted and its writable alias). */
  int hv_machine_init_jit(HvMachine *m, void *rx, void *rw, size_t jit_bytes);
-@@ -295,7 +365,7 @@
+@@ -295,7 +366,7 @@
  /* Settings that say how to translate or wait, to compare ways of doing it in one running guest
     ("knob NAME VALUE" in HV_INPUT_FILE; a new way starts from an empty code cache). Each starts
     from the environment variable named in hv_knob_names. */
@@ -1731,7 +1732,7 @@
  extern int hv_knob[HV_K_COUNT];
  int hv_knob_set(HvMachine *m, const char *name, int value);
  /* Debugging (HV_WATCH): which pages keep losing their translations. */
-@@ -321,16 +391,24 @@
+@@ -321,16 +392,24 @@
  /* Ask another CPU to apply a TLBI (or HV_REQ_* work); returns the sequence to wait for. */
  uint64_t hv_cpu_post_tlbi(HvCpu *target, uint32_t op1, uint32_t crn, uint32_t crm, uint32_t op2, uint64_t xt);
  uint64_t hv_cpu_post(HvCpu *target, uint32_t flags);
@@ -2789,7 +2790,14 @@
                  if (seq[i]) hv_cpu_sync(cpu, m->cpus[i], seq[i]);
 --- a/core/translate.c
 +++ b/core/translate.c
-@@ -12,9 +12,10 @@
+@@ -1,5 +1,6 @@
+ #include "translate.h"
+ 
++#include <mach/mach_time.h>
+ #include <string.h>
+ #include <stdlib.h>
+ 
+@@ -12,9 +13,10 @@
     instructions. The cold part is what hardly ever does: exits not chained yet, memory slow
     paths, branch-cache misses, and the literal pool. In a region of 1 MB (the reach of the
     short branches between them) hot parts grow from the bottom and cold parts from the top,
@@ -2801,7 +2809,7 @@
  
     Each part is built in a static buffer and copied into the JIT region once. Branches between
     them are put right when it is known where they went (rel, hv_translate_place). */
-@@ -26,10 +27,10 @@
+@@ -26,10 +28,10 @@
  #define MAX_RELS 8192
  #define JIT_CHUNK_WORDS (256u * 1024) /* 1 MB: CBZ, B.cond and LDR (literal) reach both ways from anywhere in it */
  
@@ -2814,7 +2822,7 @@
      uint8_t cold; /* the instruction is in the cold part */
  } LitFix;
  
-@@ -43,22 +44,29 @@
+@@ -43,22 +45,29 @@
      uint8_t kind;
      uint8_t nrestore;
      uint8_t restore[4]; /* scratch registers to reload from cpu->spill first */
@@ -2855,7 +2863,7 @@
  #define MAX_GROUPS 8
  #define GROUP_SLOTS 4
  #define GROUP_SPAN 2048   /* bytes one group may cover (strictly below 4 KB page - HV_TLB_ADJ) */
-@@ -66,18 +74,23 @@
+@@ -66,18 +75,23 @@
  typedef struct {
      int32_t lo, hi;       /* bytes touched, relative to the base at the first access */
      uint8_t store, base, slot, live;
@@ -2883,7 +2891,7 @@
      uint32_t nrel;
      uint32_t nhot, ncold; /* the finished block's parts in words, ncold with the pool */
      uint64_t pool[MAX_LITS];
-@@ -86,7 +99,7 @@
+@@ -86,7 +100,7 @@
      uint32_t nfix;
      Ool ool[MAX_OOL];
      uint32_t nool;
@@ -2892,7 +2900,7 @@
      int site_direct;    /* the exit just written needs nothing done before its B: no check, no restores */
      uint32_t nsite;
      uint32_t pool_at;    /* where the literal pool is, in the cold part */
-@@ -102,10 +115,11 @@
+@@ -102,10 +116,11 @@
      int8_t gid[HV_MAX_BLOCK_INSNS];     /* the group an instruction is in, or -1 */
      uint8_t grole[HV_MAX_BLOCK_INSNS];  /* 1: its first access, 2: a later one */
      int32_t goff[HV_MAX_BLOCK_INSNS];   /* the access's address minus the base at the group's first */
@@ -2907,7 +2915,7 @@
      int overflow;
  } Emit;
  
-@@ -135,18 +149,19 @@
+@@ -135,18 +150,19 @@
  
  static void put(Emit *e, uint32_t w);
  
@@ -2937,7 +2945,7 @@
  #define CBNZ_X(t) (0xb5000000u | (t))
  #define CBZ_X(t) (0xb4000000u | (t))
  
-@@ -164,7 +179,6 @@
+@@ -164,7 +180,6 @@
  /* Write the cold part for a while. */
  static void cold_on(Emit *e) {
      e->in_cold = 1;
@@ -2945,7 +2953,7 @@
      uint32_t n = e->n;
      e->n = e->other_n, e->other_n = n;
      e->w = e->cold;
-@@ -172,25 +186,30 @@
+@@ -172,25 +187,30 @@
  
  static void cold_off(Emit *e) {
      e->in_cold = 0;
@@ -2988,7 +2996,7 @@
  }
  
  /* To the next word to be written. */
-@@ -198,10 +217,39 @@
+@@ -198,10 +218,39 @@
      plink(e, at, from_cold, e->n, e->in_cold);
  }
  
@@ -3031,7 +3039,7 @@
      put(e, 0x58000000u | reg);
  }
  
-@@ -210,6 +258,7 @@
+@@ -210,6 +259,7 @@
  static void put_ool(Emit *e, Ool o) {
      o.at = e->n - 1; /* the branch just emitted */
      o.site = e->cur_pc;
@@ -3039,7 +3047,7 @@
      e->ool[e->nool++] = o;
  }
  
-@@ -223,6 +272,22 @@
+@@ -223,6 +273,22 @@
     block's flags. Guest x0/x1 stay in their registers on the hit path, and
     nothing is stored: the target block just runs. A miss (or exit_req) saves
     x0/x1 and pc and leaves for the dispatcher, which fills the cache. */
@@ -3062,7 +3070,7 @@
  static void put_ijc_jump(Emit *e, int check) {
      if (e->no_ijc) {
          put(e, STP_X(0, 1, 28, 0));
-@@ -232,60 +297,15 @@
+@@ -232,60 +298,15 @@
          put(e, BR_X(1));
          return;
      }
@@ -3127,7 +3135,7 @@
  }
  
  /* A direct branch to another page through hv_xjump_thunk (the cache lookup in
-@@ -307,13 +327,44 @@
+@@ -307,13 +328,44 @@
      put(e, (uint32_t)(target >> 32));
  }
  
@@ -3178,7 +3186,7 @@
  }
  
  /* A direct branch to target. Within the block's own 16 KB page the exit is
-@@ -367,17 +418,38 @@
+@@ -367,17 +419,38 @@
      return v;
  }
  
@@ -3223,7 +3231,7 @@
      if (slot_index == ~0u) {
          /* Another page may be remapped under us, so look it up by VA instead of chaining. */
          if (!same_page && use_xjump()) put_xjump(e, target, check);
-@@ -387,12 +459,6 @@
+@@ -387,12 +460,6 @@
          }
          return;
      }
@@ -3236,7 +3244,7 @@
      uint32_t to_exit = ~0u;
      if (check) {
          put(e, 0xb9400000u | (HV_CPU_EXIT_REQ / 4) << 10 | 28 << 5 | 15); /* ldr w15, [x28, #exit_req] */
-@@ -403,9 +469,9 @@
+@@ -403,9 +470,9 @@
      if (xa) {
          /* The target page's fetch tag: its VA and addend, against what they were. */
          int table = !(e->flags & HV_BLOCK_EL1) ? 0 : (e->flags & HV_BLOCK_PAN) ? 2 : 1;
@@ -3249,7 +3257,7 @@
          put_lit(e, 15, hv_exec_key(target & ~((1ull << HV_TLB_PAGE_BITS) - 1), (int64_t)xa));
          put(e, 0xca000000u | 15 << 16 | 7 << 5 | 7);            /* eor x7, x7, x15 */
          to_miss = e->n;
-@@ -423,28 +489,19 @@
+@@ -423,28 +490,19 @@
          e->site[e->nsite].flags = e->flags;
          e->site[e->nsite].target = target;
          e->site[e->nsite].at = site_at;
@@ -3286,7 +3294,7 @@
      }
      if (!p0) cold_off(e);
  }
-@@ -454,16 +511,6 @@
+@@ -454,16 +512,6 @@
     and x0 reloaded when it comes back. Host x6 and x15 are clobbered. */
  static void put_helper(Emit *e, uint64_t pc, uint32_t insn, uint32_t op);
  
@@ -3303,7 +3311,7 @@
  /* The return address is where it goes back to, so the thunk's RET goes where the CPU expects
     and leaves its stack of return addresses as it was. The HvHelperInfo is in the pool. */
  static void put_helper(Emit *e, uint64_t pc, uint32_t insn, uint32_t op) {
-@@ -473,7 +520,7 @@
+@@ -473,7 +521,7 @@
      e->npool += 2;
      put(e, STR_X(30, 28, HV_CPU_X(30)));
      put(e, LDR_X(15, 28, HV_CPU_HELPER_THUNK));
@@ -3312,7 +3320,7 @@
      put(e, 0x10000006u); /* adr x6, info */
      put(e, BLR_X(15));
      put(e, LDR_X(0, 28, 0));
-@@ -741,14 +788,31 @@
+@@ -741,14 +789,31 @@
      put(e, LDR_X(7, 28, HV_CPU_RET_SALT + 8 * (e->flags & HV_BLOCK_EL1)));
      put(e, 0xca000000u | 30 << 16 | 7 << 5 | 7);                          /* eor x7, x7, x30 */
      put(e, 0xca000000u | 7 << 16 | 15 << 5 | 15);                         /* eor x15, x15, x7 */
@@ -3349,7 +3357,7 @@
      if (!p0) cold_off(e);
  }
  
-@@ -770,8 +834,10 @@
+@@ -770,8 +835,10 @@
              put_branch_exit(e, target, 1);
              return 1;
          }
@@ -3361,7 +3369,7 @@
          if (superblocks() && go_on(e, pc)) return 0;
          put_branch_exit(e, pc + 4, 1);
          return 1;
-@@ -782,8 +848,10 @@
+@@ -782,8 +849,10 @@
      uint32_t bare = tb ? insn & ~(0x3fffu << 5) : insn & ~(0x7ffffu << 5);
      int rt = insn & 0x1f;
      if (!is_stolen(rt)) {
@@ -3373,7 +3381,7 @@
          if (superblocks() && go_on(e, pc)) return 0;
          put_branch_exit(e, pc + 4, 1);
          return 1;
-@@ -848,16 +916,15 @@
+@@ -848,16 +917,15 @@
      if (rn == 31) put(e, ADD_SP_TO(6));
      else if (is_stolen(rn)) put(e, LDR_X(6, 28, slot_of(rn)));
      else put(e, MOV_X(6, rn));
@@ -3396,7 +3404,7 @@
      put(e, ADD_LSL(15, 6, 15, 0)); /* x15 = aligned host pointer, x6 = guest VA */
  
      if (load) {
-@@ -948,19 +1015,18 @@
+@@ -948,19 +1016,18 @@
          if (rn == 31) put(e, ADD_SP_TO(6));
          else if (is_stolen(rn)) put(e, LDR_X(6, 28, slot_of(rn)));
          else put(e, MOV_X(6, rn));
@@ -3423,7 +3431,7 @@
          put(e, ADD_LSL(15, 6, 15, 0));
          put(e, STR_X(6, 28, HV_CPU_EXCL_ADDR));
          put(e, 0x52800007u | bytes << 5);
-@@ -1012,6 +1078,16 @@
+@@ -1012,6 +1079,16 @@
      translate_mem_impl(e, insn, pc, 0);
  }
  
@@ -3440,7 +3448,7 @@
  static void translate_mem_impl(Emit *e, uint32_t insn, uint64_t pc, int from_excl) {
      HvMemOp op;
      if (hv_mem_decode(insn, &op) != 0) {
-@@ -1025,40 +1101,58 @@
+@@ -1025,40 +1102,58 @@
          else translate_excl_pair(e, insn, pc);
          return;
      }
@@ -3509,7 +3517,7 @@
      int g_el = op.unpriv || !(e->flags & HV_BLOCK_EL1) ? 0 : (e->flags & HV_BLOCK_PAN) ? 2 : 1;
      if (role == 1) {
          /* The whole range: A = base + lo, then the usual check for hi - lo bytes. */
-@@ -1072,22 +1166,21 @@
+@@ -1072,22 +1167,21 @@
          } else {
              ch = op.rn;
          }
@@ -3544,7 +3552,7 @@
  
      /* Effective address into A, or used where it is: a guest base register with nothing added. */
      int sp_base = !literal && op.rn == 31; /* the guest SP, which is the host SP while blocks run */
-@@ -1130,35 +1223,31 @@
+@@ -1130,35 +1224,31 @@
      int el_idx = g_el;
      uint32_t slow = ~0u;
      if (!role) {
@@ -3595,7 +3603,7 @@
      }
      /* Single loads and stores take [addr, addend] directly; the rest want the host address in A. */
      int reg_offset = op.kind == HV_MEM_SINGLE || op.kind == HV_MEM_LITERAL || op.kind == HV_MEM_LDRA;
-@@ -1170,6 +1259,8 @@
+@@ -1170,6 +1260,8 @@
          if (!fits) {
              put_add_imm(e, A, A, gimm);
              gimm = 0;
@@ -3604,7 +3612,7 @@
          }
      }
  
-@@ -1262,8 +1353,6 @@
+@@ -1262,8 +1354,6 @@
      }
      unspill(e, s, 3);
      if (slow != ~0u) e->ool[slow].join = e->n;
@@ -3613,7 +3621,7 @@
  }
  
  /* DC ZVA: zero the 64-byte block holding Xt, on the host's own copy when the
-@@ -1295,14 +1384,13 @@
+@@ -1295,14 +1385,13 @@
      if (is_stolen(rt)) put(e, LDR_X(A, 28, slot_of(rt)));
      else put(e, MOV_X(A, rt)); /* rt 31 is XZR here */
      int el_idx = (e->flags & HV_BLOCK_PAN) ? 2 : 1;
@@ -3633,7 +3641,7 @@
      put(e, ADD_LSL(A, A, U, 0));                                   /* host address */
      put_lit(e, U, (uint64_t)(uintptr_t)ram->host);
      put(e, SUB_X(A, A, U));
-@@ -1331,14 +1419,13 @@
+@@ -1331,14 +1420,13 @@
      else put(e, MOV_X(A, rt)); /* rt 31 is XZR here */
      put(e, 0x92400000u | 58u << 16 | 57u << 10 | A << 5 | A); /* and A, A, #~63 */
      int el_idx = !(e->flags & HV_BLOCK_EL1) ? 0 : (e->flags & HV_BLOCK_PAN) ? 2 : 1;
@@ -3653,7 +3661,7 @@
      put(e, ADD_LSL(A, A, U, 0));
      put(e, 0xd50b7420u | A); /* dc zva, A */
      unspill(e, s, 3);
-@@ -1508,14 +1595,18 @@
+@@ -1508,14 +1596,18 @@
      return 0;
  }
  
@@ -3675,7 +3683,7 @@
      if (type < 0) type = *(volatile uint8_t *)(uintptr_t)COMMPAGE_TIMEBASE_TYPE;
      if (type == 0) return 0; /* the kernel's own path: leave it to the helper */
      int rt = insn & 0x1f;
-@@ -1533,6 +1624,10 @@
+@@ -1533,6 +1625,10 @@
      put_lit(e, 6, COMMPAGE_TIMEBASE_OFFSET);
      put(e, LDR_X(6, 6, 0));
      put(e, ADD_LSL(r, r, 6, 0));
@@ -3686,7 +3694,7 @@
      if (r != rt) put(e, STR_X(r, 28, slot_of(rt)));
      if (el0) e->ool[slow].join = e->n;
      return 1;
-@@ -1594,6 +1689,15 @@
+@@ -1594,6 +1690,15 @@
          put_load_field(e, rt, off);
          return 1;
      }
@@ -3702,7 +3710,7 @@
      case SR(3, 0, 2, 0, 0): /* TTBR0_EL1, TTBR1_EL1, VBAR_EL1: reads */
      case SR(3, 0, 2, 0, 1):
      case SR(3, 0, 12, 0, 0): {
-@@ -1659,7 +1763,14 @@
+@@ -1659,7 +1764,14 @@
  
  /* Returns 1 if the instruction ends the block. */
  static int translate_one(Emit *e, uint32_t insn, uint64_t pc) {
@@ -3718,7 +3726,7 @@
      if ((e->flags & HV_BLOCK_FPOFF) && kind != HV_INSN_UNDEFINED && is_fp_insn(insn)) {
          put_helper(e, pc, insn, HV_OP_FPTRAP);
          return 1;
-@@ -1844,7 +1955,7 @@
+@@ -1844,7 +1956,7 @@
  /* The hot-part branch at `at` to the next cold word. TBZ and TBNZ reach only 32 KB, so they
     go through one word at the end of the hot part. */
  static uint32_t link_site(Emit *e, uint32_t at) {
@@ -3727,7 +3735,7 @@
          uint32_t v = e->other_n++;
          if (v < MAX_WORDS) e->hot[v] = B_OP;
          patch_branch(&e->hot[at], (int64_t)v - at);
-@@ -1854,42 +1965,63 @@
+@@ -1854,42 +1966,63 @@
      return at;
  }
  
@@ -3822,7 +3830,7 @@
              continue;
          }
          unspill(e, o->restore, o->nrestore);
-@@ -1898,14 +2030,13 @@
+@@ -1898,14 +2031,13 @@
              put_branch_exit(e, o->pc, o->plain); /* branches, and exits for interrupts let through */
              /* With nothing to do on the way, chaining can take the hot part's own branch there:
                 a taken branch that goes where it means to, like the guest's, in place of two. */
@@ -3840,7 +3848,7 @@
          }
      }
  }
-@@ -1920,18 +2051,20 @@
+@@ -1920,18 +2052,20 @@
             (op->rn == 31 || !is_stolen(op->rn)) && op->bytes <= 64;
  }
  
@@ -3866,7 +3874,7 @@
          if ((e->flags & HV_BLOCK_FPOFF) && kind != HV_INSN_UNDEFINED && is_fp_insn(insn)) break;
          if (kind == HV_INSN_COPY && (insn & 0xfffff01fu) == 0xd503201fu) continue; /* hints (NOP, BTI): no register */
          if (kind == HV_INSN_COPY || kind == HV_INSN_PCREL || kind == HV_INSN_LOAD_LITERAL) {
-@@ -1946,10 +2079,14 @@
+@@ -1946,10 +2080,14 @@
          if (kind != HV_INSN_MEMORY) break;
          HvMemOp op;
          if (hv_mem_decode(insn, &op) != 0) break;
@@ -3883,7 +3891,7 @@
              if (g) {
                  int64_t lo = off < g->lo ? off : g->lo, hi = off + op.bytes > g->hi ? off + op.bytes : g->hi;
                  if (hi - lo > GROUP_SPAN || i - g->first > GROUP_INSNS) g = NULL;
-@@ -1959,6 +2096,7 @@
+@@ -1959,6 +2097,7 @@
                  }
              }
              if (!g && e->ngrp < MAX_GROUPS) {
@@ -3891,7 +3899,7 @@
                  cur[b] = (int)e->ngrp;
                  delta[b] = 0;
                  off = op.mode == HV_ADDR_POST ? 0 : op.imm;
-@@ -1966,9 +2104,9 @@
+@@ -1966,9 +2105,9 @@
                                              .base = (uint8_t)b, .first = (uint16_t)i, .last = (uint16_t)i};
                  e->gid[i] = (int8_t)cur[b], e->grole[i] = 1, e->goff[i] = (int32_t)off;
              } else if (!g) {
@@ -3903,7 +3911,7 @@
              if (op.load && !op.vec) {
                  KILL(op.rt);
                  if (op.kind == HV_MEM_PAIR) KILL(op.rt2);
-@@ -1987,81 +2125,38 @@
+@@ -1987,81 +2126,38 @@
      for (uint32_t k = 0; k < e->ngrp; k++) {
          Group *g = &e->grp[k];
          g->live = 0;
@@ -3997,7 +4005,7 @@
      uint32_t i = 0;
      int ended = 0;
      while (i < max && !ended) {
-@@ -2069,7 +2164,6 @@
+@@ -2069,7 +2165,6 @@
          if (i > 0 && (pc == m->stop_pc || pc == m->stop_pc2)) break; /* so the dispatcher sees stop_pc at a block start */
          e->cur_pc = pc;
          e->cur_i = i;
@@ -4005,7 +4013,7 @@
          uint32_t n0 = e->n;
          ended = translate_one(e, code[i], pc);
          if (m->stats_interval) {
-@@ -2077,42 +2171,46 @@
+@@ -2077,42 +2172,46 @@
              m->stats.kind_insns[k & 15]++;
              m->stats.kind_words[k & 15] += e->n - n0;
          }
@@ -4063,7 +4071,7 @@
  
  /* A B, B.cond, CBZ or CBNZ now going off words away, if it reaches. 1 if it does. */
  int hv_branch_retarget(uint32_t *w, int64_t off) {
-@@ -2131,7 +2229,7 @@
+@@ -2131,7 +2230,7 @@
  static __thread struct {
      HvMachine *m;
      uint64_t gen;
@@ -4072,7 +4080,7 @@
  } chunk;
  
  static int chunk_take(HvMachine *m, uint32_t hot, uint32_t cold, uint32_t **hot_at, uint32_t **cold_at) {
-@@ -2139,13 +2237,17 @@
+@@ -2139,13 +2238,17 @@
      if (chunk.m != m || chunk.gen != gen || !chunk.hot || (size_t)(chunk.cold - chunk.hot) < (size_t)hot + cold) {
          size_t want = JIT_CHUNK_WORDS;
          if (want > m->jit.capacity) want = m->jit.capacity;
@@ -4092,8 +4100,11 @@
      }
      *hot_at = chunk.hot;
      chunk.hot += hot;
-@@ -2160,9 +2262,11 @@
+@@ -2158,11 +2261,14 @@
+     Emit *e = &E;
+     uint32_t pad = hv_knob[HV_K_TEST1] & ~1u; /* HV_K1: words of nothing after each block's hot part, to see what density is worth */
      uint32_t *dst, *cold;
++    uint64_t w0 = mach_absolute_time();
      if (chunk_take(m, e->nhot + pad, e->ncold, &dst, &cold) != 0) return -1;
      for (uint32_t k = 0; k < e->nrel; k++) {
 -        uint32_t at = e->rel[k].at, target = e->rel[k].target;
@@ -4107,7 +4118,7 @@
      }
      /* Exits in the page to blocks that exist already (or back to this one's
         start) are chained now, in the copy about to be written: no trip through
-@@ -2170,12 +2274,12 @@
+@@ -2170,12 +2276,12 @@
      for (uint32_t k = 0; k < e->nsite && !m->trace; k++) { /* tracing logs every block entry */
          uint32_t slot = e->site[k].slot;
          uint64_t t = e->site[k].target;
@@ -4123,7 +4134,7 @@
              /* Only to this CPU's own blocks: one another CPU just wrote must be
                 entered through an isb first (the dispatcher, a light lookup). */
              if (tb && tb->maker == b->maker) code = tb->code;
-@@ -2188,21 +2292,16 @@
+@@ -2188,21 +2294,22 @@
          if (e->site[k].has_cond) hv_branch_retarget(&e->hot[e->site[k].cond_at], code - (dst + e->site[k].cond_at));
          if (m->stats_interval) m->stats.chained_early++;
      }
@@ -4137,10 +4148,16 @@
 -        hv_jit_finish(&m->jit, cold, e->ncold);
 -    }
 -    hv_jit_finish(&m->jit, dst, e->nhot);
++    uint64_t w1 = mach_absolute_time();
 +    hv_jit_write(&m->jit, dst, e->hot, e->nhot * 4);
 +    hv_jit_write(&m->jit, cold, e->cold, e->pool_at * 4);
 +    hv_jit_write(&m->jit, cold + e->pool_at, e->pool, e->npool * 8);
++    uint64_t w2 = mach_absolute_time();
 +    hv_jit_finish2(&m->jit, dst, e->nhot, cold, e->pool_at); /* one wait for both parts */
++    uint64_t w3 = mach_absolute_time();
++    __atomic_fetch_add(&m->stats.place_part[0], w1 - w0, __ATOMIC_RELAXED);
++    __atomic_fetch_add(&m->stats.place_part[1], w2 - w1, __ATOMIC_RELAXED);
++    __atomic_fetch_add(&m->stats.place_part[2], w3 - w2, __ATOMIC_RELAXED);
      b->code = dst;
      for (uint32_t k = 0; k < e->nsite; k++) {
 -        m->slot_site[e->site[k].slot] = (e->site[k].cold ? cold : dst) + e->site[k].at;
