@@ -1,0 +1,60 @@
+# HarmonyOS itself in Droidmony's engine, on a Linux machine of our own with an ARM processor: does it get to its desktop, and how much is translated meanwhile? Started by hand.
+# The firmware is fetched from HUAWEI's server once and stays on that machine. Nothing is drawn by a graphics chip there, so this says nothing about pictures per second on a phone.
+name: HarmonyOS
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "How long it runs"
+        type: number
+        default: 12
+      than:
+        description: "Also with the runtime and drivers of this commit, to compare (40 digits)"
+        type: string
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: harmony
+jobs:
+  run:
+    name: ${{ matrix.with == 'now' && 'As it is' || 'To compare' }}
+    runs-on: [self-hosted, Linux, ARM64]
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        with: ${{ fromJSON(inputs.than == '' && '["now"]' || '["now", "than"]') }}
+    env:
+      THAN: ${{ matrix.with == 'than' && inputs.than || '' }}
+      MINUTES: ${{ inputs.minutes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          clean: false
+      - name: The engine
+        run: |
+          P=$(cat ios/engine/*.patch ios/engine/engine.sh | sha256sum); [ "$P" = "$(cat build/engine.of 2> /dev/null)" ] || rm -rf build/engine; mkdir -p build; echo "$P" > build/engine.of; sh ios/engine/engine.sh build/engine
+      - name: The guest
+        run: |
+          [ -z "$THAN" ] || printf %s "$THAN" | grep -qxE '[0-9a-f]{40}'; sh .github/engine-try/guest.sh build/guest "$THAN"
+      - name: The firmware
+        run: |
+          [ -e "$HOME/firmware/whole" ] || { rm -rf "$HOME/firmware"; python3 .github/engine-try/firmware.py "$HOME/firmware"; touch "$HOME/firmware/whole"; }; ls -la "$HOME/firmware"; df -h "$HOME" | tail -1; free -m | head -2
+      - name: The machine
+        run: |
+          rm -rf w; export MEM=4096 CPUS=4 JIT=512 STATS=0 LOOK=9999; python3 .github/engine-try/run.py "$PWD/build/engine/dvm" build/guest "$HOME/firmware" "$MINUTES"
+      - name: What it did
+        if: always()
+        run: python3 .github/engine-try/sum.py w; rm -f w/data.img
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: run-${{ matrix.with }}
+          path: |
+            w/shots
+            w/*.log
+          if-no-files-found: ignore
+          retention-days: 3
