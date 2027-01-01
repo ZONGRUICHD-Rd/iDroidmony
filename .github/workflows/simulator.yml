@@ -43,7 +43,7 @@ jobs:
       - name: This version
         if: inputs.than == ''
         run: |
-          rm -rf build/*.ipa; sh ios/mac.sh > build/mac.log 2>&1 || { tail -40 build/mac.log; exit 1; }; sh ios/tools/measure.sh build/*.ipa build/firmware build/measured/now "$MINUTES"
+          sh ios/tools/moved.sh; rm -rf build/*.ipa; sh ios/mac.sh > build/mac.log 2>&1 || { tail -40 build/mac.log; exit 1; }; sh ios/tools/measure.sh build/*.ipa build/firmware build/measured/now "$MINUTES"
       - name: The releases
         if: inputs.than != ''
         env:

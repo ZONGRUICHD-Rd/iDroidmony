@@ -36,7 +36,7 @@ jobs:
           clean: false
       - name: The engine
         run: |
-          P=$(cat ios/engine/*.patch ios/engine/engine.sh | sha256sum); [ "$P" = "$(cat build/engine.of 2> /dev/null)" ] || rm -rf build/engine; mkdir -p build; echo "$P" > build/engine.of; sh ios/engine/engine.sh build/engine
+          sh ios/tools/moved.sh; P=$(cat ios/engine/*.patch ios/engine/engine.sh | sha256sum); [ "$P" = "$(cat build/engine.of 2> /dev/null)" ] || rm -rf build/engine; mkdir -p build; echo "$P" > build/engine.of; sh ios/engine/engine.sh build/engine
       - name: The guest
         run: |
           [ -z "$THAN" ] || printf %s "$THAN" | grep -qxE '[0-9a-f]{40}'; sh .github/engine-try/guest.sh build/guest "$THAN"
