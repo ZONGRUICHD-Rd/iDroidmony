@@ -14,7 +14,7 @@ setup)
 create)
   [ "$(room)" -ge 55 ] || { echo "only $(room) GB free"; exit 1; }
   (while sleep 60; do echo "… $(date +%T), $(room) GB free"; [ "$(room)" -ge 8 ] || { echo "the Mac's disk is nearly full: given up"; pkill -P $$ -f vphone-cli; exit 1; }; done) & W=$!; trap 'kill $W 2> /dev/null || true' EXIT
-  "$C" vm create $N --iphone-version 27.3.1 --cpu 8 --memory 8192 --no-template; echo "free: $(room) GB"; du -sh ~/.vphone/* 2> /dev/null || true ;;
+  "$C" vm create $N --iphone-version 27.3.1 --cpu 8 --memory 8192; echo "free: $(room) GB"; du -sh ~/.vphone/* 2> /dev/null || true ;;
 start) "$C" vm launch $N --detach --timeout 400 ;;
 stop) "$C" vm stop $N ;;
 state) "$C" vm list || true; echo "free: $(room) GB"; du -sh ~/.vphone/* 2> /dev/null || true ;;
