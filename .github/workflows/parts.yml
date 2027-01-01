@@ -1,0 +1,66 @@
+# What of the virtual machine needs Linux to be made: the kernel, HarmonyOS' drivers, Mesa, the security chip, the images. Started by hand after a change to them; the app itself takes them ready made (ios/mac.sh).
+# On GitHub's own machine: a new one each time, with Docker and a quick line.
+name: Linux parts
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: parts-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  guest:
+    name: The virtual machine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          sudo apt-get update -q > /dev/null
+          sudo apt-get install -yq --no-install-recommends clang lld llvm bison flex glslang-tools python3-venv patch bc libssl-dev libelf-dev cpio erofs-utils e2fsprogs qemu-user-static pkg-config > /dev/null
+          python3 -m venv "$RUNNER_TEMP/py"; "$RUNNER_TEMP/py/bin/pip" install -q -r drivers/mesa/requirements.txt; echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/chip/*.so
+          key: ios-chip-${{ hashFiles('chip/**') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/ios/Image
+          key: ios-kernel-${{ hashFiles('ios/guest/kernel.*') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/ios/vulkan.tu.so
+            build/ios/vulkan.venus.so
+            build/gles
+          key: ios-mesa-${{ hashFiles('drivers/mesa/**', 'tools/sysroot.sh', 'ios/guest/lavapipe.*', 'ios/guest/venus.*', 'ios/guest/sysroot.sh', 'ios/guest/still.sh', 'ios/guest/drm.c') }}
+      - name: Headers and libraries
+        run: |
+          [ -e build/sysroot/include ] || sh tools/sysroot.sh
+          sh ios/guest/sysroot.sh
+      - name: Runtime, drivers, the first program
+        run: |
+          sh runtime/build.sh; sh drivers/build.sh; sh ios/guest/host.sh
+      - name: Security chip
+        run: "[ -e build/chip/libpin_auth_interface_service_3.0.z.so ] || { sh chip/build.sh; sudo chown -R \"$USER\" build/chip; }"
+      - name: Kernel
+        run: "[ -e build/ios/Image ] || sh ios/guest/kernel.sh"
+      - name: Mesa
+        run: |
+          [ ! -e build/ios/vulkan.venus.so ] || exit 0
+          C=$(sed -n 's/.*COMMIT=\([0-9a-f]\{40\}\).*/\1/p' drivers/mesa/mesa.sh); M=$RUNNER_TEMP/mesa; git init -q "$M"
+          for i in 1 2 3; do git -C "$M" fetch -q --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git "$C" && break; sleep 20; done
+          MESA=$M sh drivers/mesa/mesa.sh gles; MESA=$M sh ios/guest/lavapipe.sh
+          C=$(sed -n 's/.*COMMIT=\([0-9a-f]\{40\}\).*/\1/p' ios/guest/venus.sh); P=$RUNNER_TEMP/venus; git init -q "$P"
+          for i in 1 2 3; do git -C "$P" fetch -q --depth 1 https://gitlab.freedesktop.org/virgl/venus-protocol.git "$C" && break; sleep 20; done; git -C "$P" update-ref HEAD "$C"
+          VENUS=$P sh ios/guest/venus.sh
+      - name: Images
+        run: sh ios/guest/image.sh build/ios/guest
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guest
+          path: build/ios/guest
+          retention-days: 14
