@@ -1,10 +1,11 @@
-// mend.h: two mistakes of MoltenVK in the texts that it writes for Metal, put right before Metal sees them. HarmonyOS' browser draws with a vertex shader in front of a geometry shader, which MoltenVK turns into
-// an object and a mesh function; where such a shader looks at an array of buffers, the text does not compile, and the browser ended. Gives NULL if there is nothing to do. Tested by ios/test/mend.c.
+// mend.h: two mistakes of MoltenVK in the texts that it writes for Metal, put right before Metal sees them, and a shader that is not needed. Zink may draw with a vertex shader in front of a geometry shader, which MoltenVK turns into
+// an object and a mesh function; where such a shader looks at an array of buffers, the text does not compile. Gives NULL if there is nothing to do. Tested by ios/test/mend.c.
 //   1. "constant uint* NAMEBufferSize = &..." is a pointer, but the checks of the bounds say "(NAMEBufferSize / 4u)". Right for an array of one buffer: NAMEBufferSize[0]. Longer arrays are left as they are.
 //   2. The function's arguments are NAME_0, NAME_1, ..., but the call inside it says NAME.
 #pragma once
 #include <ctype.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +22,26 @@ static inline bool mend_single(const char *s, const char *name) {
     char w[160]; snprintf(w, sizeof w, " %s[] =", name); const char *p = strstr(s, w); if (!p || !(p = strchr(p, '{'))) return false;
     const char *e = strchr(p, '}'); int n = 0; for (; e && p < e; p++) n += *p == ','; return n == 1;
 }
-static inline bool mend_argument(const char *s, const char *name) { char w[160]; snprintf(w, sizeof w, " %s [[buffer(", name); return strstr(s, w); }
+static inline bool mend_argument(const char *s, const char *name) { char w[256]; snprintf(w, sizeof w, " %s [[buffer(", name); return strstr(s, w); }
+
+/// Whether a geometry shader (SPIR-V) only turns triangles round. Zink, which draws OpenGL with Vulkan, puts such a one behind the vertex shader where the last corner of a triangle is to give the colour of a flat one:
+/// Metal takes the first. What a browser draws that way has the same colour at all three, and a geometry shader makes the chip work in another, slower way, that phones before the iPhone 12 do not know. vkr_pipeline.c
+/// leaves it out. It has to be Zink's (the name), three corners in and out, the same places in and out, no buffer or picture, and no calculation with fractions.
+static inline bool mend_turns(const uint32_t *w, size_t n) {
+    if (n < 5 || w[0] != 0x07230203 || w[3] > 1 << 20) return false;
+    bool geometry = false, name = false, three = false, in = false, out = false, bad = false; uint64_t place[2] = {0, 0}; int8_t *at = malloc(w[3]); if (!at) return false; memset(at, -1, w[3]);
+    for (size_t i = 5; i < n && !bad;) {
+        const uint32_t len = w[i] >> 16, op = w[i] & 0xffff, *a = w + i; if (!len || len > n - i) { bad = true; break; }
+        if (op == 15 && len > 1) geometry = a[1] == 3; // OpEntryPoint
+        else if (op == 16 && len > 2) { if (a[2] == 22) in = true; else if (a[2] == 29) out = true; else if (a[2] == 26) three = len > 3 && a[3] == 3; else if (a[2] == 0) bad = len < 4 || a[3] != 1; else if (a[2] == 11) bad = true; } // OpExecutionMode
+        else if (op == 5 && len > 2) { char t[64]; size_t k = (len - 2) * 4; if (k > sizeof t - 1) k = sizeof t - 1; memcpy(t, a + 2, k); t[k] = 0; if (strstr(t, "tmp_primverts")) name = true; } // OpName
+        else if (op == 71 && len > 3 && a[2] == 30 && a[1] < w[3]) { if (a[3] < 64) at[a[1]] = (int8_t)a[3]; else bad = true; } // OpDecorate Location
+        else if (op == 59 && len > 3 && a[2] < w[3]) { const uint32_t c = a[3]; if (c == 1 || c == 3) { if (at[a[2]] >= 0) place[c == 3] |= 1ull << at[a[2]]; } else bad = c != 6 && c != 7 && c != 9; } // OpVariable
+        else if ((op >= 86 && op <= 114 && op != 113) || op == 12 || op == 79 || op == 127 || op == 129 || op == 131 || op == 133 || op == 136 || (op >= 140 && op <= 148) || (op >= 180 && op <= 191) || (op >= 227 && op <= 242)) bad = true;
+        i += len;
+    }
+    free(at); return !bad && geometry && name && three && in && out && place[0] == place[1];
+}
 
 static inline char *mend_text(const char *s) {
     const char *call = strstr(s, "[[object]]"); if (!call && !strstr(s, "BufferSize = &")) return NULL;

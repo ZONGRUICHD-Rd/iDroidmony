@@ -845,26 +845,6 @@
        else if (!strcmp(props->extensionName, "VK_KHR_portability_subset"))
           physical_dev->KHR_portability_subset = true;
  
-@@ -638,6 +649,10 @@
-    vk->GetPhysicalDeviceQueueFamilyProperties(args->physicalDevice,
-                                               args->pQueueFamilyPropertyCount,
-                                               args->pQueueFamilyProperties);
-+   /* no clock of the graphics chip: the guest's driver gives up (abort) on times
-+    * that never arrive, which ended HarmonyOS' browser after its first pictures */
-+   for (uint32_t i = 0; args->pQueueFamilyProperties && i < *args->pQueueFamilyPropertyCount; i++)
-+      args->pQueueFamilyProperties[i].timestampValidBits = 0;
- }
- 
- static void
-@@ -733,6 +748,8 @@
-    vk->GetPhysicalDeviceQueueFamilyProperties2(args->physicalDevice,
-                                                args->pQueueFamilyPropertyCount,
-                                                args->pQueueFamilyProperties);
-+   for (uint32_t i = 0; args->pQueueFamilyProperties && i < *args->pQueueFamilyPropertyCount; i++)
-+      args->pQueueFamilyProperties[i].queueFamilyProperties.timestampValidBits = 0;
- }
- 
- static void
 --- a/src/venus/vkr_physical_device.h
 +++ b/src/venus/vkr_physical_device.h
 @@ -24,6 +24,7 @@
@@ -877,7 +857,7 @@
  
 --- a/src/venus/vkr_pipeline.c
 +++ b/src/venus/vkr_pipeline.c
-@@ -6,6 +6,454 @@
+@@ -6,6 +6,455 @@
  #include "vkr_pipeline.h"
  
  #include "vkr_pipeline_gen.h"
@@ -885,6 +865,7 @@
 +
 +#include "dm_mem.h"
 +#include "pixel.h"
++#include "mend.h"
 +
 +#include <pthread.h>
 +#include <time.h>
@@ -1332,7 +1313,7 @@
  
  static void
  vkr_dispatch_vkCreateShaderModule(struct vn_dispatch_context *dispatch,
-@@ -41,13 +489,123 @@
+@@ -41,13 +490,125 @@
        return;
     }
  
@@ -1344,6 +1325,8 @@
 +   if (copy)
 +      memcpy(copy, w, n * 4);
 +   struct vkr_shader_module *obj = vkr_shader_module_create_and_add(dispatch->data, args);
++   if (obj)
++      obj->turns = mend_turns(w, n);
 +   if (obj && copy) {
 +      obj->code = copy;
 +      obj->words = n;
@@ -1457,7 +1440,7 @@
     vkr_shader_module_destroy_and_remove(dispatch->data, args);
  }
  
-@@ -62,6 +620,11 @@
+@@ -62,6 +623,11 @@
  vkr_dispatch_vkDestroyPipelineLayout(struct vn_dispatch_context *dispatch,
                                       struct vn_command_vkDestroyPipelineLayout *args)
  {
@@ -1469,7 +1452,37 @@
     vkr_pipeline_layout_destroy_and_remove(dispatch->data, args);
  }
  
-@@ -114,7 +677,37 @@
+@@ -105,6 +671,29 @@
+                                        args->pSrcCaches);
+ }
+ 
++/* Zink's geometry shader that only turns triangles round goes (mend.h) */
++static void
++leave_out_turns(VkGraphicsPipelineCreateInfo *info)
++{
++   VkPipelineShaderStageCreateInfo *s = (VkPipelineShaderStageCreateInfo *)info->pStages;
++   for (uint32_t i = 0; i < info->stageCount; i++) {
++      if (s[i].stage != VK_SHADER_STAGE_GEOMETRY_BIT)
++         continue;
++      const VkShaderModuleCreateInfo *in =
++         vkr_find_struct(s[i].pNext, VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
++      const struct vkr_shader_module *obj = s[i].module ? vkr_shader_module_from_handle(s[i].module) : NULL;
++      const bool turns = obj ? obj->turns : in && in->codeSize % 4 == 0 && mend_turns(in->pCode, in->codeSize / 4);
++      static atomic_uint said[2];
++      if (!atomic_fetch_add(&said[turns], 1))
++         vkr_log("a geometry shader: %s", turns ? "only turns triangles round, left out" : "needed");
++      if (turns) {
++         memmove(s + i, s + i + 1, (info->stageCount - i - 1) * sizeof(*s));
++         info->stageCount--;
++      }
++      return;
++   }
++}
++
+ static void
+ vkr_dispatch_vkCreateGraphicsPipelines(struct vn_dispatch_context *dispatch,
+                                        struct vn_command_vkCreateGraphicsPipelines *args)
+@@ -114,7 +703,39 @@
     struct vkr_device *dev = vkr_device_from_handle(args->device);
     struct object_array arr;
  
@@ -1486,6 +1499,8 @@
 +      tale[k].stages = args->pCreateInfos[i].stageCount;
 +      tale[k].flags = args->pCreateInfos[i].flags;
 +   }
++   for (uint32_t i = 0; i < args->createInfoCount; i++)
++      leave_out_turns((VkGraphicsPipelineCreateInfo *)&args->pCreateInfos[i]);
 +   for (uint32_t i = 0; i < args->createInfoCount; i++)
 +      for (uint32_t j = 0; j < args->pCreateInfos[i].stageCount; j++) {
 +         tidy_stage(&args->pCreateInfos[i].pStages[j]);
@@ -1508,7 +1523,7 @@
        return;
  
     vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
-@@ -129,7 +722,28 @@
+@@ -129,7 +750,28 @@
     struct vkr_device *dev = vkr_device_from_handle(args->device);
     struct object_array arr;
  
@@ -1538,7 +1553,7 @@
        return;
  
     vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
-@@ -139,6 +753,8 @@
+@@ -139,6 +781,8 @@
  vkr_dispatch_vkDestroyPipeline(struct vn_dispatch_context *dispatch,
                                 struct vn_command_vkDestroyPipeline *args)
  {
@@ -1549,7 +1564,7 @@
  
 --- a/src/venus/vkr_pipeline.h
 +++ b/src/venus/vkr_pipeline.h
-@@ -10,6 +10,11 @@
+@@ -10,6 +10,12 @@
  
  struct vkr_shader_module {
     struct vkr_object base;
@@ -1558,10 +1573,11 @@
 +   size_t words;
 +   uint32_t map;
 +   struct vkr_shader_module *next;
++   bool turns; /* a geometry shader that is not needed (mend.h) */
  };
  VKR_DEFINE_OBJECT_CAST(shader_module, VK_OBJECT_TYPE_SHADER_MODULE, VkShaderModule)
  
-@@ -23,11 +28,25 @@
+@@ -23,11 +29,25 @@
  };
  VKR_DEFINE_OBJECT_CAST(pipeline_cache, VK_OBJECT_TYPE_PIPELINE_CACHE, VkPipelineCache)
  
