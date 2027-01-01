@@ -37,7 +37,7 @@ static int set(const char *s, const struct kernel_param *p)
 			r = timekeeping_notify(&clocks[i].c);
 		if (r)
 			return r;
-		sched_clock_register(read_sched, 56, (unsigned long)arch_timer_get_rate() * k); /* which only ever takes a faster one */
+		sched_clock_register(read_sched, 56, (unsigned long)arch_timer_get_rate() * k); /* a slower one, too: kernel.sh */
 		times = k;
 		pr_info("slow: %u\n", k);
 		return 0;
