@@ -6,10 +6,18 @@ on:
       what:
         description: "What to do"
         type: choice
-        options: [setup, create, start, fetch, app, stop, state, remove]
+        options: [setup, create, start, fetch, build, app, do, stop, state, remove]
         default: state
       switches:
         description: "app: switches of the app, such as graphics=0, and minutes=5"
+        type: string
+        default: ""
+      steps:
+        description: "app, do: what to do in HarmonyOS, see do() in vphone.py"
+        type: string
+        default: ""
+      name:
+        description: "app, build: which version, such as v0.2.2 or now"
         type: string
         default: ""
 permissions:
@@ -29,9 +37,11 @@ jobs:
       - env:
           WHAT: ${{ inputs.what }}
           SWITCHES: ${{ inputs.switches }}
+          STEPS: ${{ inputs.steps }}
+          NAME: ${{ inputs.name }}
         run: RUNNER_TRACKING_ID= bash ios/tools/vphone.sh "$WHAT" # without that name the runner would end the phone with this run
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && (inputs.what == 'app' || inputs.what == 'fetch')
+        if: always() && contains(fromJSON('["app", "do", "fetch"]'), inputs.what)
         with:
           name: vphone
           path: build/vphone-out

@@ -1,7 +1,7 @@
 #!/bin/bash
-# vphone.sh setup|create|start|fetch|app|stop|state|remove: a virtual iPhone on our own Mac (https://github.com/Lakr233/vphone-cli, MIT), to try the app with the Mac's graphics chip: unlike the simulator it draws HarmonyOS with Metal, and JIT is made ready by a debugger as on a phone. Needs no administrator and changes no setting of the Mac.
+# vphone.sh setup|create|start|fetch|build|app|do|stop|state|remove: a virtual iPhone on our own Mac (https://github.com/Lakr233/vphone-cli, MIT), to try the app with the Mac's graphics chip: unlike the simulator it draws HarmonyOS with Metal, and JIT is made ready by a debugger as on a phone. Needs no administrator and changes no setting of the Mac.
 # Everything lies in ~/vphone-tool and ~/.vphone; "remove" takes both away.
-set -euo pipefail
+set -euo pipefail; [ -z "${NAME:-}" ] || printf %s "$NAME" | grep -qxE "[a-z0-9.-]+"
 V=3.6.1 SUM=8f9df7c6841af87eca709a245805c44873adc7d8028f45b21c89273894e56feb T=$HOME/vphone-tool N=droidmony C=$HOME/vphone-tool/VPhone.bundle/Contents/MacOS/vphone-cli
 room() { df -g "$HOME" | awk 'NR == 2 { print $4 }'; }
 case ${1:-} in
@@ -18,9 +18,12 @@ create)
 start) "$C" vm config $N --clear-forwards; "$C" vm config $N --forward tcp:18222:18222 # the debugger of vphone.py, for this Mac only
   "$C" vm launch $N --detach --timeout 400 ;;
 fetch) python3 ios/tools/vphone.py fetch build/vphone-out ;; # HarmonyOS into it, about 7 GB from HUAWEI's server
-app) # the published app, or the one of IPA=…
-  I=${IPA:-build/vphone-in/app.ipa}; [ -n "${IPA:-}" ] || { mkdir -p build/vphone-in; curl -fsSL --retry 5 -o "$I" https://github.com/ZONGRUICHD-Rd/iDroidmony/releases/download/v0.2.2/iDroidmony-0.2.2-unsigned.ipa; }
-  python3 ios/tools/vphone.py "$I" build/vphone-out ${SWITCHES:-} ;;
+build) # this version, kept as "now" for app
+  for x in /Applications/Xcode.app /Applications/Xcode-beta.app; do [ ! -d "$x" ] || { export DEVELOPER_DIR="$x/Contents/Developer"; break; }; done; rm -f build/*.ipa; sh ios/mac.sh > build/mac.log 2>&1 || { tail -40 build/mac.log; exit 1; }; tail -3 build/mac.log; mkdir -p "$T/ipa"; mv build/*.ipa "$T/ipa/${NAME:-now}.ipa"; ls -la "$T/ipa" ;;
+app) # NAME: a release such as v0.2.2, or one that build has kept
+  I=$T/ipa/${NAME:=v0.2.2}.ipa; mkdir -p "$T/ipa"; [ -f "$I" ] || { curl -fsSL --retry 5 -o "$I.part" "https://github.com/ZONGRUICHD-Rd/iDroidmony/releases/download/$NAME/iDroidmony-${NAME#v}-unsigned.ipa"; mv "$I.part" "$I"; }
+  echo "######## $NAME"; python3 ios/tools/vphone.py "$I" build/vphone-out ${SWITCHES:-}; [ -z "${STEPS:-}" ] || python3 ios/tools/vphone.py do build/vphone-out "$STEPS" ;;
+do) python3 ios/tools/vphone.py do build/vphone-out "$STEPS" ;; # steps in the app that runs
 stop) "$C" vm stop $N ;;
 state) "$C" vm list || true; echo "free: $(room) GB"; du -sh ~/.vphone/* 2> /dev/null || true ;;
 remove) "$C" vm stop $N || true; rm -rf "$HOME/.vphone" "$T"; echo "free: $(room) GB" ;;
