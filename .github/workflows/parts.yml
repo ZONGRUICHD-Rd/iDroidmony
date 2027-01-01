@@ -21,6 +21,7 @@ jobs:
         run: |
           [ ! -d "$HOME/bin" ] || { echo "$HOME/bin" >> "$GITHUB_PATH"; export PATH="$HOME/bin:$PATH"; }
           for t in clang ld.lld llvm-ar bison flex glslangValidator patch bc cpio mkfs.erofs mke2fs pkg-config qemu-aarch64-static docker; do command -v "$t" > /dev/null || { echo "missing: $t"; M=1; }; done; [ -z "$M" ]
+          L=$RUNNER_TEMP/lld; rm -rf "$L"; mkdir -p "$L"; B=$(llvm-config --bindir); ln -s "$B/lld" "$L/rust-lld"; ln -s "$B/llvm-objcopy" "$L/rust-objcopy"; echo "LLD=$L/rust-lld" >> "$GITHUB_ENV" # as tools/env.sh and drivers/mesa/mesa.sh look for them
           python3 -m venv "$RUNNER_TEMP/py"; "$RUNNER_TEMP/py/bin/pip" install -q -r drivers/mesa/requirements.txt; echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
