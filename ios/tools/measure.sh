@@ -19,7 +19,7 @@ xcrun simctl boot "$D" 2> /dev/null || true; xcrun simctl bootstatus "$D" -b > /
 for f in "$F"/*.img; do cp -c "$f" "$H/"; done; echo "measured" > "$H/firmware.txt" # the copies take no room
 xcrun simctl launch "$D" $ID -startNow YES -jitAnyway YES -graphics 0 -memory 4096 -cores 4 -news NO > /dev/null; T0=$(date +%s); N=0; S=30
 while [ $N -lt $((M * 60)) ]; do sleep 5; N=$(($(date +%s) - T0)); xcrun simctl spawn "$D" launchctl list | grep -q "$ID" || { echo "the app has ended after $N s"; break; }; if [ $N -ge $S ]; then S=$((S + 60)); xcrun simctl io "$D" screenshot "$O/$(printf %04d $N).png" > /dev/null 2>&1 || true; fi; done
-cp "$L"/*.log "$O/" 2> /dev/null || true; cp ~/Library/Logs/DiagnosticReports/Droidmony*.ips "$O/" 2> /dev/null || true; xcrun simctl uninstall "$D" $ID || true; rm -rf "$W"
+cp "$L"/*.log "$O/" 2> /dev/null || true; cp ~/Library/Logs/DiagnosticReports/Droidmony*.ips "$O/" 2> /dev/null || true; xcrun simctl uninstall "$D" $ID || true; xcrun simctl shutdown "$D" || true; rm -rf "$W"
 python3 - "$O" <<'P'
 import re, sys
 q = open(sys.argv[1] + '/qemu.log', errors='replace').read(); m = open(sys.argv[1] + '/machine.log', errors='replace').read(); b = t = w = 0; by = {}; first = None

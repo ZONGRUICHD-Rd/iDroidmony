@@ -23,9 +23,9 @@ jobs:
         with:
           persist-credentials: false
           clean: false
-      - name: Which simulators are on already
+      - name: What it costs to make new code visible to the processors
         run: |
-          xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | sort > "$RUNNER_TEMP/on" || true
+          mkdir -p build/looks; cc -O2 -pthread ios/test/place.c -o build/place && ./build/place; rm -f build/place
       - name: Pictures
         run: |
           for x in /Applications/Xcode.app /Applications/Xcode-beta.app; do [ ! -d "$x" ] || { export DEVELOPER_DIR="$x/Contents/Developer"; break; }; done
@@ -40,4 +40,4 @@ jobs:
       - name: The Mac as it was
         if: always()
         run: |
-          for d in $(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}'); do grep -qx "$d" "$RUNNER_TEMP/on" 2> /dev/null || xcrun simctl shutdown "$d" || true; done; rm -rf build/looks build/ios/looks
+          rm -rf build/looks build/ios/looks

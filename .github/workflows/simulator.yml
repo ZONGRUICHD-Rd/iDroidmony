@@ -36,9 +36,6 @@ jobs:
       - name: Which Xcode
         run: |
           for x in /Applications/Xcode.app /Applications/Xcode-beta.app; do [ ! -d "$x" ] || { echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"; exit 0; }; done; echo "::error::this Mac has no Xcode"; exit 1
-      - name: Which simulators are on already
-        run: |
-          xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | sort > "$RUNNER_TEMP/on" || true
       - name: The firmware
         run: |
           [ ! -e build/firmware/whole ] || exit 0; G=$(df -g . | awk 'NR == 2 { print $4 }'); [ "$G" -ge 35 ] || { echo "::error::only $G GB are free, 35 are wanted"; exit 1; }
@@ -63,4 +60,4 @@ jobs:
       - name: The Mac as it was
         if: always()
         run: |
-          for d in $(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}'); do grep -qx "$d" "$RUNNER_TEMP/on" 2> /dev/null || xcrun simctl shutdown "$d" || true; done; rm -rf build/measured build/ios/measure; [ "$KEEP" = true ] || rm -rf build/firmware; df -h . | awk 'NR == 2 { print "free:", $4 }'
+          rm -rf build/measured build/ios/measure; [ "$KEEP" = true ] || rm -rf build/firmware; df -h . | awk 'NR == 2 { print "free:", $4 }'

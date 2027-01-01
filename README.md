@@ -76,7 +76,7 @@ Compared with the original Droidmony for Android.
 ### Step 4: start
 
 1. Close iDroidmony completely and open it from LiveContainer again, **as the only app and not in a window**: in a window it freezes.
-2. When it says that JIT is on, tap Start soon after. The app stands still for about a minute while the memory is prepared; that is normal.
+2. When it says "Ready to start", tap Start soon after. The app stands still for about a minute while the memory is prepared; that is normal.
 3. Leave the phone on its charger and the app open. **The first start takes very long**, since HarmonyOS starts its services and then installs its own apps; later ones are quicker. The waiting page shows the time and how far it is. Do not close the app before the desktop is there.
 
 If it says that JIT is off, tap "Switch JIT on with StikDebug", which uses the StikDebug inside LiveContainer-Ultimate. JIT has to be switched on again each time the app is opened.
@@ -102,7 +102,7 @@ These are in the menu while HarmonyOS runs (three fingers down from the top), or
 | run commands as root | menu › Shell |
 | have a second HarmonyOS with its own apps and data | first screen › Several HarmonyOS |
 | accept the apps of another publisher | first screen › Trusted publishers; only add certificates you trust |
-| switch camera, turning, shared brightness or the video chip off | Settings › The phone's parts |
+| switch camera, turning or shared brightness off | Settings › The phone's parts (the video chip: Settings › Advanced) |
 
 iOS asks for the camera and the microphone when HarmonyOS first uses them. HarmonyOS' own Camera app and video player are only installed at a first start: if you come from an older version and want them, make another HarmonyOS, or erase the data.
 
@@ -112,7 +112,7 @@ iOS asks for the camera and the microphone when HarmonyOS first uses them. Harmo
 |---|---|
 | Drawing | "Metal: MoltenVK" (the default), used on an iPhone 18 Pro; choose "Processors" if HarmonyOS does not start or the picture is wrong |
 | Animations | on; off makes slow phones quicker |
-| Liquid glass | "As on the Pura 70" (the default); "Full" has more of it, "Least" is quicker |
+| HarmonyOS' glass | "As on the Pura 70" (the default); "Full" has more of it, "Least" is quicker |
 | Pictures per second | 60 (the default); 120 can be chosen on a phone whose screen has 120 Hz, which makes it much warmer |
 | Keep the phone cool | for a phone that gets hot: 60 pictures in a second at most and more work for the efficient cores, a little slower |
 | Preinstalled apps | on the first page, not in the settings: choose which of HarmonyOS' own apps are installed (see above) |
@@ -132,7 +132,7 @@ Change them before HarmonyOS is started.
 | It stays at "0 apps", or the waiting page does not move | make sure that JIT is on: without it the start takes hours. Then close the app and start again: a first start that was not finished is cleaned up and begun anew by itself. The more preinstalled apps are chosen, the longer it takes; more can be added later |
 | It is very slow all the time | check that JIT is on and "Never use JIT" is off |
 | The last run ended unexpectedly | the first screen says why. If it was the memory: leave "Memory" on Automatic and start again, the machine then gets less by itself; close other apps, or raise the limit as "More memory" describes. If a part of the app crashed, please send us a picture of that message |
-| HarmonyOS no longer reaches its desktop after an update | it is tried again with the older drivers by itself; otherwise switch Settings › Older drivers on |
+| HarmonyOS no longer reaches its desktop after an update | it is tried again with the older drivers by itself; otherwise switch Settings › Advanced › Older drivers on |
 | The phone gets hot | switch on Settings › Keep the phone cool, choose a width of 720, and choose fewer preinstalled apps |
 | Opening apps stutters | known, and being worked on |
 

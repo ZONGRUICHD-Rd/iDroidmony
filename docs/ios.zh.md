@@ -25,7 +25,7 @@ iPhone ─ Droidmony.app (Swift) ─ 引擎 ─ Linux 6.12 ─ host (ios/guest/h
 * **翻译结果分段清理。** 存放翻译结果的内存满了以后，只清掉最旧的十六分之一，不再全部丢弃重来（`hv_next_part`，测试见 `ios/test/fill.c`）。
 * **开机动画由 iOS 播放。** 虚拟机把固件自带的动画文件交给应用（只传一次），由手机本机解码播放（`ios/App/Film.swift`）。动画只播放一遍，最后一帧会停留到 HarmonyOS 报告启动完成（`bootevent.boot.completed`）。
 * **安全芯片有自己的密钥**（`ios/guest/chip.h`、`ios/App/Chip.swift`），与 Android 上的 `Chip.kt` 相同。根密钥和令牌密钥在虚拟机内随机生成，不会离开虚拟机；认证密钥和证书由 iOS 生成，证书中注明“not a Huawei device”。首次发现没有密钥时生成，保存在数据盘中，之后不会更换。
-* **液态玻璃**：由图形芯片绘制时默认与 Pura 70 相同，由处理器绘制时为最低档（设置 › 液态玻璃）。
+* **液态玻璃**：由图形芯片绘制时默认与 Pura 70 相同，由处理器绘制时为最低档（设置 › HarmonyOS的玻璃效果）。
 * **启动失败会自动用更稳妥的设置重试**（`ios/guest/host.cc` 中的 `Trial`）：先把液态玻璃降到最低档，再关闭处理器分组。屏幕上会列出崩溃的程序。能正常启动的设置会一直保留，直到应用更新或更改液态玻璃选项。
 * **手机硬件**通过一条单独的通道交给 HarmonyOS 的驱动（`protocol/phone.h`）：`drivers/` 里的驱动像在 Android 上一样与 `ios/guest/phone.cc` 通信，再由它向应用请求：`Phone.swift`（振动、运动传感器、亮度、麦克风）、`Lens.swift`（相机）、`Decoder.swift`（视频）。图像不走这条通道，而是放在双方都能访问的内存里。已用 `ios/test/phone.cc` 和模拟的手机（`ios/engine/linux/phone.h`）测试，还没有在手机上测试。
 * **安装 HAP**：`ios/App/Signer.swift` 用手机上生成的密钥签名，`ios/guest/prepare.cc` 在启动时把它加入 HarmonyOS 信任的发布者，再由 HarmonyOS 自己的 `bm` 安装。

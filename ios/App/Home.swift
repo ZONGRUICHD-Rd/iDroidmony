@@ -55,7 +55,7 @@ struct Home: View {
 
     /// HarmonyOS is here.
     private var machine: some View { Section {
-        Head(name: Boxes.name(box), words: s.about) { Label(ready ? t("Ready to start", "可以启动") : noJit && jit ? t("JIT is switched off in the settings", "JIT已在设置中关闭") : t("JIT is not on yet", "尚未启用JIT"), systemImage: ready ? "checkmark.circle.fill" : "bolt.slash.fill").font(.subheadline.weight(.medium)).foregroundColor(ready ? .green : .orange).padding(.top, 2) }
+        Head(name: Boxes.name(box), words: s.about) { HStack(spacing: 6) { Image(systemName: ready ? "checkmark.circle.fill" : "bolt.slash.fill").accessibilityHidden(true); Text(ready ? t("Ready to start", "可以启动") : noJit && jit ? t("JIT is switched off in the settings", "JIT已在设置中关闭") : t("JIT is not on yet", "尚未启用JIT")) }.font(.subheadline.weight(.medium)).foregroundColor(ready ? .green : .orange).padding(.top, 2) }.listRowSeparator(.hidden)
         if !jit { Link(destination: Engine.helper) { HStack { Text(t("Get StikDebug", "获取StikDebug")); Spacer(); Image(systemName: "arrow.up.right").font(.footnote) } }; if missing { Text(t("That did not work: StikDebug is not installed, or could not switch JIT on.", "没有成功：未安装StikDebug，或StikDebug未能启用JIT。")).font(.footnote).foregroundColor(.red) } }
     } footer: {
         if !jit { Text(t("Without JIT HarmonyOS is far too slow to use. StikDebug switches it on and opens iDroidmony again; then tap Start.", "没有JIT时，HarmonyOS慢到无法使用。StikDebug可以启用JIT，随后会重新打开iDroidmony，这时再点“启动”。")) }

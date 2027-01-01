@@ -4,7 +4,7 @@ import UIKit
 @main struct Looks: App {
     @StateObject private var m = Machine(); @StateObject private var s = Setup(); private let page = ProcessInfo.processInfo.environment["PAGE"] ?? "home"
     init() {
-        let p = ProcessInfo.processInfo.environment["PAGE"] ?? "home"; for n in Firmware.wanted + ["data"] { Files.remove(Files.image(n)) }; Files.remove(Files.about); Files.remove(Files.flag); UserDefaults.standard.set(false, forKey: "news")
+        let p = ProcessInfo.processInfo.environment["PAGE"] ?? "home"; for n in Firmware.wanted + ["data"] { Files.remove(Files.image(n)) }; Files.remove(Files.about); Files.remove(Files.flag); UserDefaults.standard.set(false, forKey: "news"); UserDefaults.standard.set(p == "ready" || p == "expert", forKey: "jitAnyway")
         if p != "welcome", p != "fetching" { for n in Firmware.wanted { try? Data("x".utf8).write(to: Files.image(n)) }; try? "HBN-AL00 7.0.0.107".write(to: Files.about, atomically: true, encoding: .utf8) }
     }
     var body: some Scene { WindowGroup { shown.environmentObject(m).environmentObject(s).tint(blue).onAppear(perform: set) } }
