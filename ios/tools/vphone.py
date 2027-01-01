@@ -103,7 +103,7 @@ def main():
     if sys.argv[1] == 'do': return do(sys.argv[2], sys.argv[3])
     ipa, out = sys.argv[1:3]; d = {'memory': 2048, 'cores': 3}; minutes = 1
     for a in sys.argv[3:]: k, v = a.split('='); d[k] = int(v) if v.lstrip('-').isdigit() else v == 'yes' if v in ('yes', 'no') else v
-    minutes = d.pop('minutes', 1); os.makedirs(out, exist_ok=True); i = rpc('device.info'); print('iOS', i['ios_version'], i['ios_build'], i['model'], i['memory_bytes'] >> 20, 'MB,', i['processor_count'], 'cores'); rpc('screen.unlock')
+    minutes = float(d.pop('minutes', 1)); os.makedirs(out, exist_ok=True); i = rpc('device.info'); print('iOS', i['ios_version'], i['ios_build'], i['model'], i['memory_bytes'] >> 20, 'MB,', i['processor_count'], 'cores'); rpc('screen.unlock')
     rpc('apps.terminate', bundle_id=ID) if rpc('processes.list', filter='Droidmony').get('total') else None; push(signed(ipa, 'build/vphone'), '/private/var/tmp/app.ipa'); rpc('apps.install', path='/private/var/tmp/app.ipa'); home = rpc('apps.data_dir', bundle_id=ID)['data_path']; firm = f'{home}/Library/Application Support/HarmonyOS'
     for p in (f'{home}/Library/Application Support', firm, f'{home}/Library/Preferences'): rpc('files.mkdir', path=p); own(p)
     if size(f'{firm}/system.img') <= 4 << 20: # without HarmonyOS: empty disks, about which the machine complains
