@@ -1,5 +1,5 @@
 #!/bin/bash
-# vphone.sh setup|create|start|stop|state|remove: a virtual iPhone on our own Mac (https://github.com/Lakr233/vphone-cli, MIT), to try the app with the Mac's graphics chip. Needs no administrator and changes no setting of the Mac.
+# vphone.sh setup|create|start|app|stop|state|remove: a virtual iPhone on our own Mac (https://github.com/Lakr233/vphone-cli, MIT), to try the app with the Mac's graphics chip. Needs no administrator and changes no setting of the Mac.
 # Everything lies in ~/vphone-tool and ~/.vphone; "remove" takes both away.
 set -euo pipefail
 V=3.6.1 SUM=8f9df7c6841af87eca709a245805c44873adc7d8028f45b21c89273894e56feb T=$HOME/vphone-tool N=droidmony C=$HOME/vphone-tool/VPhone.bundle/Contents/MacOS/vphone-cli
@@ -16,6 +16,9 @@ create)
   (while sleep 60; do echo "… $(date +%T), $(room) GB free"; [ "$(room)" -ge 8 ] || { echo "the Mac's disk is nearly full: given up"; pkill -P $$ -f vphone-cli; exit 1; }; done) & W=$!; trap 'kill $W 2> /dev/null || true' EXIT
   "$C" vm create $N --iphone-version 27.3.1 --cpu 8 --memory 8192; echo "free: $(room) GB"; du -sh ~/.vphone/* 2> /dev/null || true ;;
 start) "$C" vm launch $N --detach --timeout 400 ;;
+app) # the published app, or the one of IPA=…
+  I=${IPA:-build/vphone-in/app.ipa}; [ -n "${IPA:-}" ] || { mkdir -p build/vphone-in; curl -fsSL --retry 5 -o "$I" https://github.com/ZONGRUICHD-Rd/iDroidmony/releases/download/v0.2.2/iDroidmony-0.2.2-unsigned.ipa; }
+  python3 ios/tools/vphone.py "$I" build/vphone-out ${SWITCHES:-} ;;
 stop) "$C" vm stop $N ;;
 state) "$C" vm list || true; echo "free: $(room) GB"; du -sh ~/.vphone/* 2> /dev/null || true ;;
 remove) "$C" vm stop $N || true; rm -rf "$HOME/.vphone" "$T"; echo "free: $(room) GB" ;;
