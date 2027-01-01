@@ -1,0 +1,27 @@
+# A virtual iPhone on our own Mac (ios/tools/vphone.sh), to try the app with the Mac's graphics chip. Started by hand.
+name: Virtual iPhone
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: "What to do"
+        type: choice
+        options: [setup, create, start, stop, state, remove]
+        default: state
+permissions:
+  contents: read
+concurrency:
+  group: simulator
+jobs:
+  vphone:
+    name: Virtual iPhone
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          clean: false
+      - env:
+          WHAT: ${{ inputs.what }}
+        run: RUNNER_TRACKING_ID= bash ios/tools/vphone.sh "$WHAT" # without that name the runner would end the phone with this run
