@@ -1,5 +1,5 @@
 #!/bin/bash
-# vphone.sh setup|create|start|fetch|app|stop|state|remove: a virtual iPhone on our own Mac (https://github.com/Lakr233/vphone-cli, MIT), to try the app with the Mac's graphics chip. Needs no administrator and changes no setting of the Mac.
+# vphone.sh setup|create|start|fetch|app|stop|state|remove: a virtual iPhone on our own Mac (https://github.com/Lakr233/vphone-cli, MIT), to try the app with the Mac's graphics chip: unlike the simulator it draws HarmonyOS with Metal, and JIT is made ready by a debugger as on a phone. Needs no administrator and changes no setting of the Mac.
 # Everything lies in ~/vphone-tool and ~/.vphone; "remove" takes both away.
 set -euo pipefail
 V=3.6.1 SUM=8f9df7c6841af87eca709a245805c44873adc7d8028f45b21c89273894e56feb T=$HOME/vphone-tool N=droidmony C=$HOME/vphone-tool/VPhone.bundle/Contents/MacOS/vphone-cli

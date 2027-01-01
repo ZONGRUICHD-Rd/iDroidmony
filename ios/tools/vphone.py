@@ -82,13 +82,15 @@ def main():
     ipa, out = sys.argv[1:3]; d = {'memory': 2048, 'cores': 3}; minutes = 1
     for a in sys.argv[3:]: k, v = a.split('='); d[k] = int(v) if v.lstrip('-').isdigit() else v == 'yes' if v in ('yes', 'no') else v
     minutes = d.pop('minutes', 1); os.makedirs(out, exist_ok=True); i = rpc('device.info'); print('iOS', i['ios_version'], i['ios_build'], i['model'], i['memory_bytes'] >> 20, 'MB,', i['processor_count'], 'cores'); rpc('screen.unlock')
-    push(signed(ipa, 'build/vphone'), '/private/var/tmp/app.ipa'); rpc('apps.install', path='/private/var/tmp/app.ipa'); home = rpc('apps.data_dir', bundle_id=ID)['data_path']; firm = f'{home}/Library/Application Support/HarmonyOS'
+    rpc('apps.terminate', bundle_id=ID) if rpc('processes.list', filter='Droidmony').get('total') else None; push(signed(ipa, 'build/vphone'), '/private/var/tmp/app.ipa'); rpc('apps.install', path='/private/var/tmp/app.ipa'); home = rpc('apps.data_dir', bundle_id=ID)['data_path']; firm = f'{home}/Library/Application Support/HarmonyOS'
     for p in (f'{home}/Library/Application Support', firm, f'{home}/Library/Preferences'): rpc('files.mkdir', path=p); own(p)
     if size(f'{firm}/system.img') <= 4 << 20: # without HarmonyOS: empty disks, about which the machine complains
         with open('build/vphone/empty', 'wb') as f: f.truncate(4 << 20)
         for n in ('system', 'chip_prod', 'sys_prod', 'vendor'): push('build/vphone/empty', f'{firm}/{n}.img'); own(f'{firm}/{n}.img')
         rpc('files.write', path=f'{firm}/firmware.txt', content='test'); own(f'{firm}/firmware.txt')
     p = f'{home}/Library/Preferences/{ID}.plist'; rpc('files.write', path=p, content=base64.b64encode(plistlib.dumps(d, fmt=plistlib.FMT_BINARY)).decode(), encoding='base64'); own(p); print('switches:', d)
+    for q in rpc('processes.list', filter='cfprefsd')['processes']: rpc('processes.kill', pid=q['pid'], force=True) # it remembers the last ones; the system starts it again
+    time.sleep(2)
     pid = launch(); g = Debugger(); g.hold(pid); time.sleep(2); shot(out, 'home'); tap('Start', '启动'); g.serve(); t = time.time(); print('started', flush=True)
     while time.time() - t < minutes * 60:
         time.sleep(15); shot(out, '%04d' % (time.time() - t))
