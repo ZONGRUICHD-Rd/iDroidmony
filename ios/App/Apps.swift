@@ -60,7 +60,7 @@ struct AppsPage: View {
     private var many: Int { all.filter(c.has).count }
     private var fresh: [App1] { there.map { h in all.filter { c.has($0) && !h.has($0) } } ?? [] }; private var gone: [App1] { there.map { h in all.filter { !c.has($0) && h.has($0) } } ?? [] }
     private var changed: Bool { c.text(all) != before.text(all) }
-    var body: some View { NavigationView { List {
+    var body: some View { NavigationStack { List {
         if find.isEmpty { Section {
             HStack { Text(t("Chosen", "已选")); Spacer(); Text("\(many) / \(all.count)").font(.body.monospacedDigit()).foregroundColor(.secondary) }
             HStack(spacing: 8) { preset(t("Usual", "推荐"), Choice()); preset(t("Least", "精简"), { var x = Choice(); x.set(all, false); return x }()); preset(t("All", "全部"), Choice(all: true)) }
@@ -75,7 +75,7 @@ struct AppsPage: View {
         }.searchable(text: $find, placement: .navigationBarDrawer(displayMode: .always), prompt: t("Search", "搜索应用")).navigationTitle(t("Preinstalled apps", "预装应用")).navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("Cancel", "取消")) { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button(t("Save", "保存")) { if gone.isEmpty || !changed { save() } else { sure = true } } } }
         .confirmationDialog(t("Remove \(gone.count) apps with their data at the next start?", "下次启动时移除\(gone.count)个应用及其数据？") + "\n" + gone.prefix(8).map(\.name).joined(separator: t(", ", "、")) + (gone.count > 8 ? "…" : ""), isPresented: $sure, titleVisibility: .visible) { Button(t("Remove at the next start", "下次启动时移除"), role: .destructive, action: save); Button(t("Cancel", "取消"), role: .cancel) {} }
-        }.navigationViewStyle(.stack).interactiveDismissDisabled(changed) }
+        }.interactiveDismissDisabled(changed) }
     private func save() { if changed { Apps.choose(box, c) }; dismiss() }
-    private func preset(_ n: String, _ x: Choice) -> some View { let on = all.allSatisfy { x.has($0) == c.has($0) } && x.all == c.all; return Button { c = x } label: { Text(n).font(.subheadline.weight(.medium)).frame(maxWidth: .infinity).padding(.vertical, 8).background(on ? blue : Color(.tertiarySystemFill)).foregroundColor(on ? .white : .primary).clipShape(RoundedRectangle(cornerRadius: 9)) }.buttonStyle(.plain) }
+    private func preset(_ n: String, _ x: Choice) -> some View { let on = all.allSatisfy { x.has($0) == c.has($0) } && x.all == c.all; let b = Button { withAnimation { c = x } } label: { Text(n).font(.subheadline.weight(.medium)).frame(maxWidth: .infinity) }.buttonBorderShape(.capsule).accessibilityAddTraits(on ? .isSelected : []); return Group { if on { b.buttonStyle(.borderedProminent) } else { b.buttonStyle(.bordered) } } }
 }

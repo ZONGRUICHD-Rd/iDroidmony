@@ -1,0 +1,43 @@
+# Pictures of every page of the app in the iPhone simulator of our own Mac. Started by hand.
+name: Looks
+on:
+  workflow_dispatch:
+    inputs:
+      pages:
+        description: "Only these pages (ios/test/looks.sh names them), empty: all"
+        type: string
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: simulator
+jobs:
+  looks:
+    name: Pictures of the app
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 20
+    env:
+      PAGES: ${{ inputs.pages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          clean: false
+      - name: Which simulators are on already
+        run: |
+          xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | sort > "$RUNNER_TEMP/on" || true
+      - name: Pictures
+        run: |
+          for x in /Applications/Xcode.app /Applications/Xcode-beta.app; do [ ! -d "$x" ] || { export DEVELOPER_DIR="$x/Contents/Developer"; break; }; done
+          set -f; set -- $PAGES; set +f; for p; do printf %s "$p" | grep -qxE '[a-z]+' || exit 1; done; sh ios/test/looks.sh build/looks "$@"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: looks
+          path: build/looks
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: The Mac as it was
+        if: always()
+        run: |
+          for d in $(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}'); do grep -qx "$d" "$RUNNER_TEMP/on" 2> /dev/null || xcrun simctl shutdown "$d" || true; done; rm -rf build/looks build/ios/looks
