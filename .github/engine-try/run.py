@@ -32,7 +32,7 @@ def pump(sec, until=None):
             while b'\n' in said:
                 l, said = said.split(b'\n', 1)
                 if until and l.startswith(until): return l.decode(errors='replace').split(' ', 2)[2].replace('\\n', '\n')
-                if not l.startswith(b'R '): tell('event ' + l.decode(errors='replace')[:200])
+                if not l.startswith((b'R ', b'film')): tell('event ' + l.decode(errors='replace')[:200])
     return None
 def ask(cmd, sec=60, kind='X'):
     n = str(int(time.time() * 1000) % 1000000)

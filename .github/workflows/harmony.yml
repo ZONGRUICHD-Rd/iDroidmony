@@ -48,7 +48,7 @@ jobs:
           rm -rf w; export MEM=4096 CPUS=4 JIT=512 STATS=0 LOOK=9999; python3 .github/engine-try/run.py "$PWD/build/engine/dvm" build/guest "$HOME/firmware" "$MINUTES"
       - name: What it did
         if: always()
-        run: python3 .github/engine-try/sum.py w; rm -f w/data.img
+        run: rm -f w/data.img; python3 .github/engine-try/sum.py w
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

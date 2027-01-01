@@ -2528,7 +2528,54 @@
  void hv_tlb_protect_code(HvCpu *cpu, const uint8_t *host_page);
 --- a/core/sysreg.c
 +++ b/core/sysreg.c
-@@ -176,6 +176,13 @@
+@@ -21,6 +21,35 @@
+ #define ID_AA64MMFR0 0x0000000000100025ull /* 48-bit PA, 16-bit ASID, 4K/16K/64K granules */
+ #define ID_AA64MMFR1 0x0000000000111000ull /* HPDS, LOR, PAN */
+ #define ID_AA64DFR0  0x0000000000000006ull /* Armv8 debug, no PMU */
++
++/* What of ISAR0 and ISAR1 the host's processor can do: the guest's instructions run on it
++   as they are. Every iPhone this is for has them all; an older ARM server has not. */
++#ifdef __linux__
++#include <sys/auxv.h>
++static uint64_t host_isar(int n, uint64_t v) {
++    unsigned long a = getauxval(AT_HWCAP), b = getauxval(AT_HWCAP2);
++#define LESS(has, at, to) if (!(has)) v = (v & ~(15ull << (at))) | ((uint64_t)(to) << (at))
++    if (n == 0) {
++        LESS(a >> 21 & 1, 12, 1); /* SHA512 */
++        LESS(a >> 12 & 1, 28, 0); /* RDM */
++        LESS(a >> 17 & 1, 32, 0); /* SHA3 */
++        LESS(a >> 20 & 1, 44, 0); /* DotProd */
++        LESS(a >> 23 & 1, 48, 0); /* FHM */
++        LESS(a >> 27 & 1, 52, 0); /* FlagM */
++    } else {
++        LESS(a >> 16 & 1, 0, 0);  /* DPB */
++        LESS(a >> 13 & 1, 12, 0); /* JSCVT */
++        LESS(a >> 14 & 1, 16, 0); /* FCMA */
++        LESS(a >> 26 & 1, 20, a >> 15 & 1); /* LRCPC2, LRCPC */
++        LESS(b >> 8 & 1, 32, 0);  /* FRINTTS */
++        LESS(a >> 29 & 1, 36, 0); /* SB */
++    }
++#undef LESS
++    return v;
++}
++#else
++#define host_isar(n, v) (v)
++#endif
+ #define MIDR         0x414fd0b1ull         /* ARM Cortex-A76 r4p1: recognized by Windows 11 ARM64 ntoskrnl */
+ #define CTR_EL0      0x9444c004ull         /* 64-byte lines, PIPT I-cache, IDC */
+ #define CLIDR        0x0a200023ull         /* L1 split, L2 unified */
+@@ -119,8 +148,8 @@
+     case R(3, 0, 0, 0, 6): *v = 0; return 0;                             /* REVIDR */
+     case R(3, 0, 0, 4, 0): *v = ID_AA64PFR0; return 0;
+     case R(3, 0, 0, 5, 0): *v = ID_AA64DFR0; return 0;
+-    case R(3, 0, 0, 6, 0): *v = ID_AA64ISAR0; return 0;
+-    case R(3, 0, 0, 6, 1): *v = ID_AA64ISAR1; return 0;
++    case R(3, 0, 0, 6, 0): *v = host_isar(0, ID_AA64ISAR0); return 0;
++    case R(3, 0, 0, 6, 1): *v = host_isar(1, ID_AA64ISAR1); return 0;
+     case R(3, 0, 0, 7, 0): *v = ID_AA64MMFR0; return 0;
+     case R(3, 0, 0, 7, 1): *v = ID_AA64MMFR1; return 0;
+     case R(3, 3, 0, 0, 1): *v = CTR_EL0; return 0;
+@@ -176,6 +205,13 @@
      return -1;
  }
  
@@ -2542,7 +2589,7 @@
  static int write_reg(HvCpu *cpu, uint32_t reg, uint64_t v) {
      HvMachine *m = cpu->m;
      switch (reg) {
-@@ -195,9 +202,13 @@
+@@ -195,9 +231,13 @@
      case R(3, 0, 4, 0, 0): cpu->spsr_el1 = v; return 0;
      case R(3, 0, 4, 0, 1): cpu->elr_el1 = v; return 0;
      case R(3, 0, 1, 0, 0): { /* SCTLR: xnu flips the PAC enables (EnIA/IB/DA/DB) on every process switch */
@@ -2556,7 +2603,7 @@
              hv_tlb_flush(cpu);
              __atomic_store_n(&cpu->exit_req, 1, __ATOMIC_RELAXED); /* the block's chained exit must not follow the old mapping */
          }
-@@ -212,12 +223,14 @@
+@@ -212,12 +252,14 @@
          if (old_ukey != new_ukey) hv_tlb_switch_user(cpu, old_ukey, new_ukey);
          else if (old != v) hv_tlb_flush_user(cpu);
          if (old != v) hv_ijc_switch(cpu);
@@ -2572,7 +2619,7 @@
              hv_tlb_flush_kernel(cpu);
              hv_ijc_switch_kernel(cpu, v);
          }
-@@ -227,11 +240,13 @@
+@@ -227,11 +269,13 @@
              else if ((old ^ v) >> 48) hv_tlb_flush_user(cpu);
              if ((old ^ v) >> 48) hv_ijc_switch(cpu);
          }
@@ -2586,7 +2633,7 @@
              hv_tlb_flush(cpu);
          }
          return 0;
-@@ -243,6 +258,7 @@
+@@ -243,6 +287,7 @@
      case R(3, 0, 10, 2, 0):
          if (cpu->mair_el1 != v) {
              cpu->mair_el1 = v;
@@ -2594,7 +2641,7 @@
              hv_tlb_flush(cpu);
          }
          return 0;
-@@ -385,35 +401,40 @@
+@@ -385,35 +430,40 @@
          uint64_t len = shift ? pages << shift : 0;
          if (!shift || len > (256ull << HV_TLB_PAGE_BITS)) {
              /* Reserved granule: everything. A big range: what of that half lies in it. */
@@ -2643,7 +2690,7 @@
          hv_tlb_flush(cpu);
      }
  }
-@@ -451,7 +472,7 @@
+@@ -451,7 +501,7 @@
          static int flush = -1;
          if (flush < 0) flush = getenv("HV_IC_FLUSH") != NULL;
          cpu->m->stats.flush_ic++;
@@ -2652,7 +2699,7 @@
          return 0;
      }
      if (crn == 7 && crm == 8 && op1 == 0 && op2 <= 3) { /* AT S1E1R, S1E1W, S1E0R, S1E0W */
-@@ -488,7 +509,7 @@
+@@ -488,7 +538,7 @@
                  uint64_t gpages = (((xt >> 39) & 31) + 1) << (5 * ((xt >> 44) & 3) + 1);
                  va = (uint64_t)((int64_t)((xt & 0x1fffffffffull) << (64 - 37)) >> (64 - 37 - rshift));
                  npages = gpages << (rshift - HV_TLB_PAGE_BITS);
@@ -2661,7 +2708,7 @@
              } else if (by_va) {
                  npages = 1;
              }
-@@ -499,8 +520,16 @@
+@@ -499,8 +549,16 @@
                  /* Done from here entirely if it can be; else c does it, and we wait.
                     A drop that raced a page walk or cache fill of c's (they are
                     short) is tried again a few times first. */
@@ -2680,7 +2727,7 @@
                      uint64_t pva = va + (p << HV_TLB_PAGE_BITS);
                      int r = 0;
                      for (int t = 0; t < 4 && (r = hv_tlbi_drop_remote_va(c, pva, asid)) == 0; t++)
-@@ -511,6 +540,13 @@
+@@ -511,6 +569,13 @@
                  if (done) continue;
                  if (m->stats_interval) m->stats.posted_kind[why]++;
                  seq[i] = hv_cpu_post_tlbi(c, op1, crn, crm, op2, xt);
