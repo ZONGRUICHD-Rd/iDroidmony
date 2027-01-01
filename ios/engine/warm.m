@@ -14,6 +14,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "pixel.h"
+#include "mend.h"
 #include "venus.h"
 #if __has_feature(objc_arc)
 #error "warm.m is written for manual retain and release"
@@ -107,7 +108,8 @@ static void know(id<MTLLibrary> l, NSData *key) { // its functions will say wher
     os_unfair_lock_lock(&mu); if (![function_of objectForKey:(id)c]) { Method m = class_getInstanceMethod(c, s); [function_of setObject:[NSValue valueWithPointer:method_getImplementation(m)] forKey:(id<NSCopying>)c]; class_replaceMethod(c, s, (IMP)function, method_getTypeEncoding(m)); } os_unfair_lock_unlock(&mu);
 }
 static void text(id self, SEL s, NSString *source, MTLCompileOptions *o, MTLNewLibraryCompletionHandler done) {
-    @autoreleasepool { if (source && done) { MTLNewLibraryCompletionHandler then = [[done copy] autorelease]; NSString *w = source; done = [[^(id<MTLLibrary> l, NSError *no) { static atomic_uint n; if (!l && atomic_fetch_add(&n, 1) < 2) fprintf(stderr, "shaders: this text is not good for Metal:\n%.24000s\nshaders: end of the text\n", w.UTF8String); then(l, no); } copy] autorelease]; } // MoltenVK tells the error, but not the whole text
+    @autoreleasepool { char *right = source ? mend_text(source.UTF8String) : NULL; if (right) { NSString *w = [NSString stringWithUTF8String:right]; free(right); if (w) source = w; static atomic_uint n; if (!atomic_fetch_add(&n, 1)) fprintf(stderr, "shaders: a text of MoltenVK put right (mend.h)\n"); }
+        if (source && done) { MTLNewLibraryCompletionHandler then = [[done copy] autorelease]; NSString *w = source; done = [[^(id<MTLLibrary> l, NSError *no) { static atomic_uint n; if (!l && atomic_fetch_add(&n, 1) < 2) fprintf(stderr, "shaders: this text is not good for Metal:\n%.24000s\nshaders: end of the text\n", w.UTF8String); then(l, no); } copy] autorelease]; } // MoltenVK tells the error, but not the whole text
         char *own = source && done && hooked ? pixel_fetch(source.UTF8String) : NULL; if (own) { NSString *w = [NSString stringWithUTF8String:own], *was = source; free(own); if (w) { source = w; MTLNewLibraryCompletionHandler then = [[done copy] autorelease]; done = [[^(id<MTLLibrary> l, NSError *no) { if (l) { then(l, nil); return; } fprintf(stderr, "shaders: not with the pixel at hand: %s\n", no.localizedDescription.UTF8String); text_was(self, s, was, o, then); } copy] autorelease]; } static atomic_uint n; if (!atomic_fetch_add(&n, 1)) fprintf(stderr, "shaders: the first that takes the pixel under it straight from the chip\n"); }
         Text t; NSData *words; if (!source || !done || !describe_text(source, o, &t, &words)) { text_was(self, s, source, o, done); return; }
         NSData *k = data(&t.key, sizeof t.key), *how = data(&t, sizeof t); id l = find(libraries, k); put(TEXT, how, words, k);
