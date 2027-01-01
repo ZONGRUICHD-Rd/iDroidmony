@@ -2871,7 +2871,7 @@
  
     Each part is built in a static buffer and copied into the JIT region once. Branches between
     them are put right when it is known where they went (rel, hv_translate_place). */
-@@ -26,10 +28,10 @@
+@@ -26,14 +28,14 @@
  #define MAX_RELS 8192
  #define JIT_CHUNK_WORDS (256u * 1024) /* 1 MB: CBZ, B.cond and LDR (literal) reach both ways from anywhere in it */
  
@@ -2884,6 +2884,11 @@
      uint8_t cold; /* the instruction is in the cold part */
  } LitFix;
  
+-enum { OOL_EXIT, OOL_SLOW, OOL_SYS, OOL_MRS, OOL_GROUP };
++enum { OOL_EXIT, OOL_SLOW, OOL_SYS, OOL_MRS, OOL_GROUP, OOL_LET };
+ 
+ typedef struct {
+     uint32_t at;        /* the branch that jumps here */
 @@ -43,22 +45,29 @@
      uint8_t kind;
      uint8_t nrestore;
@@ -3723,6 +3728,15 @@
      put(e, ADD_LSL(A, A, U, 0));
      put(e, 0xd50b7420u | A); /* dc zva, A */
      unspill(e, s, 3);
+@@ -1453,7 +1541,7 @@
+             put(e, LDR_X(7, 28, HV_CPU_LINES_PTR));
+             put(e, LDR_X(7, 7, 0));                                                  /* irq and fiq lines */
+             put(e, CBNZ_X(7));
+-            put_ool(e, (Ool){.kind = OOL_EXIT, .pc = pc + 4});
++            put_ool(e, (Ool){.kind = OOL_LET, .pc = pc + 4, .join = e->n});
+         }
+         return 1;
+     }
 @@ -1508,14 +1596,18 @@
      return 0;
  }
@@ -3797,7 +3811,7 @@
          uint32_t v = e->other_n++;
          if (v < MAX_WORDS) e->hot[v] = B_OP;
          patch_branch(&e->hot[at], (int64_t)v - at);
-@@ -1854,42 +1966,63 @@
+@@ -1854,42 +1966,80 @@
      return at;
  }
  
@@ -3889,10 +3903,27 @@
 -            plink(e, e->n - 1, 1, o->join, 0);
 +        if (o->kind == OOL_SLOW) {
 +            put_mem_slow(e, o);
++            continue;
++        }
++        if (o->kind == OOL_LET) {
++            /* A line is up: w6 = DAIF as it is now, x7 = the lines. Let through: to the dispatcher, always. This must
++               not be an exit that can be chained: when the line had dropped by the time the dispatcher looked (or was
++               masked still: MSR DAIF puts back whatever there was), it linked the exit to the next block, and from
++               then on nothing was let through here. In the idle loop that left every processor going round with its
++               interrupts waiting, once in some thirty starts of HarmonyOS, until the block was made anew. */
++            uint32_t a = e->n;
++            put(e, 0x36000000u | 7u << 19 | 6);            /* tbz w6, #7, leave: IRQs are let through */
++            put(e, 0x37000000u | 6u << 19 | 3u << 5 | 6);  /* tbnz w6, #6, back: nothing is */
++            put(e, 0xd360fc00u | 7 << 5 | 7);              /* lsr x7, x7, #32: the FIQ line */
++            put(e, CBNZ_X(7) | 2u << 5);                   /* cbnz x7, leave */
++            put(e, B_OP);                                  /* back: */
++            plink(e, e->n - 1, 1, o->join, o->cold);
++            patch_branch(&e->w[a], (int64_t)e->n - a);
++            put_exit(e, o->pc);                            /* leave: */
              continue;
          }
          unspill(e, o->restore, o->nrestore);
-@@ -1898,14 +2031,13 @@
+@@ -1898,14 +2048,13 @@
              put_branch_exit(e, o->pc, o->plain); /* branches, and exits for interrupts let through */
              /* With nothing to do on the way, chaining can take the hot part's own branch there:
                 a taken branch that goes where it means to, like the guest's, in place of two. */
@@ -3910,7 +3941,7 @@
          }
      }
  }
-@@ -1920,18 +2052,20 @@
+@@ -1920,18 +2069,20 @@
             (op->rn == 31 || !is_stolen(op->rn)) && op->bytes <= 64;
  }
  
@@ -3936,7 +3967,7 @@
          if ((e->flags & HV_BLOCK_FPOFF) && kind != HV_INSN_UNDEFINED && is_fp_insn(insn)) break;
          if (kind == HV_INSN_COPY && (insn & 0xfffff01fu) == 0xd503201fu) continue; /* hints (NOP, BTI): no register */
          if (kind == HV_INSN_COPY || kind == HV_INSN_PCREL || kind == HV_INSN_LOAD_LITERAL) {
-@@ -1946,10 +2080,14 @@
+@@ -1946,10 +2097,14 @@
          if (kind != HV_INSN_MEMORY) break;
          HvMemOp op;
          if (hv_mem_decode(insn, &op) != 0) break;
@@ -3953,7 +3984,7 @@
              if (g) {
                  int64_t lo = off < g->lo ? off : g->lo, hi = off + op.bytes > g->hi ? off + op.bytes : g->hi;
                  if (hi - lo > GROUP_SPAN || i - g->first > GROUP_INSNS) g = NULL;
-@@ -1959,6 +2097,7 @@
+@@ -1959,6 +2114,7 @@
                  }
              }
              if (!g && e->ngrp < MAX_GROUPS) {
@@ -3961,7 +3992,7 @@
                  cur[b] = (int)e->ngrp;
                  delta[b] = 0;
                  off = op.mode == HV_ADDR_POST ? 0 : op.imm;
-@@ -1966,9 +2105,9 @@
+@@ -1966,9 +2122,9 @@
                                              .base = (uint8_t)b, .first = (uint16_t)i, .last = (uint16_t)i};
                  e->gid[i] = (int8_t)cur[b], e->grole[i] = 1, e->goff[i] = (int32_t)off;
              } else if (!g) {
@@ -3973,7 +4004,7 @@
              if (op.load && !op.vec) {
                  KILL(op.rt);
                  if (op.kind == HV_MEM_PAIR) KILL(op.rt2);
-@@ -1987,81 +2126,38 @@
+@@ -1987,81 +2143,38 @@
      for (uint32_t k = 0; k < e->ngrp; k++) {
          Group *g = &e->grp[k];
          g->live = 0;
@@ -4005,8 +4036,8 @@
 -        }
 -        g->end = end;
 -    }
--}
--
+ }
+ 
 -/* After the block: each live group's plain copy. Returns -1 if they do not fit. */
 -static int emit_group_copies(Emit *e, const uint32_t *code, uint64_t va, uint32_t ntrans) {
 -    e->nogroup = 1;
@@ -4026,8 +4057,8 @@
 -        patch_branch(&e->w[e->n - 1], (int64_t)e->after[end] - (e->n - 1));
 -    }
 -    return 0;
- }
- 
+-}
+-
 -static int translate_emit(HvMachine *m, HvBlock *b, const uint32_t *code, uint32_t avail, int nogroup);
 -
 +/* HV_GROUPS=0: every access checks for itself. */
@@ -4067,7 +4098,7 @@
      uint32_t i = 0;
      int ended = 0;
      while (i < max && !ended) {
-@@ -2069,7 +2165,6 @@
+@@ -2069,7 +2182,6 @@
          if (i > 0 && (pc == m->stop_pc || pc == m->stop_pc2)) break; /* so the dispatcher sees stop_pc at a block start */
          e->cur_pc = pc;
          e->cur_i = i;
@@ -4075,7 +4106,7 @@
          uint32_t n0 = e->n;
          ended = translate_one(e, code[i], pc);
          if (m->stats_interval) {
-@@ -2077,42 +2172,46 @@
+@@ -2077,42 +2189,46 @@
              m->stats.kind_insns[k & 15]++;
              m->stats.kind_words[k & 15] += e->n - n0;
          }
@@ -4133,7 +4164,7 @@
  
  /* A B, B.cond, CBZ or CBNZ now going off words away, if it reaches. 1 if it does. */
  int hv_branch_retarget(uint32_t *w, int64_t off) {
-@@ -2131,7 +2230,7 @@
+@@ -2131,7 +2247,7 @@
  static __thread struct {
      HvMachine *m;
      uint64_t gen;
@@ -4142,7 +4173,7 @@
  } chunk;
  
  static int chunk_take(HvMachine *m, uint32_t hot, uint32_t cold, uint32_t **hot_at, uint32_t **cold_at) {
-@@ -2139,13 +2238,17 @@
+@@ -2139,13 +2255,17 @@
      if (chunk.m != m || chunk.gen != gen || !chunk.hot || (size_t)(chunk.cold - chunk.hot) < (size_t)hot + cold) {
          size_t want = JIT_CHUNK_WORDS;
          if (want > m->jit.capacity) want = m->jit.capacity;
@@ -4162,7 +4193,7 @@
      }
      *hot_at = chunk.hot;
      chunk.hot += hot;
-@@ -2158,11 +2261,14 @@
+@@ -2158,11 +2278,14 @@
      Emit *e = &E;
      uint32_t pad = hv_knob[HV_K_TEST1] & ~1u; /* HV_K1: words of nothing after each block's hot part, to see what density is worth */
      uint32_t *dst, *cold;
@@ -4180,7 +4211,7 @@
      }
      /* Exits in the page to blocks that exist already (or back to this one's
         start) are chained now, in the copy about to be written: no trip through
-@@ -2170,12 +2276,12 @@
+@@ -2170,12 +2293,12 @@
      for (uint32_t k = 0; k < e->nsite && !m->trace; k++) { /* tracing logs every block entry */
          uint32_t slot = e->site[k].slot;
          uint64_t t = e->site[k].target;
@@ -4196,7 +4227,7 @@
              /* Only to this CPU's own blocks: one another CPU just wrote must be
                 entered through an isb first (the dispatcher, a light lookup). */
              if (tb && tb->maker == b->maker) code = tb->code;
-@@ -2188,21 +2294,22 @@
+@@ -2188,21 +2311,22 @@
          if (e->site[k].has_cond) hv_branch_retarget(&e->hot[e->site[k].cond_at], code - (dst + e->site[k].cond_at));
          if (m->stats_interval) m->stats.chained_early++;
      }
