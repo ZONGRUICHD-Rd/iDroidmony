@@ -74,11 +74,11 @@ Compared with the original Droidmony for Android.
 
 ### Step 4: start
 
-1. Close iDroidmony completely and open it from LiveContainer again, **as the only app and not in a window**: in a window it freezes.
-2. When it says "Ready to start", tap Start soon after. The app stands still for about a minute while the memory is prepared; that is normal.
+1. Connect LocalDevVPN. Close iDroidmony completely and open it from LiveContainer again, **as the only app and not in a window**: in a window it freezes.
+2. Tap Start. The StikDebug inside LiveContainer-Ultimate switches JIT on, then HarmonyOS starts by itself. The app stands still for about a minute while the memory is prepared; that is normal.
 3. Leave the phone on its charger and the app open. **The first start takes very long**, since HarmonyOS starts its services and then installs its own apps; later ones are quicker. The waiting page shows the time and how far it is. Do not close the app before the desktop is there.
 
-If it says "JIT is not on yet", tap "Switch JIT on and start": the StikDebug inside LiveContainer-Ultimate switches it on, then HarmonyOS starts by itself. Up to 0.2.2-test1 the button is called "Switch JIT on with StikDebug", and Start has to be tapped afterwards. LocalDevVPN has to be on, and JIT has to be switched on again each time the app is opened.
+This is repeated each time the app is opened. Up to 0.2.2-test1 JIT has a button of its own, "Switch JIT on with StikDebug", and Start has to be tapped afterwards.
 
 ### Everyday use
 

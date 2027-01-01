@@ -74,11 +74,11 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 
 ### 第 4 步：启动
 
-1. 完全关闭 iDroidmony，再从 LiveContainer 打开。**请单独打开，不要用多任务窗口**，否则会卡死。
-2. 看到“可以启动”后，尽快点“启动”。准备内存时，应用会停住一分钟左右，这是正常的。
+1. 连接 LocalDevVPN。完全关闭 iDroidmony，再从 LiveContainer 打开。**请单独打开，不要用多任务窗口**，否则会卡死。
+2. 点“启动”。LiveContainer-Ultimate 内置的 StikDebug 会先启用 JIT，随后 HarmonyOS 自动启动。准备内存时，应用会停住一分钟左右，这是正常的。
 3. 接上充电器，保持应用在前台。**首次启动耗时很长**，因为 HarmonyOS 要先启动系统服务，再安装自带的应用，之后会快一些。等待页会显示已用时间和进度；出现桌面之前请不要关闭应用。
 
-如果显示“尚未启用JIT”，点“启用JIT并启动”：LiveContainer-Ultimate 内置的 StikDebug 会启用 JIT，随后 HarmonyOS 自动启动。0.2.2-test1 及更早的版本里，这个按钮叫“用StikDebug启用JIT”，之后还要再点“启动”。LocalDevVPN 需要保持开启，每次重新打开应用都要重新启用 JIT。
+每次重新打开应用都是这样启动。0.2.2-test1 及更早的版本要先点“用StikDebug启用JIT”，再点“启动”。
 
 ### 日常操作
 

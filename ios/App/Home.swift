@@ -6,6 +6,8 @@ struct Home: View {
     @EnvironmentObject var m: Machine; @EnvironmentObject var s: Setup; @State private var pick = false; @State private var ask = false; @State private var address = ""; @State private var apps = false; @State private var crashed = Files.has(Files.flag) && Files.before != "rest"; @State private var jit = Engine.jit; @State private var missing = false; @State private var slowly = false; @State private var soon = false; @State private var guide = false; @State private var newer = ""; @ObservedObject private var parcels = Parcels.it; @AppStorage("box") private var box = 0; @AppStorage("noJit") private var noJit = false
     enum Page: Hashable { case install, settings, memory, logs, about, boxes, roots }
     private var ready: Bool { jit && !noJit }
+    /// The same for who looks at it: LiveContainer-Ultimate switches JIT on by itself after the tap.
+    private var able: Bool { ready || !jit && Inside.kind == .ultimate }
     var body: some View {
         NavigationStack {
             List {
@@ -17,7 +19,7 @@ struct Home: View {
                 }
                 Section {
                     NavigationLink(value: Page.boxes) { Entry("square.stack.3d.up.fill", .teal, t("Several HarmonyOS", "多个HarmonyOS"), Boxes.name(box)) }
-                    NavigationLink(value: Page.memory) { Entry("memorychip.fill", .green, t("More memory", "更多内存")) }
+                    if Inside.kind != .ultimate { NavigationLink(value: Page.memory) { Entry("memorychip.fill", .green, t("More memory", "更多内存")) } } // LiveContainer-Ultimate asks Apple for it by itself
                     NavigationLink(value: Page.roots) { Entry("checkmark.seal.fill", .orange, t("Trusted publishers", "信任的发布者")) }
                 } header: { Text(t("System", "系统")) }
                 Section(t("Help", "帮助")) { NavigationLink(value: Page.logs) { Entry("doc.text.fill", .gray, t("Logs", "日志")) }; NavigationLink(value: Page.about) { Entry("info.circle.fill", .gray, t("About", "关于")) } }
@@ -47,6 +49,7 @@ struct Home: View {
         point("arrow.down.circle", t("Straight from HUAWEI", "直接从华为下载"), t("iDroidmony contains nothing of HUAWEI's. The firmware of the \(Firmware.offer.name) (\(Firmware.offer.version)) comes from HUAWEI's own server.", "iDroidmony不含HUAWEI的任何文件，\(Firmware.offer.name)的固件（\(Firmware.offer.version)）由华为服务器提供。"))
         point("internaldrive", t("\(size(Firmware.room)) of room", "需要\(size(Firmware.room))空间"), t("\(size(Firmware.offer.size)) are downloaded, best over Wi-Fi.", "下载量为\(size(Firmware.offer.size))，建议使用Wi-Fi。"))
         point("iphone", t("Keep the app open", "下载时保持打开"), t("iOS stops the download in the background.", "切到后台时，iOS会中断下载。"))
+        if Inside.kind == .ultimate { point("network", t("Needs LocalDevVPN", "需要LocalDevVPN"), t("Connect it before HarmonyOS starts. LiveContainer does the rest.", "启动HarmonyOS前先连接它，其余的由LiveContainer完成。")) }
         if Inside.kind == .alone { HStack(alignment: .top, spacing: 16) { Image(systemName: "star.circle").font(.title2).foregroundColor(blue).frame(width: 34).accessibilityHidden(true); VStack(alignment: .leading, spacing: 2) { Text(t("Best inside LiveContainer-Ultimate", "建议在LiveContainer-Ultimate里使用")).font(.subheadline.bold()); Text(t("It can switch JIT on by itself, which HarmonyOS needs. Change before the download: each place keeps its own files.", "它自带启用JIT的功能，而HarmonyOS离不开JIT。请在下载前换过去，两边的文件不互通。")).font(.subheadline).foregroundColor(.secondary); Link(t("Get it", "前往下载"), destination: Inside.home).font(.subheadline) } } }
     }.listRowBackground(Color.clear).listRowSeparator(.hidden) }
     private func point(_ sign: String, _ a: String, _ b: String) -> some View { HStack(alignment: .top, spacing: 16) { Image(systemName: sign).font(.title2).foregroundColor(blue).frame(width: 34).accessibilityHidden(true); VStack(alignment: .leading, spacing: 2) { Text(a).font(.subheadline.bold()); Text(b).font(.subheadline).foregroundColor(.secondary) } } }
@@ -57,12 +60,12 @@ struct Home: View {
 
     /// HarmonyOS is here.
     private var machine: some View { Section {
-        Head(name: Boxes.name(box), words: s.about) { HStack(spacing: 6) { Image(systemName: ready ? "checkmark.circle.fill" : "bolt.slash.fill").accessibilityHidden(true); Text(ready ? t("Ready to start", "可以启动") : noJit && jit ? t("JIT is switched off in the settings", "JIT已在设置中关闭") : t("JIT is not on yet", "尚未启用JIT")) }.font(.subheadline.weight(.medium)).foregroundColor(ready ? .green : .orange).padding(.top, 2) }.listRowSeparator(.hidden)
-        if !jit { Button { guide = true } label: { HStack { Text(t("How to switch JIT on", "怎样启用JIT")); Spacer(); Image(systemName: "questionmark.circle") } }
-            if missing { Text(Inside.kind == .ultimate ? t("That did not work. In LiveContainer, look at Settings › Performance & JIT, then try again.", "没有成功。请到LiveContainer的“设置 › 性能与JIT中心”检查一下，再回来重试。") : t("That did not work: StikDebug is not installed, or could not switch JIT on.", "没有成功：未安装StikDebug，或StikDebug未能启用JIT。")).font(.footnote).foregroundColor(.red) } }
+        Head(name: Boxes.name(box), words: s.about) { HStack(spacing: 6) { Image(systemName: able ? "checkmark.circle.fill" : "bolt.slash.fill").accessibilityHidden(true); Text(able ? t("Ready to start", "可以启动") : noJit && jit ? t("JIT is switched off in the settings", "JIT已在设置中关闭") : t("JIT is not on yet", "尚未启用JIT")) }.font(.subheadline.weight(.medium)).foregroundColor(able ? .green : .orange).padding(.top, 2) }.listRowSeparator(.hidden)
+        if !jit { if Inside.kind != .ultimate { Button { guide = true } label: { HStack { Text(t("How to switch JIT on", "怎样启用JIT")); Spacer(); Image(systemName: "questionmark.circle") } } }
+            if missing { Text(Inside.kind == .ultimate ? t("That did not work. Make sure that LocalDevVPN is connected and try again. If it still fails, look at Settings › Performance & JIT in LiveContainer.", "没有成功。请确认LocalDevVPN已连接，然后重试。仍然不行时，到LiveContainer的“设置 › 性能与JIT中心”检查。") : t("That did not work: StikDebug is not installed, or could not switch JIT on.", "没有成功：未安装StikDebug，或StikDebug未能启用JIT。")).font(.footnote).foregroundColor(.red) } }
     } footer: {
         if !jit { switch Inside.kind {
-            case .ultimate: Text(soon ? t("LiveContainer is switching JIT on. HarmonyOS starts by itself after that.", "LiveContainer正在启用JIT，完成后HarmonyOS会自动启动。") : t("LiveContainer switches JIT on with its own StikDebug, then HarmonyOS starts by itself. Keep LocalDevVPN on.", "LiveContainer会用自带的StikDebug启用JIT，随后HarmonyOS自动启动。请保持LocalDevVPN开启。"))
+            case .ultimate: Text(soon ? t("Getting ready. HarmonyOS starts by itself after that.", "正在准备，完成后HarmonyOS会自动启动。") : t("Connect LocalDevVPN, then tap the button: HarmonyOS starts by itself.", "先连接LocalDevVPN，再点下面的按钮，HarmonyOS会自动启动。"))
             case .container: Text(t("Without JIT HarmonyOS is far too slow to use. In this LiveContainer it has to be switched on before iDroidmony is opened.", "没有JIT时，HarmonyOS慢到无法使用。在这个版本的LiveContainer里，要先启用JIT，再打开iDroidmony。"))
             case .alone: Text(t("Without JIT HarmonyOS is far too slow to use. StikDebug switches it on and opens iDroidmony again; then tap Start.", "没有JIT时，HarmonyOS慢到无法使用。StikDebug可以启用JIT，随后会重新打开iDroidmony，这时再点“启动”。")) } }
         else if !Files.has(Files.data(box)) { Text(t("Before the first start you can choose below which apps HarmonyOS installs.", "首次启动前，可以先在下面选好要预装哪些应用。")) }
@@ -78,11 +81,11 @@ struct Home: View {
         } else if ready { Button { start() } label: { wide(t("Start", "启动"), "play.fill") }.glassy(true) }
         else {
             if jit { Button { UserDefaults.standard.set(false, forKey: "noJit"); start() } label: { wide(t("Use JIT and start", "使用JIT启动"), "bolt.fill") }.glassy(true) } else { switch Inside.kind {
-                case .ultimate: Button(action: ask4jit) { if soon { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 5) } else { wide(t("Switch JIT on and start", "启用JIT并启动"), "bolt.fill") } }.glassy(true).disabled(soon)
+                case .ultimate: Button(action: ask4jit) { if soon { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 5) } else { wide(t("Start", "启动"), "play.fill") } }.glassy(true).disabled(soon)
                 case .container: Button { guide = true } label: { wide(t("How to switch JIT on", "怎样启用JIT"), "bolt.fill") }.glassy(true)
                 case .alone: Button(action: ask4jit) { wide(t("Switch JIT on with StikDebug", "用StikDebug启用JIT"), "bolt.fill") }.glassy(true) } }
-            Button(t("Start without JIT…", "不用JIT启动…")) { slowly = true }.font(.subheadline)
-                .confirmationDialog(t("Without JIT HarmonyOS takes hours to start, or never gets to its desktop.", "没有JIT时，HarmonyOS要几个小时才能启动，也可能一直进不了桌面。"), isPresented: $slowly, titleVisibility: .visible) { Button(t("Start without JIT", "不用JIT，仍然启动"), role: .destructive) { start(plain: true) }; Button(t("Cancel", "取消"), role: .cancel) {} }
+            if able { } else { Button(t("Start without JIT…", "不用JIT启动…")) { slowly = true }.font(.subheadline)
+                .confirmationDialog(t("Without JIT HarmonyOS takes hours to start, or never gets to its desktop.", "没有JIT时，HarmonyOS要几个小时才能启动，也可能一直进不了桌面。"), isPresented: $slowly, titleVisibility: .visible) { Button(t("Start without JIT", "不用JIT，仍然启动"), role: .destructive) { start(plain: true) }; Button(t("Cancel", "取消"), role: .cancel) {} } }
         } }.controlSize(.large).frame(maxWidth: 480).padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 10).frame(maxWidth: .infinity) }
     private func wide(_ n: String, _ sign: String? = nil) -> some View { HStack(spacing: 8) { if let sign { Image(systemName: sign) }; Text(n) }.font(.headline).frame(maxWidth: .infinity).padding(.vertical, 5) }
     private func start(plain: Bool = false) { crashed = false; m.start(UIScreen.main.bounds.size, plain: plain) }
