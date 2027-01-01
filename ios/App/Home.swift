@@ -3,11 +3,11 @@ import SwiftUI
 import UIKit
 
 struct Home: View {
-    @EnvironmentObject var m: Machine; @EnvironmentObject var s: Setup; @State private var pick = false; @State private var ask = false; @State private var address = ""; @State private var apps = false; @State private var crashed = Files.has(Files.flag) && Files.before != "rest"; @State private var jit = Engine.jit; @State private var missing = false; @State private var slowly = false; @State private var soon = false; @State private var guide = false; @State private var newer = ""; @ObservedObject private var parcels = Parcels.it; @AppStorage("box") private var box = 0; @AppStorage("noJit") private var noJit = false
+    @EnvironmentObject var m: Machine; @EnvironmentObject var s: Setup; @State private var pick = false; @State private var ask = false; @State private var address = ""; @State private var apps = false; @State private var crashed = Files.has(Files.flag) && Files.before != "rest"; @State private var jit = Engine.jit; @State private var missing = false; @State private var slowly = false; @State private var soon = false; @State private var tries = 0; @State private var guide = false; @State private var newer = ""; @ObservedObject private var parcels = Parcels.it; @AppStorage("box") private var box = 0; @AppStorage("noJit") private var noJit = false
     enum Page: Hashable { case install, settings, memory, logs, about, boxes, roots }
     private var ready: Bool { jit && !noJit }
     /// The same for who looks at it: LiveContainer-Ultimate switches JIT on by itself after the tap.
-    private var able: Bool { ready || !jit && Inside.kind == .ultimate }
+    private var able: Bool { ready || !jit && !noJit && Inside.kind == .ultimate }
     var body: some View {
         NavigationStack {
             List {
@@ -81,7 +81,7 @@ struct Home: View {
         } else if ready { Button { start() } label: { wide(t("Start", "启动"), "play.fill") }.glassy(true) }
         else {
             if jit { Button { UserDefaults.standard.set(false, forKey: "noJit"); start() } label: { wide(t("Use JIT and start", "使用JIT启动"), "bolt.fill") }.glassy(true) } else { switch Inside.kind {
-                case .ultimate: Button(action: ask4jit) { if soon { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 5) } else { wide(t("Start", "启动"), "play.fill") } }.glassy(true).disabled(soon)
+                case .ultimate: Button(action: ask4jit) { if soon { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 5) } else if noJit { wide(t("Switch JIT on and start", "启用JIT并启动"), "bolt.fill") } else { wide(t("Start", "启动"), "play.fill") } }.glassy(true).disabled(soon)
                 case .container: Button { guide = true } label: { wide(t("How to switch JIT on", "怎样启用JIT"), "bolt.fill") }.glassy(true)
                 case .alone: Button(action: ask4jit) { wide(t("Switch JIT on with StikDebug", "用StikDebug启用JIT"), "bolt.fill") }.glassy(true) } }
             if able { } else { Button(t("Start without JIT…", "不用JIT启动…")) { slowly = true }.font(.subheadline)
@@ -89,5 +89,5 @@ struct Home: View {
         } }.controlSize(.large).frame(maxWidth: 480).padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 10).frame(maxWidth: .infinity) }
     private func wide(_ n: String, _ sign: String? = nil) -> some View { HStack(spacing: 8) { if let sign { Image(systemName: sign) }; Text(n) }.font(.headline).frame(maxWidth: .infinity).padding(.vertical, 5) }
     private func start(plain: Bool = false) { crashed = false; m.start(UIScreen.main.bounds.size, plain: plain) }
-    private func ask4jit() { missing = false; guard let u = Engine.ask else { return }; if Inside.kind == .ultimate { soon = true; DispatchQueue.main.asyncAfter(deadline: .now() + 90) { if soon { soon = false; missing = true } } }; UIApplication.shared.open(u, options: [:]) { ok in if !ok { soon = false; missing = true } } }
+    private func ask4jit() { missing = false; guard let u = Engine.ask else { return }; if Inside.kind == .ultimate { soon = true; tries += 1; UserDefaults.standard.set(false, forKey: "noJit"); let mine = tries; DispatchQueue.main.asyncAfter(deadline: .now() + 90) { if soon, tries == mine { soon = false; missing = true } } }; UIApplication.shared.open(u, options: [:]) { ok in if !ok { soon = false; missing = true } } }
 }
