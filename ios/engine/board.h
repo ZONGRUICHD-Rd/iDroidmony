@@ -42,6 +42,8 @@ void dm_heat(int level);
 void dm_shown(uint64_t frame, int kept);
 /// Memory that a program in the machine and the app both see: the resource of this number, or NULL. It stays from then on.
 void *dm_shared(uint32_t id, size_t *size);
+/// What the app has cost the phone so far (apple.c): 0: not known.
+enum { DM_POWER = 4 }; int dm_power(uint64_t *out);
 #ifdef __APPLE__
 const char *dm_jit(size_t bytes, void **rx, void **rw);
 void *dm_apart(size_t bytes);

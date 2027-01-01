@@ -484,7 +484,61 @@
  #include "vkr_queue.h"
  
  static VkResult
-@@ -276,6 +277,7 @@
+@@ -139,6 +140,7 @@
+    uint32_t ext_count = args->pCreateInfo->enabledExtensionCount;
+    ext_count += physical_dev->is_dma_buf_emulated;
+    ext_count += physical_dev->KHR_portability_subset;
++   ext_count += physical_dev->global_priority != NULL;
+    ext_count += physical_dev->KHR_external_memory_fd;
+    ext_count += physical_dev->EXT_external_memory_dma_buf;
+    ext_count += physical_dev->KHR_external_fence_fd;
+@@ -174,6 +176,13 @@
+          exts[ext_count++] = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
+       if (physical_dev->KHR_portability_subset)
+          exts[ext_count++] = "VK_KHR_portability_subset";
++      if (physical_dev->global_priority) {
++         bool there = false;
++         for (uint32_t i = 0; i < ext_count; i++)
++            there |= !strcmp(exts[i], physical_dev->global_priority);
++         if (!there)
++            exts[ext_count++] = physical_dev->global_priority;
++      }
+       if (physical_dev->KHR_external_memory_fd)
+          exts[ext_count++] = "VK_KHR_external_memory_fd";
+       if (physical_dev->EXT_external_memory_dma_buf)
+@@ -193,6 +202,31 @@
+       return;
+    }
+ 
++   /* MoltenVK makes the orders for the chip on a thread of its own, which is less urgent
++    * than the machine's processors unless the queue is asked for as an important one.
++    * Then the picture waited for a processor. DM_QUEUE=0: as it was, for comparing.
++    */
++   VkDeviceQueueGlobalPriorityCreateInfoKHR high[8];
++   const char *off = getenv("DM_QUEUE");
++   if (physical_dev->global_priority && !(off && *off == '0')) {
++      uint32_t n = MIN2(args->pCreateInfo->queueCreateInfoCount, 8);
++      bool given = false;
++      for (uint32_t i = 0; i < n; i++)
++         for (const VkBaseInStructure *s = args->pCreateInfo->pQueueCreateInfos[i].pNext; s; s = s->pNext)
++            given |= s->sType == VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR;
++      for (uint32_t i = 0; i < n && !given; i++) {
++         VkDeviceQueueCreateInfo *q = (VkDeviceQueueCreateInfo *)&args->pCreateInfo->pQueueCreateInfos[i];
++         high[i] = (VkDeviceQueueGlobalPriorityCreateInfoKHR){
++            .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR,
++            .pNext = (void *)q->pNext,
++            .globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_KHR,
++         };
++         q->pNext = &high[i];
++      }
++      if (!given)
++         vkr_log("the queues are important ones (%s)", physical_dev->global_priority);
++   }
++
+    vn_replace_vkCreateDevice_args_handle(args);
+    args->ret = vk->CreateDevice(args->physicalDevice, args->pCreateInfo, NULL,
+                                 &dev->base.handle.device);
+@@ -276,6 +310,7 @@
           vk->DestroyImageView(device, obj->handle.image_view, NULL);
           break;
        case VK_OBJECT_TYPE_SHADER_MODULE:
@@ -492,7 +546,7 @@
           vk->DestroyShaderModule(device, obj->handle.shader_module, NULL);
           break;
        case VK_OBJECT_TYPE_PIPELINE_CACHE:
-@@ -348,6 +350,8 @@
+@@ -348,6 +383,8 @@
  void
  vkr_device_destroy(struct vkr_context *ctx, struct vkr_device *dev, bool destroy_vk)
  {
@@ -780,6 +834,27 @@
        if (!strcmp(props->extensionName, "VK_KHR_external_memory_fd"))
           physical_dev->KHR_external_memory_fd = true;
        else if (!strcmp(props->extensionName, "VK_EXT_external_memory_dma_buf"))
+@@ -288,6 +295,10 @@
+          physical_dev->EXT_queue_family_foreign = true;
+       else if (!strcmp(props->extensionName, "VK_EXT_external_memory_host"))
+          physical_dev->EXT_external_memory_host = true;
++      else if (!strcmp(props->extensionName, "VK_KHR_global_priority"))
++         physical_dev->global_priority = "VK_KHR_global_priority";
++      else if (!strcmp(props->extensionName, "VK_EXT_global_priority") && !physical_dev->global_priority)
++         physical_dev->global_priority = "VK_EXT_global_priority";
+       else if (!strcmp(props->extensionName, "VK_KHR_portability_subset"))
+          physical_dev->KHR_portability_subset = true;
+ 
+--- a/src/venus/vkr_physical_device.h
++++ b/src/venus/vkr_physical_device.h
+@@ -24,6 +24,7 @@
+    bool KHR_external_memory_fd;
+    bool EXT_external_memory_dma_buf;
+    bool KHR_portability_subset;
++   const char *global_priority; /* the extension's name here, or NULL */
+    bool EXT_image_drm_format_modifier;
+    bool EXT_queue_family_foreign;
+ 
 --- a/src/venus/vkr_pipeline.c
 +++ b/src/venus/vkr_pipeline.c
 @@ -6,6 +6,454 @@
@@ -1723,12 +1798,55 @@
     if (ring->prio_valid && setpriority(PRIO_PROCESS, 0, ring->prio)) {
  #ifdef DEBUG
        /* Currently venus doesn't forward the CAP_SYS_NICE request upon forking, so
-@@ -335,7 +359,7 @@
+@@ -267,9 +291,17 @@
+    uint64_t last_submit = vkr_ring_now();
+    uint32_t relax_iter = 0;
+    int ret = 0;
++   /* The guest asks for a millisecond in which this thread looks for more, some 25 naps
++    * after each burst. It tells an idle ring of new work anyway: so much less will do.
++    * DM_RING_US: for comparing.
++    */
++   const char *us = getenv("DM_RING_US");
++   const uint64_t most = (us && atoi(us) > 0 ? atoi(us) : 200) * 1000ull;
++   const uint64_t idle_timeout = MIN2(ring->idle_timeout, most);
++   uint64_t naps = 0, idles = 0, bursts = 0, said = last_submit;
+    while (ring->started) {
+       bool wait = false;
+-      if (vkr_ring_now() >= last_submit + ring->idle_timeout) {
++      if (vkr_ring_now() >= last_submit + idle_timeout) {
+          ring->pending_notify = false;
+          vkr_ring_set_status_bits(ring, VK_RING_STATUS_IDLE_BIT_MESA);
+          wait = ring->buffer.cur == vkr_ring_load_tail(ring);
+@@ -297,6 +329,13 @@
+ 
+          last_submit = vkr_ring_now();
+          relax_iter = 0;
++         idles++;
++         if (last_submit - said >= 30000000000ull) {
++            const double s = (double)(last_submit - said) / 1e9;
++            vkr_log("ring %d: in a second %.0f bursts, %.0f naps, %.0f sleeps", ctx->ctx_id, bursts / s, naps / s, idles / s);
++            said = last_submit;
++            naps = idles = bursts = 0;
++         }
+       }
+ 
+       const uint32_t cmd_size = vkr_ring_load_tail(ring) - ring->buffer.cur;
+@@ -318,6 +357,7 @@
+ 
+          last_submit = vkr_ring_now();
+          relax_iter = 0;
++         bursts++;
+       } else {
+          /* Get the active wait_ring seqno first to ensure ordering. */
+          uint32_t wait_ring_seqno = 0;
+@@ -335,7 +375,9 @@
              }
           }
  
 -         vkr_ring_relax(&relax_iter);
 +         vkr_ring_relax(ring, &relax_iter);
++         if (relax_iter >= 48)
++            naps++;
        }
     }
  

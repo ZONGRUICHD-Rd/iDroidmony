@@ -7,6 +7,7 @@
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
 #include <mach/mach_error.h>
+#include <mach/mach_time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -67,3 +68,12 @@ void *dm_apart(size_t n) {
     }
     return (void *)at;
 }
+
+/// What the app has cost so far: processor time in ns, wake-ups of the phone's processors, energy in nJ (0: the system does not tell), time of the graphics chip in ns.
+int dm_power(uint64_t *o) {
+    struct task_power_info_v2 v; mach_msg_type_number_t n = TASK_POWER_INFO_V2_COUNT; memset(&v, 0, sizeof v); if (task_info(mach_task_self(), TASK_POWER_INFO_V2, (task_info_t)&v, &n)) return 0;
+    static mach_timebase_info_data_t t; if (!t.denom) mach_timebase_info(&t); o[0] = (v.cpu_energy.total_user + v.cpu_energy.total_system) * t.numer / t.denom; o[1] = v.cpu_energy.task_interrupt_wakeups; o[3] = v.gpu_energy.task_gpu_utilisation;
+#if defined(__arm64__)
+    o[2] = v.task_energy;
+#endif
+    return 1; }

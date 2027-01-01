@@ -87,6 +87,14 @@ static void work(void) {
     old = n; at = now; }
 /// Makes the processors look up from the code they run: all of them every 2 ms, and one whose timer is due within a quarter of a millisecond. This thread sleeps until then: each time it wakes it takes a fast core away from somebody.
 /// While none of them has anything to do it sleeps until one does (hv_kicker_wake): 500 times a second for nothing kept the phone from resting at all.
+/// What the phone pays: wake-ups, processor time and, where the system tells, energy. Every 30 s of work, for comparing versions.
+static void cost(void) {
+    static HvStats old; static uint64_t at, was[DM_POWER]; uint64_t now = mach_absolute_time(), p[DM_POWER] = {0}; double s = (double)(now - at) / 24e6; if (at && s < 30) return; HvStats n = m.stats; int known = dm_power(p);
+    if (at) { char e[120] = ""; if (known) snprintf(e, sizeof e, "; the app: %.0f %% of one processor, %.0f wake-ups/s, %.0f mW, graphics %.1f %%", (double)(p[0] - was[0]) / 1e7 / s, (double)(p[1] - was[1]) / s, (double)(p[2] - was[2]) / 1e6 / s, (double)(p[3] - was[3]) / 1e7 / s);
+#define PER(x) ((double)(n.x - old.x) / s)
+        fprintf(stderr, "cost: processors asleep %.0f %%, waiting awake %.1f %%; in a second %.0f sleeps (%.0f woken, %.0f by time), %.0f waits for them, %.0f not needed%s\n", PER(wfi_ticks) / 24e4 / ncpus, PER(wfi_awake) / 24e4 / ncpus, PER(wfi_woken) + PER(wfi_timed), PER(wfi_woken), PER(wfi_timed), PER(wfi_naps), PER(wfi_none), e); }
+#undef PER
+    old = n; memcpy(was, p, sizeof was); at = now; }
 static int active(void) { int n = 0; for (int k = 0; k < ncpus; k++) n |= __atomic_load_n(&m.percpu[k].active, __ATOMIC_SEQ_CST); return n; } 
 static void *kicks(void *p) {
 #ifdef __APPLE__
@@ -94,8 +102,8 @@ static void *kicks(void *p) {
 #endif
     uint64_t all = 0; int still = 0; while (!over) { int busy = active();
         if (busy) still = 0; else if (++still > 1) { pthread_mutex_lock(&m.kicker_mu); __atomic_store_n(&m.kicker_sleeps, 1, __ATOMIC_SEQ_CST); if (!active() && !over) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t); t.tv_sec += 5; while (m.kicker_sleeps && !over && !pthread_cond_timedwait(&m.kicker_cv, &m.kicker_mu, &t)) {} } __atomic_store_n(&m.kicker_sleeps, 0, __ATOMIC_SEQ_CST); pthread_mutex_unlock(&m.kicker_mu); still = 0; busy = 1; }
-        uint64_t now = mach_absolute_time(), at = now + 48000 /* 2 ms */; if (now >= all) { all = at; hv_machine_kick_all(&m); work(); } else if (all < at) at = all;
-        if (busy) for (int k = 0; k < ncpus; k++) { uint64_t due = __atomic_load_n(&cpus[k].timer_due, __ATOMIC_RELAXED); if (!due) continue; if (now < due) { if (due < at) at = due; } else if (!__atomic_load_n(&cpus[k].exit_req, __ATOMIC_RELAXED)) __atomic_store_n(&cpus[k].exit_req, 1, __ATOMIC_SEQ_CST); }
+        uint64_t now = mach_absolute_time(), at = now + 48000 /* 2 ms */; if (now >= all) { all = at; hv_machine_kick_all(&m); work(); cost(); } else if (all < at) at = all;
+        if (busy) for (int k = 0; k < ncpus; k++) { if (!__atomic_load_n(&m.percpu[k].active, __ATOMIC_SEQ_CST)) continue; /* it sleeps, and for no longer than that */ uint64_t due = __atomic_load_n(&cpus[k].timer_due, __ATOMIC_RELAXED); if (!due) continue; if (now < due) { if (due < at) at = due; } else if (!__atomic_load_n(&cpus[k].exit_req, __ATOMIC_RELAXED)) __atomic_store_n(&cpus[k].exit_req, 1, __ATOMIC_SEQ_CST); }
         uint64_t left = (at - now) / 24; usleep(left < 250 ? 250 : (useconds_t)left); } return p; }
 int dm_run(void) {
     pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 8u << 20); pthread_t t[HV_MAX_CPUS], k; for (int i = 1; i < ncpus; i++) pthread_create(&t[i], &a, other, &cpus[i]); pthread_create(&k, NULL, kicks, NULL); ready(0); int r = hv_run(&cpus[0]), how = cpus[0].halted; over = 1; hv_kicker_wake(&m);
