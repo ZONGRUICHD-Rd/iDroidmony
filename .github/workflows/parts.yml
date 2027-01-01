@@ -1,5 +1,5 @@
 # What of the virtual machine needs Linux to be made: the kernel, HarmonyOS' drivers, Mesa, the security chip, the images. Started by hand after a change to them; the app itself takes them ready made (ios/mac.sh).
-# On GitHub's own machine: a new one each time, with Docker and a quick line.
+# On the R730 at home: its user has no administrator's rights, so the tools are there already (docs/ios.md) and "docker" is podman without them.
 name: Linux parts
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ concurrency:
 jobs:
   guest:
     name: The virtual machine
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, X64]
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -19,24 +19,24 @@ jobs:
           persist-credentials: false
       - name: Tools
         run: |
-          sudo apt-get update -q > /dev/null
-          sudo apt-get install -yq --no-install-recommends clang lld llvm bison flex glslang-tools python3-venv patch bc libssl-dev libelf-dev cpio erofs-utils e2fsprogs qemu-user-static pkg-config > /dev/null
+          [ ! -d "$HOME/bin" ] || { echo "$HOME/bin" >> "$GITHUB_PATH"; export PATH="$HOME/bin:$PATH"; }
+          for t in clang ld.lld llvm-ar bison flex glslangValidator patch bc cpio mkfs.erofs mke2fs pkg-config qemu-aarch64-static docker; do command -v "$t" > /dev/null || { echo "missing: $t"; M=1; }; done; [ -z "$M" ]
           python3 -m venv "$RUNNER_TEMP/py"; "$RUNNER_TEMP/py/bin/pip" install -q -r drivers/mesa/requirements.txt; echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/chip/*.so
-          key: ios-chip-${{ hashFiles('chip/**') }}
+          key: r730-chip-${{ hashFiles('chip/**') }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/ios/Image
-          key: ios-kernel-${{ hashFiles('ios/guest/kernel.*') }}
+          key: r730-kernel-${{ hashFiles('ios/guest/kernel.*') }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             build/ios/vulkan.tu.so
             build/ios/vulkan.venus.so
             build/gles
-          key: ios-mesa-${{ hashFiles('drivers/mesa/**', 'tools/sysroot.sh', 'ios/guest/lavapipe.*', 'ios/guest/venus.*', 'ios/guest/sysroot.sh', 'ios/guest/still.sh', 'ios/guest/drm.c') }}
+          key: r730-mesa-${{ hashFiles('drivers/mesa/**', 'tools/sysroot.sh', 'ios/guest/lavapipe.*', 'ios/guest/venus.*', 'ios/guest/sysroot.sh', 'ios/guest/still.sh', 'ios/guest/drm.c') }}
       - name: Headers and libraries
         run: |
           [ -e build/sysroot/include ] || sh tools/sysroot.sh
@@ -45,7 +45,7 @@ jobs:
         run: |
           sh runtime/build.sh; sh drivers/build.sh; sh ios/guest/host.sh
       - name: Security chip
-        run: "[ -e build/chip/libpin_auth_interface_service_3.0.z.so ] || { sh chip/build.sh; sudo chown -R \"$USER\" build/chip; }"
+        run: "[ -e build/chip/libpin_auth_interface_service_3.0.z.so ] || { sh chip/build.sh; podman unshare chown -R 0:0 build/chip; }"
       - name: Kernel
         run: "[ -e build/ios/Image ] || sh ios/guest/kernel.sh"
       - name: Mesa
