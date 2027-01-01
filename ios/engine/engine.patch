@@ -596,7 +596,7 @@
      case HV_OP_ERET: {
          hv_eret(cpu);
          void *code = fast_resume(cpu);
-@@ -447,17 +577,42 @@
+@@ -447,17 +577,58 @@
  }
  
  /* WFI: sleep until an interrupt is pending (masked or not) or the next timer
@@ -623,15 +623,31 @@
 +    static uint32_t streak[HV_MAX_CPUS];
 +    if (p->irq_line || p->fiq_line) {
 +        __atomic_add_fetch(&m->stats.wfi_none, 1, __ATOMIC_RELAXED);
-+        if ((++streak[cpu->index] & 0xfffff) == 0x10000) { /* an interrupt is there and the guest does not take it: that is a loop, not sleep */
++        uint32_t n = ++streak[cpu->index];
++        static uint32_t many; /* DM_AGAIN: for tests */
++        if (!many) { const char *v = getenv("DM_AGAIN"); many = v && atoi(v) > 0 ? (uint32_t)atoi(v) : 4096; }
++        if (n < many) return 0;
++        /* An interrupt is there, and taking it changes nothing: seen once in thirty starts, with every processor
++           going round at two million times a second for half a minute. Whatever the guest waits for comes as soon
++           this way, and the phone stays cool. */
++        if ((n & 0xffff) == many) {
 +            static int said;
 +            char w[300] = "";
 +            if (__atomic_add_fetch(&said, 1, __ATOMIC_RELAXED) <= 40) {
 +                hv_gicv3_tell((int)cpu->index, w, sizeof w);
-+                fprintf(stderr, "cpu %u wants to sleep again and again (%u): pc %llx el%u daif %llx lines %u %u, x30 %llx sp %llx, x0 %llx x1 %llx x19 %llx x20 %llx, elr %llx; %s\n", cpu->index, streak[cpu->index], (unsigned long long)cpu->pc, cpu->el,
-+                        (unsigned long long)cpu->daif, p->irq_line, p->fiq_line, (unsigned long long)cpu->x[30], (unsigned long long)cpu->sp, (unsigned long long)cpu->x[0], (unsigned long long)cpu->x[1], (unsigned long long)cpu->x[19], (unsigned long long)cpu->x[20], (unsigned long long)cpu->elr_el1, w);
++                fprintf(stderr, "cpu %u wants to sleep again and again (%u): pc %llx el%u daif %llx lines %u %u, x30 %llx sp %llx, elr %llx, timer %llx in %lld; %s\n", cpu->index, n, (unsigned long long)cpu->pc, cpu->el,
++                        (unsigned long long)cpu->daif, p->irq_line, p->fiq_line, (unsigned long long)cpu->x[30], (unsigned long long)cpu->sp, (unsigned long long)cpu->elr_el1, (unsigned long long)cpu->cntv_ctl,
++                        (long long)(cpu->cntv_cval + cpu->cntvoff - mach_absolute_time()), w);
 +            }
 +        }
++        hv_big_unlock(m);
++        park(cpu);
++        pthread_mutex_lock(&p->wake_mu);
++        struct timespec nap = {0, 100000};
++        if (!p->wake_pending) pthread_cond_timedwait_relative_np(&p->wake_cv, &p->wake_mu, &nap);
++        pthread_mutex_unlock(&p->wake_mu);
++        unpark(cpu);
++        hv_big_lock(m);
 +        return 0;
 +    }
 +    streak[cpu->index] = 0;
@@ -645,7 +661,7 @@
      uint64_t t0 = mach_absolute_time();
      /* Sleep until the next timer event or until a device thread has work for us. */
      hv_big_unlock(m); /* let the other CPUs run while this one sleeps */
-@@ -465,7 +620,11 @@
+@@ -465,7 +636,11 @@
      /* A thread on another CPU often has something for this one microseconds later
         (a pipe, a Mach message: macOS is made of these), and waking a sleeping host
         thread takes far longer than that: watch for it a little first. HV_WFI_SPIN: microseconds. */
@@ -658,7 +674,7 @@
      if (spin_us) {
          static int sleep_ok = -1; /* does the host's WFE come back soon by itself? (see wfe()) */
          if (sleep_ok < 0) {
-@@ -474,7 +633,8 @@
+@@ -474,7 +649,8 @@
              __asm__ volatile("wfe" ::: "memory");
              sleep_ok = mach_absolute_time() - t < 24 * 20;
          }
@@ -668,7 +684,7 @@
          for (;;) {
              uint32_t v;
              __asm__ volatile("ldaxr %w0, [%1]" : "=r"(v) : "r"(&p->wake_pending) : "memory"); /* a store to it wakes the WFE */
-@@ -483,16 +643,50 @@
+@@ -483,16 +659,50 @@
              else __asm__ volatile("yield" ::: "memory");
          }
          __asm__ volatile("clrex" ::: "memory");
@@ -720,7 +736,7 @@
      m->stats.wfi++;
      m->stats.wfi_ticks += mach_absolute_time() - t0;
      m->tick(m, cpu);
-@@ -630,6 +824,17 @@
+@@ -630,6 +840,17 @@
              last_busy = busy;
          }
          mach_port_deallocate(mach_task_self(), self);
@@ -738,7 +754,7 @@
          fprintf(stderr, "  cache drops/s: full %.0f, ASID %.0f, user VA %.0f, kernel VA %.0f, code %.0f (whole user half %.0f, filter full %.0f, big user range %.0f)\n", RATE(reset_why[0]),
                  RATE(reset_why[1]), RATE(reset_why[2]), RATE(reset_why[3]), RATE(reset_why[4]), RATE(reset_why[5]), RATE(reset_why[6]), RATE(reset_why[7]));
          { /* block hash health: chain lengths and how much of it is stale */
-@@ -661,13 +866,29 @@
+@@ -661,13 +882,29 @@
          fprintf(stderr, "  new code pages %.0f/s; waits: tlbi acks %.0f/s %.1f%%, device lock %.0f/s %.1f%%, translation lock %.0f/s %.1f%% (of one CPU)\n",
                  RATE(code_protects), RATE(syncs), RATE(sync_ticks) / 240000.0, RATE(dev_waits), RATE(dev_wait_ticks) / 240000.0,
                  RATE(tr_waits), RATE(tr_wait_ticks) / 240000.0);
@@ -769,7 +785,7 @@
          {
              static const char *kn[16] = {"copy", "pcrel", "branch", "branch-reg", "eret", "literal", "memory", "prefetch",
                                           "exception", "sysreg", "sys", "barrier", "wait", "pac", "undef", "?"};
-@@ -693,13 +914,17 @@
+@@ -693,13 +930,17 @@
                  RATE(kick_src[0]), RATE(kick_src[1]), RATE(kick_src[3]), RATE(kick_src[2]), RATE(kick_src[4]));
          fprintf(stderr, "  light refills %.0fK/s, light branch-cache fills %.0fK/s, chained to other pages %.0f/s\n", RATE(refills) / 1e3,
                  RATE(ijc_light) / 1e3, RATE(xchained));
@@ -788,7 +804,7 @@
          fprintf(stderr, "  slow mem K/s: single %.0f pair %.0f literal %.0f ldra %.0f ordered %.0f excl %.0f cas %.0f casp %.0f atomic %.0f vec %.0f/%.0f\n",
                  RATE(slow_kind[0]) / 1e3, RATE(slow_kind[1]) / 1e3, RATE(slow_kind[2]) / 1e3, RATE(slow_kind[3]) / 1e3,
                  RATE(slow_kind[4]) / 1e3, RATE(slow_kind[5]) / 1e3, RATE(slow_kind[6]) / 1e3, RATE(slow_kind[7]) / 1e3,
-@@ -743,8 +968,8 @@
+@@ -743,8 +984,8 @@
     jump gets a block that just wrote its own page back to the dispatcher. */
  static void chain(HvMachine *m, uint64_t *slot, HvBlock *b) {
      uint32_t idx = (uint32_t)(slot - m->slots);
@@ -799,7 +815,7 @@
      uint64_t xa = m->slot_xa[idx];
      if (xa) {
          /* From another page: only to the block in the physical page the exit's
-@@ -758,14 +983,18 @@
+@@ -758,14 +999,18 @@
              return;
          }
          m->slot_xpa[idx] = page_pa | 1;
@@ -821,7 +837,7 @@
          }
          m->stats.chained++;
          if (m->stats_interval) m->stats.xchained++;
-@@ -774,14 +1003,14 @@
+@@ -774,14 +1019,14 @@
      }
      __atomic_store_n(slot, (uint64_t)(uintptr_t)b->code, __ATOMIC_RELEASE);
      /* And the stub's B, when the target is in its range: a direct branch, no load. */
@@ -839,7 +855,7 @@
      if (cond) { /* the conditional branch to that stub, too */
          uint32_t insn = *cond;
          if (hv_branch_retarget(&insn, b->code - cond)) {
-@@ -830,6 +1059,7 @@
+@@ -830,6 +1075,7 @@
          __atomic_store_n(&m->flush_pending, 0, __ATOMIC_SEQ_CST);
          pthread_mutex_unlock(&m->stw_mu);
          hv_machine_kick_all(m);
@@ -847,7 +863,7 @@
          for (uint32_t spins = 0;; spins++) {
              int busy = 0;
              for (int i = 0; i < m->ncpus; i++)
-@@ -840,8 +1070,9 @@
+@@ -840,8 +1086,9 @@
          }
          if (m->gen_checks) for (int i = 0; i < m->ncpus; i++) if (m->cpus[i] && m->cpus[i] != cpu && m->cpus[i]->pc_state->active) fprintf(stderr, "hengevm: flush while cpu %d is active\n", i);
          pthread_mutex_lock(&m->tr_mu);
@@ -858,7 +874,7 @@
          pthread_mutex_lock(&m->stw_mu);
          __atomic_store_n(&m->stw_active, 0, __ATOMIC_SEQ_CST);
          pthread_cond_broadcast(&m->stw_cv);
-@@ -857,6 +1088,7 @@
+@@ -857,6 +1104,7 @@
  }
  
  int hv_run(HvCpu *cpu) {
@@ -866,7 +882,7 @@
      hv_big_lock(cpu->m);
      hv_fp_enter(cpu);
      int r = run(cpu, 0);
-@@ -904,6 +1136,7 @@
+@@ -904,6 +1152,7 @@
      uint64_t *pending_chain = NULL;
      uint64_t chain_pc = 0;    /* where that exit was going, and in which state */
      uint32_t chain_flags = 0;
@@ -874,7 +890,7 @@
      uint32_t last_reason = HV_EXIT_BRANCH;
      hv_self = cpu;
      unpark(cpu);
-@@ -985,7 +1218,7 @@
+@@ -985,7 +1234,7 @@
          }
          last_fault = ~0ull;
          uint64_t flushes = m->stats.block_flushes;
@@ -883,7 +899,7 @@
          /* A full flush while translating freed the slot the last exit came through,
             and new blocks may have it now: chaining it would rewrite one of theirs. */
          if (m->stats.block_flushes != flushes) pending_chain = NULL;
-@@ -997,10 +1230,11 @@
+@@ -997,10 +1246,11 @@
              park(cpu);
              return HV_EXIT_UNSUPPORTED;
          }
@@ -896,7 +912,7 @@
              HvPerCpu *pcs = cpu->pc_state;
              uint64_t *t = pcs->ijc + (size_t)(b->flags & (HV_IJC_TABLES - 1)) * (HV_IJC_TABLE_BYTES / 8);
              uint64_t tag = b->va ^ cpu->ijc_salt[kernel];
-@@ -1061,7 +1295,7 @@
+@@ -1061,7 +1311,7 @@
          prev_pc = cpu->pc;
          prev_b = b;
          if (m->stats_interval) m->stats.why[why]++;
@@ -905,7 +921,7 @@
          if (why == 5 && m->stats_interval) {
              int kind = 6;
              /* A plain walk: fetching could raise an abort in the guest. */
-@@ -1083,17 +1317,18 @@
+@@ -1083,17 +1333,18 @@
          cpu->exit_reason = HV_EXIT_BRANCH;
          cpu->last_stub = 0;
          cpu->icount++;
@@ -4290,7 +4306,7 @@
      case R(3, 0, 12, 11, 1):                                           /* DIR */
          if ((v & 0xffffff) < HV_GIC_NUM_IRQS) F(g, c, active, (int)(v & 0xffffff)) = 0;
          break;
-@@ -809,8 +815,23 @@
+@@ -809,8 +815,24 @@
      pthread_mutex_unlock(&its->g->mu);
  }
  
@@ -4300,6 +4316,7 @@
 +    HvGic *g = the_gic;
 +    if (!g || !n) return;
 +    pthread_mutex_lock(&g->mu);
++    hv_gicv3_update_body(g);
 +    int grp = 1;
 +    uint8_t prio = 0;
 +    int i = hppi_ex(g, c, 1, &prio, &grp), any = hppi_ex(g, c, 0, NULL, &grp);
@@ -4320,7 +4337,7 @@
  void hv_gicv3_pend(HvGic *g, int intid);
  /* Recompute every CPU's IRQ and FIQ inputs (waking any that just got one). */
  void hv_gicv3_update(HvGic *g);
-+/* What CPU c's interface looks like, for the log. */
++/* Works every line out anew, and says what CPU c's interface looks like, for the log. */
 +void hv_gicv3_tell(int c, char *out, size_t n);
  
  #endif
