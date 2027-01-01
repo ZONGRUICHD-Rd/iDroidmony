@@ -22,10 +22,10 @@ while [ $N -lt $((M * 60)) ]; do sleep 5; N=$(($(date +%s) - T0)); xcrun simctl 
 cp "$L"/*.log "$O/" 2> /dev/null || true; cp ~/Library/Logs/DiagnosticReports/Droidmony*.ips "$O/" 2> /dev/null || true; xcrun simctl uninstall "$D" $ID || true; rm -rf "$W"
 python3 - "$O" <<'P'
 import re, sys
-q = open(sys.argv[1] + '/qemu.log', errors='replace').read(); m = open(sys.argv[1] + '/machine.log', errors='replace').read(); b = t = 0; by = {}; first = None
-for h, mi, s, n, ms in re.findall(r'^(\d+):(\d+):(\d+) translated (\d+) blocks in [\d.]+ s, which took the processors (\d+) ms', q, re.M):
-    at = int(h) * 3600 + int(mi) * 60 + int(s); first = at if first is None else first; k = (at - first) % 86400 // 60; by[k] = by.get(k, 0) + int(n); b += int(n); t += int(ms)
-print('translated: %.2f million pieces, %.1f s of processor' % (b / 1e6, t / 1e3)); print('by minute:', ' '.join('%d:%.2fM' % (k, v / 1e6) for k, v in sorted(by.items())))
+q = open(sys.argv[1] + '/qemu.log', errors='replace').read(); m = open(sys.argv[1] + '/machine.log', errors='replace').read(); b = t = w = 0; by = {}; first = None
+for h, mi, s, n, ms, pl in re.findall(r'^(\d+):(\d+):(\d+) translated (\d+) blocks in [\d.]+ s, which took the processors (\d+) ms(?: \((\d+))?', q, re.M):
+    at = int(h) * 3600 + int(mi) * 60 + int(s); first = at if first is None else first; k = (at - first) % 86400 // 60; by[k] = by.get(k, 0) + int(n); b += int(n); t += int(ms); w += int(pl or 0)
+print('translated: %.2f million pieces, %.1f s of processor, %.1f of them for placing it' % (b / 1e6, t / 1e3, w / 1e3)); print('by minute:', ' '.join('%d:%.2fM' % (k, v / 1e6) for k, v in sorted(by.items())))
 for l in m.splitlines() + q.splitlines():
     if re.search(r' (apps|state|asleep|ready|shown) |desktop|first picture|HarmonyOS starts|libraries:|busy \d|runs|signal|apps ', l): print(l[:200])
 P
