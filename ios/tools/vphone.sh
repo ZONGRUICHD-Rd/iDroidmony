@@ -15,7 +15,8 @@ create)
   [ "$(room)" -ge 55 ] || { echo "only $(room) GB free"; exit 1; }
   (while sleep 60; do echo "… $(date +%T), $(room) GB free"; [ "$(room)" -ge 8 ] || { echo "the Mac's disk is nearly full: given up"; pkill -P $$ -f vphone-cli; exit 1; }; done) & W=$!; trap 'kill $W 2> /dev/null || true' EXIT
   "$C" vm create $N --iphone-version 27.3.1 --cpu 8 --memory 8192; echo "free: $(room) GB"; du -sh ~/.vphone/* 2> /dev/null || true ;;
-start) "$C" vm launch $N --detach --timeout 400 ;;
+start) "$C" vm config $N --clear-forwards; "$C" vm config $N --forward tcp:18222:18222 # the debugger of vphone.py, for this Mac only
+  "$C" vm launch $N --detach --timeout 400 ;;
 app) # the published app, or the one of IPA=…
   I=${IPA:-build/vphone-in/app.ipa}; [ -n "${IPA:-}" ] || { mkdir -p build/vphone-in; curl -fsSL --retry 5 -o "$I" https://github.com/ZONGRUICHD-Rd/iDroidmony/releases/download/v0.2.2/iDroidmony-0.2.2-unsigned.ipa; }
   python3 ios/tools/vphone.py "$I" build/vphone-out ${SWITCHES:-} ;;
