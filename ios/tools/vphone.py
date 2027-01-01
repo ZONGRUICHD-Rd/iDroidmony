@@ -47,29 +47,51 @@ def signed(ipa, work):
     for f in sorted(os.listdir(f'{app}/Frameworks')): subprocess.run(['codesign', '-f', '-s', '-', f'{app}/Frameworks/{f}'], check=True, stderr=subprocess.DEVNULL)
     subprocess.run(['codesign', '-f', '-s', '-', '--entitlements', 'ios/App/entitlements.plist', app], check=True, stderr=subprocess.DEVNULL)
     out = os.path.abspath(f'{work}/signed.ipa'); subprocess.run(['zip', '-qry', out, 'Payload'], cwd=work, check=True); return out
-def main():
-    ipa, out = sys.argv[1:3]; os.makedirs(out, exist_ok=True); i = rpc('device.info'); print('iOS', i['ios_version'], i['ios_build'], i['model'], i['memory_bytes'] >> 20, 'MB,', i['processor_count'], 'cores', i.get('developer_mode')); rpc('screen.unlock')
-    push(signed(ipa, 'build/vphone'), '/private/var/tmp/app.ipa'); print({k: v for k, v in rpc('apps.install', path='/private/var/tmp/app.ipa').items() if k in ('method', 'msg', 'registration', 'upgraded')})
-    print('rights:', sorted((rpc('apps.info', bundle_id=ID).get('entitlements') or {}))); home = rpc('apps.data_dir', bundle_id=ID)['data_path']; firm = f'{home}/Library/Application Support/HarmonyOS'
-    for d in (f'{home}/Library/Application Support', firm, f'{home}/Library/Preferences'): rpc('files.mkdir', path=d); own(d)
-    with open('build/vphone/empty', 'wb') as f: f.truncate(4 << 20)
-    for n in ('system', 'chip_prod', 'sys_prod', 'vendor'): push('build/vphone/empty', f'{firm}/{n}.img'); own(f'{firm}/{n}.img')
-    rpc('files.write', path=f'{firm}/firmware.txt', content='test'); own(f'{firm}/firmware.txt'); d = {'memory': 2048, 'cores': 3}
-    for a in sys.argv[3:]: k, v = a.split('='); d[k] = int(v) if v.lstrip('-').isdigit() else v == 'yes' if v in ('yes', 'no') else v
-    p = f'{home}/Library/Preferences/{ID}.plist'; rpc('files.write', path=p, content=base64.b64encode(plistlib.dumps(d, fmt=plistlib.FMT_BINARY)).decode(), encoding='base64'); own(p); print('switches:', d)
-    rpc('apps.terminate', bundle_id=ID); pid = rpc('apps.launch', bundle_id=ID)['pid']; print('the app is there:', pid); time.sleep(3); say(t='screenshot', path=os.path.abspath(f'{out}/0.png'))
-    g = Debugger(); g.hold(pid); time.sleep(4); say(t='screenshot', path=os.path.abspath(f'{out}/1.png'))
-    for w in ('Start', 'Use JIT and start', '启动', '使用JIT启动'):
-        try: rpc('ui.tap_element', text=w, match='exact'); print('tapped:', w); break
-        except RuntimeError as e: print(e)
-    g.serve()
-    for n in (5, 15, 30): time.sleep(n if n == 5 else 10); say(t='screenshot', path=os.path.abspath(f'{out}/{n}.png')); 
-    print('still there:', rpc('processes.list', filter='Droidmony').get('total'))
-    try: logs = rpc('files.find', root=f'{home}/Documents', pattern='*.log')['matches']
-    except RuntimeError as e: logs = []; print(e)
-    for m in logs:
-        m = m if isinstance(m, str) else m['path']; here = os.path.abspath(f'{out}/{os.path.basename(m)}'); say(t='pull', path=m, local=here); print('==', os.path.basename(m)); print('\n'.join(l[:300] for l in open(here, errors='replace').read().splitlines()[-60:]))
+def size(path): r = rpc('script.eval', source=f"try {{ String(fs.stat({json.dumps(path)}).size) }} catch (e) {{ '-1' }}").get('result'); return int(re.sub(r'[^0-9-]', '', r or '') or -1)
+def shot(out, n): say(t='screenshot', path=os.path.abspath(f'{out}/{n}.png'))
+def tap(*words):
+    for w in words:
+        try: rpc('ui.tap_element', text=w, match='exact'); print('tapped:', w); return True
+        except RuntimeError as e: why = e
+    print(why); return False
+def launch(): rpc('apps.terminate', bundle_id=ID); rpc('screen.unlock'); pid = rpc('apps.launch', bundle_id=ID)['pid']; print('the app is there:', pid); time.sleep(3); return pid
+def logs(home, out, lines):
+    for m in rpc('files.find', root=f'{home}/Documents', pattern='.log')['matches']:
+        m = m if isinstance(m, str) else m['path']; m = m if m.startswith('/') else f'{home}/Documents/{m}'; here = os.path.abspath(f'{out}/{os.path.basename(m)}'); say(t='pull', path=m, local=here)
+        if not os.path.basename(m).startswith('last-'): print('==', os.path.basename(m)); print('\n'.join(l[:300] for l in open(here, errors='replace').read().splitlines()[-lines:]))
     for c in rpc('logs.crashes', limit=200)['crashes']:
         c = c if isinstance(c, str) else c.get('path', '')
         if 'Droidmony' in c: print('== ended:', c); say(t='pull', path=c, local=os.path.abspath(f'{out}/{os.path.basename(c)}'))
+def fetch(out):
+    """HarmonyOS itself, as its user gets it: the app's own button. Only the virtual iPhone keeps it."""
+    os.makedirs(out, exist_ok=True); home = rpc('apps.data_dir', bundle_id=ID)['data_path']; firm = f'{home}/Library/Application Support/HarmonyOS'
+    if size(f'{firm}/system.img') > 1 << 30 and size(f'{firm}/firmware.txt') > 0: print('it is there already'); return
+    rpc('apps.terminate', bundle_id=ID)
+    for n in ('system.img', 'chip_prod.img', 'sys_prod.img', 'vendor.img', 'firmware.txt'):
+        if size(f'{firm}/{n}') >= 0: rpc('files.remove', path=f'{firm}/{n}')
+    launch(); shot(out, 'before'); assert tap('Download HarmonyOS', '下载HarmonyOS'); t = time.time()
+    while time.time() - t < 5400:
+        time.sleep(30); n = size(f'{firm}/firmware.txt'); free = shutil.disk_usage(os.path.expanduser('~')).free >> 30; print(f'{time.time() - t:.0f} s: system {size(f"{firm}/system.img") >> 20} MB; the Mac has {free} GB free', flush=True)
+        if n > 0: shot(out, 'after'); print('fetched'); return
+        if free < 8: rpc('apps.terminate', bundle_id=ID); raise SystemExit("the Mac's disk is nearly full: given up")
+        if not rpc('processes.list', filter='Droidmony').get('total'): shot(out, 'after'); logs(home, out, 40); raise SystemExit('the app has ended')
+        if int(time.time() - t) % 300 < 31: shot(out, 'now')
+    raise SystemExit('it takes too long')
+def main():
+    if sys.argv[1] == 'fetch': return fetch(sys.argv[2])
+    ipa, out = sys.argv[1:3]; d = {'memory': 2048, 'cores': 3}; minutes = 1
+    for a in sys.argv[3:]: k, v = a.split('='); d[k] = int(v) if v.lstrip('-').isdigit() else v == 'yes' if v in ('yes', 'no') else v
+    minutes = d.pop('minutes', 1); os.makedirs(out, exist_ok=True); i = rpc('device.info'); print('iOS', i['ios_version'], i['ios_build'], i['model'], i['memory_bytes'] >> 20, 'MB,', i['processor_count'], 'cores'); rpc('screen.unlock')
+    push(signed(ipa, 'build/vphone'), '/private/var/tmp/app.ipa'); rpc('apps.install', path='/private/var/tmp/app.ipa'); home = rpc('apps.data_dir', bundle_id=ID)['data_path']; firm = f'{home}/Library/Application Support/HarmonyOS'
+    for p in (f'{home}/Library/Application Support', firm, f'{home}/Library/Preferences'): rpc('files.mkdir', path=p); own(p)
+    if size(f'{firm}/system.img') <= 4 << 20: # without HarmonyOS: empty disks, about which the machine complains
+        with open('build/vphone/empty', 'wb') as f: f.truncate(4 << 20)
+        for n in ('system', 'chip_prod', 'sys_prod', 'vendor'): push('build/vphone/empty', f'{firm}/{n}.img'); own(f'{firm}/{n}.img')
+        rpc('files.write', path=f'{firm}/firmware.txt', content='test'); own(f'{firm}/firmware.txt')
+    p = f'{home}/Library/Preferences/{ID}.plist'; rpc('files.write', path=p, content=base64.b64encode(plistlib.dumps(d, fmt=plistlib.FMT_BINARY)).decode(), encoding='base64'); own(p); print('switches:', d)
+    pid = launch(); g = Debugger(); g.hold(pid); time.sleep(2); shot(out, 'home'); tap('Start', '启动'); g.serve(); t = time.time(); print('started', flush=True)
+    while time.time() - t < minutes * 60:
+        time.sleep(15); shot(out, '%04d' % (time.time() - t))
+        if not rpc('processes.list', filter='Droidmony').get('total'): print(f'the app has ended after {time.time() - t:.0f} s'); break
+    logs(home, out, 90)
 main()

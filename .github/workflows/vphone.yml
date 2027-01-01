@@ -6,10 +6,10 @@ on:
       what:
         description: "What to do"
         type: choice
-        options: [setup, create, start, app, stop, state, remove]
+        options: [setup, create, start, fetch, app, stop, state, remove]
         default: state
       switches:
-        description: "app: switches of the app, such as graphics=0"
+        description: "app: switches of the app, such as graphics=0, and minutes=5"
         type: string
         default: ""
 permissions:
@@ -31,7 +31,7 @@ jobs:
           SWITCHES: ${{ inputs.switches }}
         run: RUNNER_TRACKING_ID= bash ios/tools/vphone.sh "$WHAT" # without that name the runner would end the phone with this run
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && inputs.what == 'app'
+        if: always() && (inputs.what == 'app' || inputs.what == 'fetch')
         with:
           name: vphone
           path: build/vphone-out

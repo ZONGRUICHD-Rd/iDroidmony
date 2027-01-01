@@ -1,5 +1,5 @@
 #!/bin/bash
-# vphone.sh setup|create|start|app|stop|state|remove: a virtual iPhone on our own Mac (https://github.com/Lakr233/vphone-cli, MIT), to try the app with the Mac's graphics chip. Needs no administrator and changes no setting of the Mac.
+# vphone.sh setup|create|start|fetch|app|stop|state|remove: a virtual iPhone on our own Mac (https://github.com/Lakr233/vphone-cli, MIT), to try the app with the Mac's graphics chip. Needs no administrator and changes no setting of the Mac.
 # Everything lies in ~/vphone-tool and ~/.vphone; "remove" takes both away.
 set -euo pipefail
 V=3.6.1 SUM=8f9df7c6841af87eca709a245805c44873adc7d8028f45b21c89273894e56feb T=$HOME/vphone-tool N=droidmony C=$HOME/vphone-tool/VPhone.bundle/Contents/MacOS/vphone-cli
@@ -17,6 +17,7 @@ create)
   "$C" vm create $N --iphone-version 27.3.1 --cpu 8 --memory 8192; echo "free: $(room) GB"; du -sh ~/.vphone/* 2> /dev/null || true ;;
 start) "$C" vm config $N --clear-forwards; "$C" vm config $N --forward tcp:18222:18222 # the debugger of vphone.py, for this Mac only
   "$C" vm launch $N --detach --timeout 400 ;;
+fetch) python3 ios/tools/vphone.py fetch build/vphone-out ;; # HarmonyOS into it, about 7 GB from HUAWEI's server
 app) # the published app, or the one of IPA=…
   I=${IPA:-build/vphone-in/app.ipa}; [ -n "${IPA:-}" ] || { mkdir -p build/vphone-in; curl -fsSL --retry 5 -o "$I" https://github.com/ZONGRUICHD-Rd/iDroidmony/releases/download/v0.2.2/iDroidmony-0.2.2-unsigned.ipa; }
   python3 ios/tools/vphone.py "$I" build/vphone-out ${SWITCHES:-} ;;
