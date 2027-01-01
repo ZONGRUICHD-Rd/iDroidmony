@@ -81,7 +81,7 @@ def spent():
     """Seconds of processor the app has taken, all its threads together: what makes a phone warm, as far as it can be seen here."""
     return sum(p.get('cpu_seconds') or 0 for p in rpc('processes.list', filter='Droidmony')['processes'] if 'Droidmony' in json.dumps(p))
 def do(out, steps):
-    """Steps in the running app, parted by ";": tap X Y | swipe X Y X Y [MS] | wait S | shot NAME | from (the count begins) | to NAME (what the time since then has cost) | log N | run COMMAND | proc. Places in pixels of the screen (1179x2556)."""
+    """Steps in the running app, parted by ";": tap X Y | swipe X Y X Y [MS] | wait S | shot NAME | from (the count begins) | to NAME (what the time since then has cost) | log N | run COMMAND | again | find PATTERN | proc. Places in pixels of the screen (1179x2556)."""
     os.makedirs(out, exist_ok=True); home = rpc('apps.data_dir', bundle_id=ID)['data_path']; a = None; here = os.path.abspath(f'{out}/qemu.log'); quiet = {'screen': False}
     def log(): say(t='pull', path=f'{home}/Documents/Logs/qemu.log', local=here); return open(here, errors='replace').read().splitlines()
     for x in [x for x in steps.split(';') if x.strip()]:
@@ -96,6 +96,9 @@ def do(out, steps):
             for y in l:
                 if re.match(r'screen:|shaders:|signal|end:|stopped|cost:|graphics: vkr: \d|.*translated', y): print('  ', y[:520])
         elif w[0] == 'log': print('\n'.join(x[:400] for x in log()[-int(w[1]):]))
+        elif w[0] == 'again': # the app is started once more
+            rpc('apps.terminate', bundle_id=ID); pid = launch(); g = Debugger(); g.hold(pid); time.sleep(2); tap('Start', '启动'); g.serve()
+        elif w[0] == 'find': print('\n'.join('   ' + y[:700] for y in log() if re.search(' '.join(w[1:]), y)), flush=True) # lines of the engine's log
         elif w[0] == 'run': # in HarmonyOS, with the switch asks=yes
             q = f'{home}/Documents/Logs/'; rpc('files.remove', path=q + 'answer.txt') if size(q + 'answer.txt') >= 0 else None; rpc('files.write', path=q + 'ask.txt', content=x.strip()[4:]); own(q + 'ask.txt'); t = time.time()
             while size(q + 'answer.txt') < 0 and time.time() - t < 30: time.sleep(1)
