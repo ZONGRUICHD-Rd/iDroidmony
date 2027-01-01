@@ -32,7 +32,7 @@ def pump(sec, until=None):
             while b'\n' in said:
                 l, said = said.split(b'\n', 1)
                 if until and l.startswith(until): return l.decode(errors='replace').split(' ', 2)[2].replace('\\n', '\n')
-                if not l.startswith((b'R ', b'film')): tell('event ' + l.decode(errors='replace')[:200])
+                if not l.startswith((b'R ', b'film')): open('events.log', 'a').write('%d %s\n' % (time.time() - t0, l.decode(errors='replace')[:200])); tell('event ' + l.decode(errors='replace')[:200])
     return None
 def ask(cmd, sec=60, kind='X'):
     n = str(int(time.time() * 1000) % 1000000)
@@ -66,7 +66,7 @@ while time.time() - t0 < M * 60 and q.poll() is None:
     try: rss = int(re.search(r'VmRSS:\s+(\d+)', open(f'/proc/{q.pid}/status').read())[1]) // 1024
     except (OSError, TypeError): rss = 0
     tell('%d MB, %s pictures, threads busy %s %%' % (rss, open('pictures').read().strip() if os.path.exists('pictures') else 0, ' '.join(str(x // 20) for x in top)))
-    if int((time.time() - t0) // 60) >= minute: minute += 2; grid()
+    if int((time.time() - t0) // 60) >= minute: minute += 2; grid(); tell('libraries: ' + ask('/new/msh -l /drmy/c/root 2>&1', 20))
     x = open('serial.log', errors='replace').read()
     if len(x) > seen: print('\n'.join(l for l in x[seen:].splitlines() if not re.search(r'\] x\d+ *:', l))[-3500:], flush=True); seen = len(x)
     if marks and time.time() - t0 > marks[0]:
