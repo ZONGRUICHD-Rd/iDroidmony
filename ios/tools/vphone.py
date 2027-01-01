@@ -81,10 +81,11 @@ def spent():
     """Seconds of processor the app has taken, all its threads together: what makes a phone warm, as far as it can be seen here."""
     return sum(p.get('cpu_seconds') or 0 for p in rpc('processes.list', filter='Droidmony')['processes'] if 'Droidmony' in json.dumps(p))
 def do(out, steps):
-    """Steps in the running app, parted by ";": tap X Y | swipe X Y X Y [MS] | wait S | shot NAME | from (the count begins) | to NAME (what the time since then has cost) | log N | proc. Places in pixels of the screen (1179x2556)."""
+    """Steps in the running app, parted by ";": tap X Y | swipe X Y X Y [MS] | wait S | shot NAME | from (the count begins) | to NAME (what the time since then has cost) | log N | run COMMAND | proc. Places in pixels of the screen (1179x2556)."""
     os.makedirs(out, exist_ok=True); home = rpc('apps.data_dir', bundle_id=ID)['data_path']; a = None; here = os.path.abspath(f'{out}/qemu.log'); quiet = {'screen': False}
     def log(): say(t='pull', path=f'{home}/Documents/Logs/qemu.log', local=here); return open(here, errors='replace').read().splitlines()
-    for w in [x.split() for x in steps.split(';') if x.strip()]:
+    for x in [x for x in steps.split(';') if x.strip()]:
+        w = x.split()
         if w[0] == 'tap': say(t='tap', x=int(w[1]), y=int(w[2]), **quiet)
         elif w[0] == 'swipe': say(t='swipe', x1=int(w[1]), y1=int(w[2]), x2=int(w[3]), y2=int(w[4]), ms=int(w[5]) if len(w) > 5 else 300, **quiet)
         elif w[0] == 'wait': time.sleep(float(w[1]))
@@ -92,9 +93,14 @@ def do(out, steps):
         elif w[0] == 'from': a = (time.time(), spent(), len(log()))
         elif w[0] == 'to':
             t = time.time() - a[0]; c = spent() - a[1]; l = log()[a[2]:]; print(f'## {w[1]}: {t:.1f} s, processors {100 * c / t:.0f} % of one', flush=True)
-            for x in l:
-                if re.match(r'screen:|shaders:|signal|end:|stopped|graphics: vkr: \d|.*translated', x): print('  ', x[:420])
+            for y in l:
+                if re.match(r'screen:|shaders:|signal|end:|stopped|cost:|graphics: vkr: \d|.*translated', y): print('  ', y[:520])
         elif w[0] == 'log': print('\n'.join(x[:400] for x in log()[-int(w[1]):]))
+        elif w[0] == 'run': # in HarmonyOS, with the switch asks=yes
+            q = f'{home}/Documents/Logs/'; rpc('files.remove', path=q + 'answer.txt') if size(q + 'answer.txt') >= 0 else None; rpc('files.write', path=q + 'ask.txt', content=x.strip()[4:]); own(q + 'ask.txt'); t = time.time()
+            while size(q + 'answer.txt') < 0 and time.time() - t < 30: time.sleep(1)
+            if size(q + 'answer.txt') >= 0: time.sleep(0.5); say(t='pull', path=q + 'answer.txt', local=f'{os.path.abspath(out)}/answer.txt'); print('>', x.strip()[4:]); print(open(f'{out}/answer.txt', errors='replace').read()[:6000], flush=True)
+            else: print('> no answer:', x.strip()[4:])
         elif w[0] == 'proc': print(json.dumps(rpc('processes.list', filter='Droidmony')['processes'])[:900])
         else: raise SystemExit(f'unknown step: {w}')
     say(t='pull', path=f'{home}/Documents/Logs/machine.log', local=os.path.abspath(f'{out}/machine.log'))

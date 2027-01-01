@@ -100,7 +100,7 @@ final class Machine: ObservableObject {
         try join(); try screen.connect(Wire("v"))
     }
     private lazy var began = (box: Settings.box, apps: Apps.chosen(Settings.box)) // which HarmonyOS this run is, and the choice of apps it began with
-    private func join() throws { let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); let p = Phone(try Wire("dev"), trust: Install.trust, apps: { [began] in began.apps ?? "" }, shared: share, lend: lend); p.light.say = { [weak self] v in self?.say("L \(v)") }; phone = p; tellTime(); Thread.detachNewThread { self.listen(c) }; if Settings.turns { DispatchQueue.main.async { UIDevice.current.beginGeneratingDeviceOrientationNotifications(); NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.turn() }; self.turn() } } }
+    private func join() throws { let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); let p = Phone(try Wire("dev"), trust: Install.trust, apps: { [began] in began.apps ?? "" }, shared: share, lend: lend); p.light.say = { [weak self] v in self?.say("L \(v)") }; phone = p; asked(); tellTime(); Thread.detachNewThread { self.listen(c) }; if Settings.turns { DispatchQueue.main.async { UIDevice.current.beginGeneratingDeviceOrientationNotifications(); NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.turn() }; self.turn() } } }
     /// Quarters as Android counts them. The app itself stays upright: HarmonyOS turns its own pages.
     private func turn() { let q: Int; switch UIDevice.current.orientation { case .portrait: q = 0; case .landscapeLeft: q = 1; case .landscapeRight: q = 3; case .portraitUpsideDown: guard UIDevice.current.userInterfaceIdiom == .pad else { return }; q = 2; default: return }; if q != turned { turned = q; say("V \(q)") } }
     /// The machine stands still while the app is in the background.
@@ -159,6 +159,8 @@ final class Machine: ObservableObject {
     func say(_ l: String) { guard let c = ctl else { return }; out.async { c.send(Data((l + "\n").utf8)) } }
     /// Runs a command: in HarmonyOS, or beside it with the tools of the virtual machine.
     func run(_ c: String, inside: Bool, _ done: @escaping (String) -> Void) { lock.lock(); n += 1; let id = "\(n)"; waiting[id] = done; lock.unlock(); say("\(inside ? "C" : "X") \(id) " + c.replacingOccurrences(of: "\n", with: "; ")) }
+    /// For tests (ios/tools/vphone.py, "run"), where the switch is on: what is written into ask.txt is done in HarmonyOS, answer.txt is what it said.
+    private func asked() { guard UserDefaults.standard.bool(forKey: "asks") else { return }; let a = Files.logs.appendingPathComponent("ask.txt"), o = Files.logs.appendingPathComponent("answer.txt"); Thread.detachNewThread { [weak self] in while let self { Thread.sleep(forTimeInterval: 1); guard let c = try? String(contentsOf: a, encoding: .utf8), !c.isEmpty else { continue }; Files.remove(a); self.run(c.trimmingCharacters(in: .whitespacesAndNewlines), inside: true) { r in try? r.write(to: o, atomically: true, encoding: .utf8) } } } }
     func finger(_ s: Int, _ p: CGPoint?) { if let p { say("T \(s) \(max(0, min(width - 1, Int(p.x)))) \(max(0, min(height - 1, Int(p.y))))") } else { say("U \(s)") } }
     func key(_ c: Int, _ on: Bool) { say("K \(c) \(on ? 1 : 0)") }
     func press(_ c: Int) { key(c, true); DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { self.key(c, false) } }
