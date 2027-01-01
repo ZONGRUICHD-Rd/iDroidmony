@@ -110,5 +110,7 @@ int dm_run(void) {
     if (!how) fprintf(stderr, "the engine stopped: %d at %llx, level %u\n", r, (unsigned long long)cpus[0].pc, cpus[0].el); for (int i = 0; i < ncpus; i++) if (!cpus[i].halted) cpus[i].halted = 1; hv_machine_kick_all(&m); for (int i = 1; i < ncpus; i++) { hv_cpu_wake(&cpus[i]); pthread_join(t[i], NULL); } pthread_join(k, NULL); for (int i = 0; i < nblk; i++) dm_blk_sync(blk[i]); if (serial) fflush(serial); return !how ? 2 : how == 2;
 }
 void *dm_shared(uint32_t id, size_t *size) { return gpu ? dm_gpu_shared(gpu, id, size) : NULL; }
+void *dm_borrow(uint32_t id, size_t *size, int *hold) { return gpu ? dm_gpu_borrow(gpu, id, size, hold) : NULL; }
+void dm_give_back(int hold) { dm_mem_done(hold); }
 void dm_shown(uint64_t frame, int kept) { if (gpu) dm_gpu_shown(gpu, frame, kept); }
 void dm_stop(void) { for (int i = 0; i < ncpus; i++) cpus[i].halted = 3; hv_machine_kick_all(&m); for (int i = 0; i < ncpus; i++) hv_cpu_wake(&cpus[i]); }

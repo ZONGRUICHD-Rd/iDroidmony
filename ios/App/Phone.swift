@@ -7,14 +7,16 @@ import UIKit
 
 final class Phone {
     enum K { static let answer: UInt32 = 1, land: UInt32 = 2, vibrate: UInt32 = 3, light: UInt32 = 4, sensors: UInt32 = 5, sensor: UInt32 = 6, sensed: UInt32 = 7, torch: UInt32 = 8, cameras: UInt32 = 9, camera: UInt32 = 10, set: UInt32 = 11, shot: UInt32 = 12, shut: UInt32 = 13, frame: UInt32 = 14, photo: UInt32 = 15, mic: UInt32 = 16, micShut: UInt32 = 17, heard: UInt32 = 18, video: UInt32 = 19, videoDo: UInt32 = 20, videoShut: UInt32 = 21, file: UInt32 = 22, part: UInt32 = 23, end: UInt32 = 24, fetch: UInt32 = 25, fetched: UInt32 = 26, apps: UInt32 = 27 }
-    private let wire: Wire, shared: ((UInt32, UnsafeMutablePointer<Int>) -> UnsafeMutableRawPointer?)?, trust: () -> String, apps: () -> String
+    /// A picture's own memory in the machine, for as long as the last part runs.
+    typealias Lend = (UInt32, ((UnsafeMutableRawPointer, Int)?) -> Void) -> Void
+    private let wire: Wire, shared: ((UInt32, UnsafeMutablePointer<Int>) -> UnsafeMutableRawPointer?)?, lend: Lend?, trust: () -> String, apps: () -> String
     private let haptics = Haptics(), work = DispatchQueue(label: "phone", qos: .userInitiated, attributes: .concurrent), lens = DispatchQueue(label: "camera", qos: .userInitiated), lock = NSLock()
     private lazy var motion = Motion { [weak self] d in self?.tell(K.sensed, 0, d) }
     private var ears: [UInt32: Ear] = [:], films: [UInt32: (Decoder, DispatchQueue)] = [:], open: Lens?, waits: [UInt32: (Data) -> Void] = [:], comes: [UInt32: (Data) -> Void] = [:], n: UInt32 = 1 << 30
     let light = Light()
 
-    init(_ w: Wire, trust: @escaping () -> String, apps: @escaping () -> String, shared: ((UInt32, UnsafeMutablePointer<Int>) -> UnsafeMutableRawPointer?)?) {
-        wire = w; self.trust = trust; self.apps = apps; self.shared = shared
+    init(_ w: Wire, trust: @escaping () -> String, apps: @escaping () -> String, shared: ((UInt32, UnsafeMutablePointer<Int>) -> UnsafeMutableRawPointer?)?, lend: Lend?) {
+        wire = w; self.trust = trust; self.apps = apps; self.shared = shared; self.lend = lend
         let th = Thread { [self] in while let h = w.read(16) { let n = Int(h.u32(12)); guard h.u32(0) == 0x31564544, n <= 1 << 20, let d = n == 0 ? Data() : w.read(n) else { print("phone: the machine says something strange"); break }; hear(h.u32(4), h.u32(8), d) } }; th.name = "phone"; th.qualityOfService = .userInitiated; th.start()
     }
     @discardableResult func tell(_ kind: UInt32, _ id: UInt32, _ d: Data = Data()) -> Bool { var o = Data(capacity: 16 + d.count); for v in [0x31564544, kind, id, UInt32(d.count)] { o.put(v) }; o.append(d); return wire.send(o) }
@@ -41,7 +43,7 @@ final class Phone {
         case K.mic: guard d.count == 16 else { answer(id, -22); return }; let e = Ear(rate: Double(d.u32(0)), channels: Int(d.u32(4)), kind: Int(d.u32(8))) { [weak self, s = d.u32(12)] x in self?.tell(K.heard, s, x) }; lock.lock(); ears[d.u32(12)] = e; lock.unlock(); answer(id, 0); work.async { e.start() }
         case K.micShut: lock.lock(); let e = ears.removeValue(forKey: id); lock.unlock(); work.async { e?.stop() }
         case K.video: work.async { self.film(id, d) }
-        case K.videoDo: guard d.count == 8 + MemoryLayout<Decoder.Order>.size else { answer(id, Data()); return }; lock.lock(); let f = films[d.u32(0)]; lock.unlock(); guard let (c, q) = f else { answer(id, Data()); return }; q.async { let r = c.act(d.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 8, as: Decoder.Order.self) }); self.answer(id, withUnsafeBytes(of: r) { Data($0) }) }
+        case K.videoDo: guard d.count == 8 + MemoryLayout<Decoder.Order>.size else { answer(id, Data()); return }; lock.lock(); let f = films[d.u32(0)]; lock.unlock(); guard let (c, q) = f else { answer(id, Data()); return }; q.async { let o = d.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 8, as: Decoder.Order.self) }; var r = o; if d.u32(4) != 0, let l = self.lend { l(d.u32(4)) { r = c.act(o, to: $0.map { ($0.0, min($0.1, Int(clamping: o.size))) }) } } else { r = c.act(o) }; self.answer(id, withUnsafeBytes(of: r) { Data($0) }) }
         case K.videoShut: let v = d.count == 4 ? d.u32(0) : 0; lock.lock(); let f = films.removeValue(forKey: v); lock.unlock(); if let (c, q) = f { q.async { c.close(); self.answer(id, 0) } } else { answer(id, 0) }
         case K.fetched: lock.lock(); let f = comes[id]; if d.isEmpty { comes[id] = nil }; lock.unlock(); f?(d)
         default: break }

@@ -7,7 +7,7 @@ import VideoToolbox
 final class Decoder {
     /// VMsg (protocol/disp.h)
     struct Order { var op, color, flags, eos: UInt32; var pts: Int64; var size, uv: UInt64; var w, h, stride, status, ready, inflight, err, wait: Int32 }
-    static let into: UInt32 = 1, out: UInt32 = 2, flush: UInt32 = 3
+    static let into: UInt32 = 1, out: UInt32 = 2, flush: UInt32 = 3, there: UInt32 = 1 << 31
     private struct Picture { let b: CVPixelBuffer; let pts: Int64 }
     private let hevc: Bool, memory: UnsafeMutableRawPointer, room, at: Int, lock = NSCondition(); private var session: VTDecompressionSession?, format: CMVideoFormatDescription?, sets: [Int: Data] = [:], ten = false, wants = false
     private var ready: [Picture] = [], flying = 0, w = 0, h = 0, bad: OSStatus = 0, depth = 0, ended = false, said = false, key = true, age = 0
@@ -29,7 +29,7 @@ final class Decoder {
 
     /// A piece of the film. 0, 3: later, or -1
     private func feed(_ n: Int, _ pts: Int64) -> Int32 {
-        lock.lock(); let full = ready.count + flying >= 14; lock.unlock(); if full { return 3 }; let p = UnsafeRawBufferPointer(start: memory, count: n); var body = Data(capacity: n + 16), picture = false, start = false, fresh = false
+        lock.lock(); let full = ready.count + flying >= 17; lock.unlock(); if full { return 3 }; let p = UnsafeRawBufferPointer(start: memory, count: n); var body = Data(capacity: n + 16), picture = false, start = false, fresh = false
         for r in Decoder.pieces(p) { let k = kind(p[r.lowerBound]), set = hevc ? (32 ... 34).contains(k) : k == 7 || k == 8; if set { let d = Data(p[r]); if sets[k] != d { sets[k] = d; fresh = true }; continue }; if hevc ? k < 32 : (1 ... 5).contains(k) { picture = true; if hevc ? (16 ... 23).contains(k) : k == 5 { start = true } }; withUnsafeBytes(of: UInt32(r.count).bigEndian) { body.append(contentsOf: $0) }; body.append(contentsOf: p[r]) }
         if fresh || (session == nil && !sets.isEmpty) { if !make(), picture { return bad == 0 ? 0 : -1 } }; guard picture, let s = session, let f = format else { return 0 }; if key, !start { age += 1; if age < 30 { return 0 } }; key = false // nothing can be made of what comes before the first whole picture
         var b: CMBlockBuffer?, sample: CMSampleBuffer?; let size = body.count; guard CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: size, blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: size, flags: 0, blockBufferOut: &b) == 0, let b, body.withUnsafeBytes({ CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: b, offsetIntoDestination: 0, dataLength: size) }) == 0 else { return -1 }
@@ -38,18 +38,20 @@ final class Decoder {
         if e != 0 { lock.lock(); flying -= 1; lock.unlock(); print("film: \(e)"); if e == kVTInvalidSessionErr { close(); key = true; age = 0; return 0 }; return 0 }; return 0 }
 
     /// The next picture, if there is one that nothing can come before any more.
-    private func give(_ m: inout Order) -> Int32 {
-        let last = m.eos != 0; if last, !ended { ended = true; if let s = session { VTDecompressionSessionWaitForAsynchronousFrames(s) } }; lock.lock(); let end = Date(timeIntervalSinceNow: 0.004); func due() -> Bool { ready.count > (last ? 0 : depth) }; while !due(), m.wait != 0 || last, flying > 0 { if !lock.wait(until: end) { break } }
-        guard due() else { let none = last && flying == 0 && ready.isEmpty; lock.unlock(); return none ? 2 : 0 }; let p = ready[0], pw = CVPixelBufferGetWidth(p.b), ph = CVPixelBufferGetHeight(p.b); if Int(m.w) < min(pw, w) || Int(m.h) < min(ph, h) { lock.unlock(); return 0 }; ready.removeFirst(); lock.unlock(); m.pts = p.pts; let r = copy(p.b, m); return r ? 1 : -1 }
-    private func copy(_ b: CVPixelBuffer, _ m: Order) -> Bool {
+    private func give(_ m: inout Order, _ to: (UnsafeMutableRawPointer, Int)?) -> Int32 {
+        let last = m.eos != 0; if last, !ended { ended = true; if let s = session { VTDecompressionSessionWaitForAsynchronousFrames(s) } }; lock.lock(); let end = Date(timeIntervalSinceNow: 0.02); func due() -> Bool { ready.count > (last ? 0 : depth) }; while !due(), m.wait != 0 || last, flying > 0 { if !lock.wait(until: end) { break } }
+        guard due() else { let none = last && flying == 0 && ready.isEmpty; lock.unlock(); return none ? 2 : 0 }; let p = ready[0], pw = CVPixelBufferGetWidth(p.b), ph = CVPixelBufferGetHeight(p.b); if Int(m.w) < min(pw, w) || Int(m.h) < min(ph, h) { lock.unlock(); return 0 }; ready.removeFirst(); lock.unlock(); m.pts = p.pts; let r = copy(p.b, m, to ?? (memory + at, room - at)); if r, to != nil { m.flags |= Decoder.there }; return r ? 1 : -1 }
+    private func copy(_ b: CVPixelBuffer, _ m: Order, _ place: (UnsafeMutableRawPointer, Int)) -> Bool {
         guard CVPixelBufferLockBaseAddress(b, .readOnly) == 0 else { return false }; defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }; guard let y = CVPixelBufferGetBaseAddressOfPlane(b, 0), let c = CVPixelBufferGetBaseAddressOfPlane(b, 1) else { return false }; let H = min(CVPixelBufferGetHeight(b), h), W = (min(CVPixelBufferGetWidth(b), w) + 1) & ~1, row = W * (ten ? 2 : 1), to = Int(m.stride), uv = Int(m.uv), C = (H + 1) / 2
-        guard ten == (m.color == 35 || m.color == 36), to >= row, uv >= to * H, uv + to * C <= room - at else { print("film: \(W)x\(H) does not fit: rows of \(to), format \(m.color)"); return false }; let o = memory + at, a = CVPixelBufferGetBytesPerRowOfPlane(b, 0), k = CVPixelBufferGetBytesPerRowOfPlane(b, 1), swap = m.color == 25 || m.color == 36
+        guard ten == (m.color == 35 || m.color == 36), to >= row, uv >= to * H, uv + to * C <= place.1 else { print("film: \(W)x\(H) does not fit: rows of \(to), format \(m.color)"); return false }; let o = place.0, a = CVPixelBufferGetBytesPerRowOfPlane(b, 0), k = CVPixelBufferGetBytesPerRowOfPlane(b, 1), swap = m.color == 25 || m.color == 36
         for i in 0 ..< H { memcpy(o + i * to, y + i * a, row) }; for i in 0 ..< C { let f = c + i * k, t = o + uv + i * to; if !swap { memcpy(t, f, row) } else if ten { let f = f.assumingMemoryBound(to: UInt32.self), t = t.assumingMemoryBound(to: UInt32.self); for x in 0 ..< row / 4 { t[x] = f[x] << 16 | f[x] >> 16 } } else { let f = f.assumingMemoryBound(to: UInt16.self), t = t.assumingMemoryBound(to: UInt16.self); for x in 0 ..< row / 2 { t[x] = f[x].byteSwapped } } }; return true }
 
-    func act(_ q: Order) -> Order { var m = q; m.err = 0; switch q.op {
+    /// to: where a picture shall lie, if not behind what comes in.
+    func act(_ q: Order, to: (UnsafeMutableRawPointer, Int)? = nil) -> Order { var m = q; m.err = 0; m.flags &= ~Decoder.there; switch q.op {
         case Decoder.into: wants = q.color == 35 || q.color == 36; m.status = q.size <= UInt64(at) ? feed(Int(q.size), q.pts) : -1
-        case Decoder.out: m.status = give(&m)
+        case Decoder.out: m.status = give(&m, to)
         case Decoder.flush: if let s = session { VTDecompressionSessionWaitForAsynchronousFrames(s) }; lock.lock(); ready = []; lock.unlock(); ended = false; key = true; age = 0; m.status = 0
         default: m.status = -1 }
-        lock.lock(); m.w = Int32(w); m.h = Int32(h); let due = ended ? ready.count : max(0, ready.count - depth); m.ready = Int32(due); m.inflight = Int32(min(11 - min(11, due), flying + ready.count - due)); m.err = bad; lock.unlock(); return m }
+        lock.lock(); m.w = Int32(w); m.h = Int32(h); let due = ended ? ready.count : max(0, ready.count - depth); m.ready = Int32(due); m.inflight = Int32(min(11 - min(11, due), flying + (ended ? ready.count - due : 0))); m.err = bad; // pictures that wait for what comes before them come with the next piece, not by asking: HarmonyOS' side asked a thousand times a second
+        lock.unlock(); return m }
 }

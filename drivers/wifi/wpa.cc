@@ -66,19 +66,19 @@ static void join(int id,bool allow_switch){
 }
 /// Does what was asked for and follows Android: events are sent from here, never from inside a command.
 static void*follow(void*){
-  for(int k=0;!stop;k++){
+  for(int k=0;!stop;k++){ const int each=wake_fd>=0?1:20; // who wants something wakes this: otherwise a look each second will do
     pollfd pfd={wake_fd,POLLIN,0};
-    poll(&pfd,wake_fd>=0?1:0,50);
+    poll(&pfd,wake_fd>=0?1:0,1000/each);
     drain_wake();
     if(stop)break;
     pthread_mutex_lock(&mu); int w=want; bool sw=want_switch; want=-1; want_switch=false; pthread_mutex_unlock(&mu);
     if(w==-2)lost(3,true);
     else if(w>=0){ if(cur>=0&&cur!=w)lost(3,true); if(cur!=w)join(w,sw); }
-    if(cur>=0&&k%20==0){
+    if(cur>=0&&k%each==0){
       Air a=air();
       if(!a.on||strcmp(a.ssid,now.ssid))lost(3,false);
       else { if(memcmp(a.bssid,now.bssid,6)){ struct{ uint8_t b[6]; char why[32]; } e={}; memcpy(e.b,a.bssid,6); strcpy(e.why,"ASSOC_COMPLETE"); WpaEventReport(IF,2,&e); } now=a; }
-    } else if(cur<0&&!left_cur&&k%20==0){
+    } else if(cur<0&&!left_cur&&k%each==0){
       Air a=air();
       if(a.on){
         int match=-1;

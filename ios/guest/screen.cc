@@ -59,6 +59,7 @@ static inline uint32_t half(uint16_t h){ int e=h>>10&31; if(h&0x8000||!e)return 
 static inline uint32_t dot(const uint8_t*r,int x,uint32_t f){ switch(f){ case 3:{ uint16_t v; memcpy(&v,r+2*x,2); uint32_t a=v>>11,b=v>>5&63,c=v&31; return (a<<3|a>>2)|(b<<2|b>>4)<<8|(c<<3|c>>2)<<16|0xff000000; } case 34:{ uint32_t v; memcpy(&v,r+4*x,4); return (v>>2&255)|(v>>12&255)<<8|(v>>22&255)<<16|(v>>30)*85u<<24; } case 39:{ uint16_t v[4]; memcpy(v,r+8*x,8); int a=v[3]>=0x3c00?255:(int)(half(v[3])); return half(v[0])|half(v[1])<<8|half(v[2])<<16|(uint32_t)a<<24; } default:{ uint32_t v; memcpy(&v,r+4*x,4); return v; } } }
 /** Colours that are already multiplied by their opacity, over what is there. */
 static inline uint32_t over(uint32_t s,uint32_t d,uint32_t al){ if(al<256){ uint32_t rb=((s&0xff00ff)*al>>8)&0xff00ff,ga=((s>>8&0xff00ff)*al)&0xff00ff00; s=rb|ga; } uint32_t a=s>>24; if(a==255)return s; if(!s)return d; uint32_t k=256-a-(a>>7); uint32_t rb=((d&0xff00ff)*k>>8)&0xff00ff,ga=((d>>8&0xff00ff)*k)&0xff00ff00; return s+(rb|ga); }
+uint32_t screen_number(int fd,size_t n){ struct stat st; if(fd<0||fstat(fd,&st))return 0; P b=pic(st.st_ino); return b&&b->n>=n?b->id:0; }
 static uint32_t stride_of(const DLayer&,const Pic&);
 static std::mutex sm; static std::map<uint64_t,uint32_t> strides;
 static void draw(const DLayer&d,bool first){ int x0=std::max(0,d.dst[0]),y0=std::max(0,d.dst[1]),x1=std::min(W,d.dst[0]+d.dst[2]),y1=std::min(H,d.dst[1]+d.dst[3]); if(x0>=x1||y0>=y1)return; uint32_t al=(uint32_t)(d.alpha*256+.5f); if(al>256)al=256; if(!al)return;

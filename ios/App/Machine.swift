@@ -63,7 +63,7 @@ final class Machine: ObservableObject {
     @Published var again = "" // why HarmonyOS is started once more
     private var chipping = false
     private var coming: (name: String, kind: String, size: Int, all: Data)?
-    private(set) var width = 720, height = 1560; let screen = Screen(); private var ctl: Wire?, sound: Sound?; private(set) var phone: Phone?; private var share: ((UInt32, UnsafeMutablePointer<Int>) -> UnsafeMutableRawPointer?)?, turned = -1, waiting: [String: (String) -> Void] = [:], n = 0; private let lock = NSLock()
+    private(set) var width = 720, height = 1560; let screen = Screen(); private var ctl: Wire?, sound: Sound?; private(set) var phone: Phone?; private var lend: Phone.Lend?, share: ((UInt32, UnsafeMutablePointer<Int>) -> UnsafeMutableRawPointer?)?, turned = -1, waiting: [String: (String) -> Void] = [:], n = 0; private let lock = NSLock()
     private(set) var note = ""
 
     let boot = Boot(); private var plain = false, closing = false
@@ -100,7 +100,7 @@ final class Machine: ObservableObject {
         try join(); try screen.connect(Wire("v"))
     }
     private lazy var began = (box: Settings.box, apps: Apps.chosen(Settings.box)) // which HarmonyOS this run is, and the choice of apps it began with
-    private func join() throws { let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); let p = Phone(try Wire("dev"), trust: Install.trust, apps: { [began] in began.apps ?? "" }, shared: share); p.light.say = { [weak self] v in self?.say("L \(v)") }; phone = p; tellTime(); Thread.detachNewThread { self.listen(c) }; if Settings.turns { DispatchQueue.main.async { UIDevice.current.beginGeneratingDeviceOrientationNotifications(); NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.turn() }; self.turn() } } }
+    private func join() throws { let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); let p = Phone(try Wire("dev"), trust: Install.trust, apps: { [began] in began.apps ?? "" }, shared: share, lend: lend); p.light.say = { [weak self] v in self?.say("L \(v)") }; phone = p; tellTime(); Thread.detachNewThread { self.listen(c) }; if Settings.turns { DispatchQueue.main.async { UIDevice.current.beginGeneratingDeviceOrientationNotifications(); NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.turn() }; self.turn() } } }
     /// Quarters as Android counts them. The app itself stays upright: HarmonyOS turns its own pages.
     private func turn() { let q: Int; switch UIDevice.current.orientation { case .portrait: q = 0; case .landscapeLeft: q = 1; case .landscapeRight: q = 3; case .portraitUpsideDown: guard UIDevice.current.userInterfaceIdiom == .pad else { return }; q = 2; default: return }; if q != turned { turned = q; say("V \(q)") } }
     /// The machine stands still while the app is in the background.
@@ -118,7 +118,7 @@ final class Machine: ObservableObject {
             for p in Firmware.wanted where Files.has(Files.image(p)) { add(p, Files.image(p), true) }; add("guest", Files.resource("guest.erofs"), true); add("data", Files.data, false); disks = Int32(k) }; c.disks = disks
         c.me = Unmanaged.passUnretained(screen).toOpaque(); c.picture = { me, p, w, h, row in guard let me, let p else { return }; Unmanaged<Screen>.fromOpaque(me).takeUnretainedValue().show(p, Int(w), Int(h), Int(row)) }
         c.layers = { me, n, l, k, w, h in guard let me else { return }; Unmanaged<Screen>.fromOpaque(me).takeUnretainedValue().show(n, UnsafeBufferPointer(start: l, count: Int(k)), Int(w), Int(h)) }; screen.shown = e.shown; screen.stay = 0.9 / Double(max(1, Settings.fps)) // a little less than one: the panel makes whole steps of it
-        hold = e.hold; share = { e.shared($0, $1) }
+        hold = e.hold; share = { e.shared($0, $1) }; lend = { id, use in var n = 0, hold: Int32 = -1; let p = e.borrow(id, &n, &hold); use(p.map { ($0, n) }); if p != nil { e.back(hold) } }
         var known = -1; func warmth() { let p = ProcessInfo.processInfo, h = max(p.thermalState.rawValue, Settings.cool ? 2 : 0); e.heat(Int32(h)); if h != known { known = h; print("heat: \(p.thermalState.rawValue), the engine is told \(h)") } }; warmth()
         for n in [ProcessInfo.thermalStateDidChangeNotification, .NSProcessInfoPowerStateDidChange, UserDefaults.didChangeNotification] { NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { _ in warmth() } }
         try Engine.run(e, c, folder: run) { r in print("end: \(r)"); Files.remove(run); if r == 2 { Files.doing("gave up"); self.set(.failed(t("The engine has given up; the logs say more.", "引擎已停止运行，详情见日志。"))) } else { Files.remove(Files.flag); self.set(.ended) } }

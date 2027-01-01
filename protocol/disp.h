@@ -28,4 +28,5 @@ enum { V_OPEN, V_IN, V_OUT, V_FLUSH, V_CLOSE, V_SHM, V_SET };            // V_OU
 // making films: V_IN carries the picture's file, V_OUT fills the shared memory (size, pts, flags: 1 key picture, 2 what goes before the first). V_SET: w, h, color: the pictures' format, size: bits per second,
 // uv: pictures per second * 65536, stride: pictures from one key picture to the next, wait: 2 for the same rate all the time, ready: colours (range<<24|primaries<<16|transfer<<8|matrix), flags 1: a key picture now
 enum { VS_NONE=0, VS_PIC=1, VS_END=2, VS_BUSY=3 };                       // status; negative: broken
+enum { V_THERE=1u<<31 }; // in the answer's flags, between the app and phone.cc: the picture lies in its own buffer already
 struct VMsg { u32 op,color,flags,eos; i64_ pts; u64 size,uv; int w,h,stride,status,ready,inflight,err,wait; };
