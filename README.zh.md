@@ -65,8 +65,7 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 
 1. 从[发布页面](../../releases/latest)下载 `iDroidmony-…-unsigned.ipa`。标有 Pre-release 的是测试版，可能无法启动。
 2. 在 LiveContainer 里导入这个 IPA。安装后显示的名称是 **iDroidmony**。
-3. 下载 JIT 脚本 [`jit.js`](https://raw.githubusercontent.com/ZONGRUICHD-Rd/iDroidmony/main/ios/App/jit.js)，保存到“文件”。
-4. 在 LiveContainer 里长按 iDroidmony，进入“设置”，打开“以 JIT 启动”，再点“编辑 / 选择此游戏的 JIT 脚本”，选择刚才的 `jit.js`。
+3. 这样就装好了，不用选脚本，也不用打开“以 JIT 启动”：点启用 JIT 的按钮时，iDroidmony 会自动带上自己的脚本。（如果一定要用“以 JIT 启动”，脚本请选 [`jit.js`](https://raw.githubusercontent.com/ZONGRUICHD-Rd/iDroidmony/main/ios/App/jit.js)。）
 
 ### 第 3 步：下载 HarmonyOS
 
@@ -79,7 +78,7 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 2. 看到“可以启动”后，尽快点“启动”。准备内存时，应用会停住一分钟左右，这是正常的。
 3. 接上充电器，保持应用在前台。**首次启动耗时很长**，因为 HarmonyOS 要先启动系统服务，再安装自带的应用，之后会快一些。等待页会显示已用时间和进度；出现桌面之前请不要关闭应用。
 
-如果显示“JIT未启用”，可以点“用StikDebug启用JIT”，它会使用 LiveContainer-Ultimate 内置的 StikDebug。每次重新打开应用都要重新启用 JIT。
+如果显示“尚未启用JIT”，点“启用JIT并启动”：LiveContainer-Ultimate 内置的 StikDebug 会启用 JIT，随后 HarmonyOS 自动启动。0.2.2-test1 及更早的版本里，这个按钮叫“用StikDebug启用JIT”，之后还要再点“启动”。LocalDevVPN 需要保持开启，每次重新打开应用都要重新启用 JIT。
 
 ### 日常操作
 
@@ -125,7 +124,7 @@ HarmonyOS 第一次使用相机和麦克风时，iOS 会询问是否允许。Har
 
 | 现象 | 解决办法 |
 |---|---|
-| 提示调试器没有回应 | 重新选择 `jit.js`，完全关闭 iDroidmony 后再打开 |
+| 提示调试器没有回应 | 如果打开了“以 JIT 启动”，请关掉它，或重新选择 `jit.js`；然后完全关闭 iDroidmony 后再打开 |
 | ``missing field `public_key` `` | 配对文件是旧格式，请在 LiveContainer-Ultimate 里重新配对手机 |
 | 无法连接 `10.7.0.1` | 打开 LocalDevVPN，并关闭其他 VPN |
 | 提示缺少 `LiveProcess.appex` | 重新安装 LiveContainer-Ultimate，并选择保留扩展 |

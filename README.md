@@ -65,8 +65,7 @@ Compared with the original Droidmony for Android.
 
 1. Download `iDroidmony-…-unsigned.ipa` from the [releases](../../releases/latest). Those marked Pre-release are tests and may not start.
 2. Import the IPA in LiveContainer. The app is called **iDroidmony** there.
-3. Download the JIT script [`jit.js`](https://raw.githubusercontent.com/ZONGRUICHD-Rd/iDroidmony/main/ios/App/jit.js) and save it to Files.
-4. In LiveContainer hold iDroidmony, open its settings, switch "Launch with JIT" on and choose that `jit.js` as its script.
+3. That is all: no script and no "Launch with JIT" are needed. iDroidmony hands its own script over when you tap the button for JIT. (If you do use "Launch with JIT", choose [`jit.js`](https://raw.githubusercontent.com/ZONGRUICHD-Rd/iDroidmony/main/ios/App/jit.js) as its script.)
 
 ### Step 3: download HarmonyOS
 
@@ -79,7 +78,7 @@ Compared with the original Droidmony for Android.
 2. When it says "Ready to start", tap Start soon after. The app stands still for about a minute while the memory is prepared; that is normal.
 3. Leave the phone on its charger and the app open. **The first start takes very long**, since HarmonyOS starts its services and then installs its own apps; later ones are quicker. The waiting page shows the time and how far it is. Do not close the app before the desktop is there.
 
-If it says that JIT is off, tap "Switch JIT on with StikDebug", which uses the StikDebug inside LiveContainer-Ultimate. JIT has to be switched on again each time the app is opened.
+If it says "JIT is not on yet", tap "Switch JIT on and start": the StikDebug inside LiveContainer-Ultimate switches it on, then HarmonyOS starts by itself. Up to 0.2.2-test1 the button is called "Switch JIT on with StikDebug", and Start has to be tapped afterwards. LocalDevVPN has to be on, and JIT has to be switched on again each time the app is opened.
 
 ### Everyday use
 
@@ -125,7 +124,7 @@ Change them before HarmonyOS is started.
 
 | What you see | What to do |
 |---|---|
-| The debugger has not answered | choose `jit.js` anew, close iDroidmony completely and open it again |
+| The debugger has not answered | if "Launch with JIT" is on, switch it off or choose `jit.js` anew; close iDroidmony completely and open it again |
 | ``missing field `public_key` `` | the pairing file is of the old kind: pair the phone anew in LiveContainer-Ultimate |
 | `10.7.0.1` cannot be reached | switch LocalDevVPN on and other VPNs off |
 | `LiveProcess.appex` is missing | install LiveContainer-Ultimate again and keep the extensions |
