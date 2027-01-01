@@ -845,6 +845,26 @@
        else if (!strcmp(props->extensionName, "VK_KHR_portability_subset"))
           physical_dev->KHR_portability_subset = true;
  
+@@ -638,6 +649,10 @@
+    vk->GetPhysicalDeviceQueueFamilyProperties(args->physicalDevice,
+                                               args->pQueueFamilyPropertyCount,
+                                               args->pQueueFamilyProperties);
++   /* no clock of the graphics chip: the guest's driver gives up (abort) on times
++    * that never arrive, which ended HarmonyOS' browser after its first pictures */
++   for (uint32_t i = 0; args->pQueueFamilyProperties && i < *args->pQueueFamilyPropertyCount; i++)
++      args->pQueueFamilyProperties[i].timestampValidBits = 0;
+ }
+ 
+ static void
+@@ -733,6 +748,8 @@
+    vk->GetPhysicalDeviceQueueFamilyProperties2(args->physicalDevice,
+                                                args->pQueueFamilyPropertyCount,
+                                                args->pQueueFamilyProperties);
++   for (uint32_t i = 0; args->pQueueFamilyProperties && i < *args->pQueueFamilyPropertyCount; i++)
++      args->pQueueFamilyProperties[i].queueFamilyProperties.timestampValidBits = 0;
+ }
+ 
+ static void
 --- a/src/venus/vkr_physical_device.h
 +++ b/src/venus/vkr_physical_device.h
 @@ -24,6 +24,7 @@
