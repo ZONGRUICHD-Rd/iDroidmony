@@ -1,0 +1,63 @@
+# HarmonyOS itself in the iPhone simulator of our own Mac: how fast the engine is on Apple's chip, this version and an older release. Started by hand. About 7 GB of firmware come from HUAWEI's server; they are deleted afterwards unless "keep" is chosen.
+name: Simulator
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "How long each runs"
+        type: number
+        default: 7
+      than:
+        description: "Releases to compare, for example: v0.2.1 v0.2.2-test1"
+        type: string
+        default: ""
+      keep:
+        description: "Keep the firmware on the Mac for the next time"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: simulator
+jobs:
+  measure:
+    name: Measure
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 90
+    env:
+      THAN: ${{ inputs.than }}
+      MINUTES: ${{ inputs.minutes }}
+      KEEP: ${{ inputs.keep }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          clean: false
+      - name: Which Xcode
+        run: |
+          for x in /Applications/Xcode.app /Applications/Xcode-beta.app; do [ ! -d "$x" ] || { echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"; exit 0; }; done; echo "::error::this Mac has no Xcode"; exit 1
+      - name: The firmware
+        run: |
+          [ ! -e build/firmware/whole ] || exit 0; G=$(df -g . | awk 'NR == 2 { print $4 }'); [ "$G" -ge 35 ] || { echo "::error::only $G GB are free, 35 are wanted"; exit 1; }
+          rm -rf build/firmware; python3 .github/engine-try/firmware.py build/firmware; touch build/firmware/whole
+      - name: This version
+        if: inputs.than == ''
+        run: |
+          rm -rf build/*.ipa; sh ios/mac.sh > build/mac.log 2>&1 || { tail -40 build/mac.log; exit 1; }; sh ios/tools/measure.sh build/*.ipa build/firmware build/measured/now "$MINUTES"
+      - name: The releases
+        if: inputs.than != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export PATH="/opt/homebrew/bin:$PATH"; for v in $THAN; do printf %s "$v" | grep -qxE 'v[0-9.]+(-test[0-9]+)?' || exit 1; rm -rf build/old; gh release download "$v" --repo "$GITHUB_REPOSITORY" -p '*.ipa' -D build/old; echo "######## $v"; sh ios/tools/measure.sh build/old/*.ipa build/firmware "build/measured/$v" "$MINUTES"; done; rm -rf build/old
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: measured
+          path: build/measured
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: The Mac as it was
+        if: always()
+        run: |
+          xcrun simctl shutdown all || true; rm -rf build/measured build/ios/measure; [ "$KEEP" = true ] || rm -rf build/firmware; df -h . | awk 'NR == 2 { print "free:", $4 }'
