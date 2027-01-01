@@ -1,4 +1,4 @@
-// The pages that need a running HarmonyOS (installing apps, files, a shell), several HarmonyOS side by side, and the look for a newer iDroidmony.
+// The pages that need a running HarmonyOS (installing apps, files, a shell), several HarmonyOS side by side, and the look for a newer iOSmony.
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -72,12 +72,12 @@ struct RootsPage: View {
         .choose($pick, copy: true) { r in if let u = r.first { do { try Install.add(u); bad = "" } catch { bad = error.localizedDescription }; l = Install.roots() } }.modifier(Close(n: t("Trusted publishers", "信任的发布者"))) }
 }
 
-/// Whether there is a newer iDroidmony. GitHub is asked once a day at most, with nothing but the question; formal releases only.
+/// Whether there is a newer iOSmony. GitHub is asked once a day at most, with nothing but the question; formal releases only.
 enum News {
-    static let page = URL(string: "https://github.com/ZONGRUICHD-Rd/iDroidmony/releases/latest")!
+    static let page = URL(string: "https://github.com/ZONGRUICHD-Rd/iOSmony/releases/latest")!
     static func look(_ found: @escaping (String) -> Void) {
         let d = UserDefaults.standard, own = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"; func tell(_ v: String) { if newer(v, own) { DispatchQueue.main.async { found(v) } } }; if d.object(forKey: "news") != nil, !d.bool(forKey: "news") { return }; if let v = d.string(forKey: "newest") { tell(v) }; guard Date().timeIntervalSince1970 - d.double(forKey: "asked") > 86400 else { return }
-        var q = URLRequest(url: URL(string: "https://api.github.com/repos/ZONGRUICHD-Rd/iDroidmony/releases/latest")!); q.timeoutInterval = 15; q.setValue("iDroidmony", forHTTPHeaderField: "User-Agent"); URLSession(configuration: .ephemeral).dataTask(with: q) { b, _, _ in guard let b, let j = try? JSONSerialization.jsonObject(with: b) as? [String: Any], let v = j["tag_name"] as? String, v.count < 30 else { return }; d.set(Date().timeIntervalSince1970, forKey: "asked"); d.set(v, forKey: "newest"); tell(v) }.resume() }
+        var q = URLRequest(url: URL(string: "https://api.github.com/repos/ZONGRUICHD-Rd/iOSmony/releases/latest")!); q.timeoutInterval = 15; q.setValue("iOSmony", forHTTPHeaderField: "User-Agent"); URLSession(configuration: .ephemeral).dataTask(with: q) { b, _, _ in guard let b, let j = try? JSONSerialization.jsonObject(with: b) as? [String: Any], let v = j["tag_name"] as? String, v.count < 30 else { return }; d.set(Date().timeIntervalSince1970, forKey: "asked"); d.set(v, forKey: "newest"); tell(v) }.resume() }
     static func newer(_ a: String, _ b: String) -> Bool { func n(_ s: String) -> [Int] { let s = s.hasPrefix("v") ? String(s.dropFirst()) : s; return (s.split(separator: "-").first ?? "").split(separator: ".").map { Int($0) ?? 0 } }; let x = n(a), y = n(b); for i in 0 ..< max(x.count, y.count) { let p = i < x.count ? x[i] : 0, q = i < y.count ? y[i] : 0; if p != q { return p > q } }; return b.contains("-") && !a.contains("-") }
 }
 /// How it runs, over the picture.

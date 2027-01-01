@@ -94,7 +94,7 @@ enum Firmware {
             var r = (0 ..< l / 87).map { k -> Part in let o = p + 4 + k * 87; let n = String(decoding: h[o ..< o + 32].prefix { $0 != 0 }, as: UTF8.self); return Part(name: n.hasPrefix("/") ? String(n.dropFirst()) : n, at: 0, size: Int64(bitPattern: h.u64(o + 47)), sha: Data(h[o + 55 ..< o + 87])) }
             guard r.allSatisfy({ $0.size >= 0 && $0.size < 1 << 40 }) else { break }; var at = whole - r.reduce(0) { $0 + $1.size }; guard at >= p + 4 + l else { break }
             for i in r.indices { r[i] = Part(name: r[i].name, at: at, size: r[i].size, sha: r[i].sha); at += r[i].size }; return r }; p += 4 + l }
-        throw Trouble(t("This package has a form Droidmony does not know.", "Droidmony不认识这种格式的固件包。"))
+        throw Trouble(t("This package has a form iOSmony does not know.", "iOSmony不认识这种格式的固件包。"))
     }
 
     /// Goes through the package once from front to back and writes the wanted images as DIR/NAME.img, each checked against the sum in the package. `progress` gets the bytes that are through.

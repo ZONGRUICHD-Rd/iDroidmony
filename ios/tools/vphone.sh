@@ -21,7 +21,8 @@ fetch) python3 ios/tools/vphone.py fetch build/vphone-out ;; # HarmonyOS into it
 build) # this version, kept as "now" for app
   for x in /Applications/Xcode.app /Applications/Xcode-beta.app; do [ ! -d "$x" ] || { export DEVELOPER_DIR="$x/Contents/Developer"; break; }; done; rm -f build/*.ipa; sh ios/mac.sh > build/mac.log 2>&1 || { tail -40 build/mac.log; exit 1; }; tail -3 build/mac.log; mkdir -p "$T/ipa"; mv build/*.ipa "$T/ipa/${NAME:-now}.ipa"; ls -la "$T/ipa" ;;
 app) # NAME: a release such as v0.2.2, or one that build has kept
-  I=$T/ipa/${NAME:=v0.2.2}.ipa; mkdir -p "$T/ipa"; [ -f "$I" ] || { curl -fsSL --retry 5 -o "$I.part" "https://github.com/ZONGRUICHD-Rd/iDroidmony/releases/download/$NAME/iDroidmony-${NAME#v}-unsigned.ipa"; mv "$I.part" "$I"; }
+  I=$T/ipa/${NAME:=v0.2.2}.ipa; mkdir -p "$T/ipa"; [ -f "$I" ] || { for n in iOSmony iDroidmony; do # the name up to 0.2.3 test 2
+    curl -fsSL --retry 5 -o "$I.part" "https://github.com/ZONGRUICHD-Rd/iOSmony/releases/download/$NAME/$n-${NAME#v}-unsigned.ipa" && break; done; mv "$I.part" "$I"; }
   echo "######## $NAME"; python3 ios/tools/vphone.py "$I" build/vphone-out ${SWITCHES:-}; [ -z "${STEPS:-}" ] || python3 ios/tools/vphone.py do build/vphone-out "$STEPS" ;;
 do) python3 ios/tools/vphone.py do build/vphone-out "$STEPS" ;; # steps in the app that runs
 stop) "$C" vm stop $N ;;

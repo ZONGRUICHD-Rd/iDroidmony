@@ -1,11 +1,11 @@
 <p align="center"><img src="ios/App/icon.png" alt="" width="120"></p>
-<h1 align="center">iDroidmony</h1>
+<h1 align="center">iOSmony</h1>
 <p align="center">在 iPhone 上用一个应用运行 HarmonyOS 7。作者：<a href="https://github.com/ZONGRUICHD-Rd">ZONGRUICHD-Rd</a></p>
 <p align="center"><a href="../../releases">下载</a> · <a href="#使用教程">使用教程</a> · <a href="#构建">构建</a> · <a href="#基于的项目">基于的项目</a> · <a href="README.md">English</a></p>
 
 ---
 
-iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro+ 的系统）。iOS 没有 Linux 内核，也不允许应用启动其他程序，所以应用自带一个精简的 Linux 虚拟机，在里面运行 HarmonyOS。
+iOSmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro+ 的系统）。iOS 没有 Linux 内核，也不允许应用启动其他程序，所以应用自带一个精简的 Linux 虚拟机，在里面运行 HarmonyOS。
 
 > **早期版本。** 目前只在一台手机上进入过 HarmonyOS 桌面：iPhone 18 Pro，iOS 27.3，LiveContainer-Ultimate，启用 JIT。打开应用时仍会卡顿，其他机型还没有试过。下面标有“新”的功能只在模拟环境里逐项检查过，还没有在手机上和 HarmonyOS 一起验证。
 
@@ -49,7 +49,7 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 
 ### 准备
 
-- iPhone，至少 9.5 GB 可用空间。iDroidmony 需要 iOS 16 或更高版本，LiveContainer-Ultimate 需要 iOS 17.4 或更高版本
+- iPhone，至少 9.5 GB 可用空间。iOSmony 需要 iOS 16 或更高版本，LiveContainer-Ultimate 需要 iOS 17.4 或更高版本
 - 已打开“设置 › 隐私与安全性 › 开发者模式”
 - 充电器和稳定的 Wi-Fi（固件有 7 GB）
 
@@ -61,20 +61,20 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 4. 按它的 [JIT 配置教程](https://github.com/123huaiyy/LiveContainer-Ultimate/blob/main/docs/JIT%E9%85%8D%E7%BD%AE%E6%95%99%E7%A8%8B.md)配对手机并设置 LocalDevVPN。iOS 27 可以直接在手机上配对，不需要电脑。
 5. 在“设置 › 性能与 JIT 中心”点“测试内置 JIT / 检查并准备 DDI”，确认 JIT 可用。
 
-### 第 2 步：安装 iDroidmony
+### 第 2 步：安装 iOSmony
 
-1. 从[发布页面](../../releases/latest)下载 `iDroidmony-…-unsigned.ipa`。标有 Pre-release 的是测试版，可能无法启动。
-2. 在 LiveContainer 里导入这个 IPA。安装后显示的名称是 **iDroidmony**。
-3. 这样就装好了，不用选脚本，也不用打开“以 JIT 启动”：点启用 JIT 的按钮时，iDroidmony 会自动带上自己的脚本。（如果一定要用“以 JIT 启动”，脚本请选 [`jit.js`](https://raw.githubusercontent.com/ZONGRUICHD-Rd/iDroidmony/main/ios/App/jit.js)。）
+1. 从[发布页面](../../releases/latest)下载以 `-unsigned.ipa` 结尾的文件。标有 Pre-release 的是测试版，可能无法启动。
+2. 在 LiveContainer 里导入这个 IPA。安装后显示的名称是 **iOSmony**（0.2.3 test 2 及更早的版本显示旧名 iDroidmony）。
+3. 这样就装好了，不用选脚本，也不用打开“以 JIT 启动”：点启用 JIT 的按钮时，iOSmony 会自动带上自己的脚本。（如果一定要用“以 JIT 启动”，脚本请选 [`jit.js`](https://raw.githubusercontent.com/ZONGRUICHD-Rd/iOSmony/main/ios/App/jit.js)。）
 
 ### 第 3 步：下载 HarmonyOS
 
-1. 打开 iDroidmony，点“下载”。固件直接来自 HUAWEI 的服务器；已有完整固件包时，可以点“从文件导入…”。
-2. 完成前让 iDroidmony 保持在前台，切到后台会中断下载。
+1. 打开 iOSmony，点“下载”。固件直接来自 HUAWEI 的服务器；已有完整固件包时，可以点“从文件导入…”。
+2. 完成前让 iOSmony 保持在前台，切到后台会中断下载。
 
 ### 第 4 步：启动
 
-1. 连接 LocalDevVPN。完全关闭 iDroidmony，再从 LiveContainer 打开。**请单独打开，不要用多任务窗口**，否则会卡死。
+1. 连接 LocalDevVPN。完全关闭 iOSmony，再从 LiveContainer 打开。**请单独打开，不要用多任务窗口**，否则会卡死。
 2. 点“启动”。LiveContainer-Ultimate 内置的 StikDebug 会先启用 JIT，随后 HarmonyOS 自动启动。准备内存时，应用会停住一分钟左右，这是正常的。
 3. 接上充电器，保持应用在前台。**首次启动耗时很长**，因为 HarmonyOS 要先启动系统服务，再安装自带的应用，之后会快一些。等待页会显示已用时间和进度；出现桌面之前请不要关闭应用。
 
@@ -87,7 +87,7 @@ iDroidmony 可以在 iPhone 上启动 HUAWEI 原版的 HarmonyOS 7（Pura 70 Pro
 | 打开菜单（键盘、返回、音量、电源、日志、关机） | 三指从屏幕顶部下滑 |
 | 唤醒已熄灭的屏幕 | 轻点屏幕 |
 | 关闭 HarmonyOS | 菜单 › 关机 |
-| 再次启动 | 关闭 iDroidmony，重新打开并启用 JIT |
+| 再次启动 | 关闭 iOSmony，重新打开并启用 JIT |
 
 ### 应用、文件和其他功能
 
@@ -124,7 +124,7 @@ HarmonyOS 第一次使用相机和麦克风时，iOS 会询问是否允许。Har
 
 | 现象 | 解决办法 |
 |---|---|
-| 提示调试器没有回应 | 如果打开了“以 JIT 启动”，请关掉它，或重新选择 `jit.js`；然后完全关闭 iDroidmony 后再打开 |
+| 提示调试器没有回应 | 如果打开了“以 JIT 启动”，请关掉它，或重新选择 `jit.js`；然后完全关闭 iOSmony 后再打开 |
 | ``missing field `public_key` `` | 配对文件是旧格式，请在 LiveContainer-Ultimate 里重新配对手机 |
 | 无法连接 `10.7.0.1` | 打开 LocalDevVPN，并关闭其他 VPN |
 | 提示缺少 `LiveProcess.appex` | 重新安装 LiveContainer-Ultimate，并选择保留扩展 |
@@ -135,7 +135,7 @@ HarmonyOS 第一次使用相机和麦克风时，iOS 会询问是否允许。Har
 | 手机很烫 | 打开“设置 › 降低发热”，宽度选 720，预装应用少选一些 |
 | 打开应用时卡顿 | 已知问题，正在改进 |
 
-更新时直接覆盖安装。**不要先删除 iDroidmony**，否则固件和 HarmonyOS 里的数据会一起删除。
+更新时直接覆盖安装。**不要先删除 iOSmony**，否则固件和 HarmonyOS 里的数据会一起删除。
 
 不使用 LiveContainer 时，也可以用 SideStore、AltStore 或 Sideloadly 签名安装，并用 [StikDebug](https://github.com/StikDebug/StikDebug#how-to-enable-jit) 启用 JIT。原理和更多细节见[技术说明](docs/ios.zh.md)。
 
@@ -144,8 +144,8 @@ HarmonyOS 第一次使用相机和麦克风时，iOS 会询问是否允许。Har
 在装有 Xcode 26 的 Mac 上运行，Intel 和 Apple 芯片都可以：
 
 ```
-git clone https://github.com/ZONGRUICHD-Rd/iDroidmony.git
-cd iDroidmony
+git clone https://github.com/ZONGRUICHD-Rd/iOSmony.git
+cd iOSmony
 sh ios/mac.sh
 ```
 

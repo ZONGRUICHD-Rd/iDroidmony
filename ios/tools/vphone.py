@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vphone.py IPA OUT [key=value ...]: iDroidmony in the running virtual iPhone (vphone.sh start). Puts the IPA in, with empty disks instead of HUAWEI's as start.sh does, starts the machine and brings pictures and logs to OUT.
+"""vphone.py IPA OUT [key=value ...]: iOSmony in the running virtual iPhone (vphone.sh start). Puts the IPA in, with empty disks instead of HUAWEI's as start.sh does, starts the machine and brings pictures and logs to OUT.
 JIT is made ready as on a phone: a debugger holds the app and answers it just as ios/App/jit.js does in StikDebug. key=value: the app's switches, such as graphics=0."""
 import base64, json, os, plistlib, re, shutil, socket, struct, subprocess, sys, threading, time
 ID = 'moe.n4tsu.droidmony.ios'; BOX = os.path.expanduser('~/.vphone/machines/droidmony/vphone.sock')

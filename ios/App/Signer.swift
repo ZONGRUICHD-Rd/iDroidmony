@@ -1,4 +1,4 @@
-// Signs apps on the phone, so that HarmonyOS takes packages nobody has signed: Signer.kt of Droidmony for Android, in Swift. HarmonyOS' check stays as it is: iDroidmony has a key of its own, made on the phone and different on each one, and the list of
+// Signs apps on the phone, so that HarmonyOS takes packages nobody has signed: Signer.kt of Droidmony for Android, in Swift. HarmonyOS' check stays as it is: iOSmony has a key of its own, made on the phone and different on each one, and the list of
 // trusted publishers gets it as one more (trust() in ios/guest/prepare.cc). The form is that of OpenHarmony's hap-sign-tool (developtools_hapsigner, Apache 2.0). Without UIKit, so that a Mac can try it: ios/test/hap.swift
 import CryptoKit
 import Foundation
@@ -91,7 +91,7 @@ enum Signer {
         var a = base, b = from, native = Pack(); native.i(0x0ed2e720, from + infos.reduce(0) { $0 + $1.count }, libraries.count); for (l, x) in zip(libraries, infos) { native.i(a, l.0.count, b, x.count); a += l.0.count; b += x.count }; for l in libraries { native.put(l.0) }; native.to(from); for x in infos { native.put(x) }
         let start = head + gap + tree.count, all = start + 64 + whole.d.count + native.d.count; var o = Pack(); o.i(0x5389fccd, 0xe046c8c6, 1, all, 3, libraries.isEmpty ? 1 : 3); o.to(32); var p = start; for (i, n) in [64, whole.d.count, native.d.count].enumerated() { o.i(i + 1, p, n); p += n }; o.to(head + gap); o.put(tree); o.i(0x1e3831ab); o.b(1, 1, 12); o.to(start + 64); o.put(whole.d); o.put(native.d); return o.d }
 
-    /// Writes the package anew as `to`: code first and on pages, an earlier signature left out, iDroidmony's put on. `permissions` are those of all packages of the app together.
+    /// Writes the package anew as `to`: code first and on pages, an earlier signature left out, iOSmony's put on. `permissions` are those of all packages of the app together.
     @discardableResult static func hap(_ from: URL, _ to: URL, _ k: Keys, permissions: [String] = [], progress: (Double) -> Void = { _ in }) throws -> About {
         let z = try Zip(from), own = try about(z), a = About(bundle: own.bundle, permissions: own.permissions + permissions.filter { !own.permissions.contains($0) }); try? FileManager.default.removeItem(at: to); FileManager.default.createFile(atPath: to.path, contents: nil); let o = try FileHandle(forUpdating: to); defer { try? o.close() }
         var order = z.items.filter(\.code) + z.items.filter { !$0.code && $0.method == 0 } + z.items.filter { $0.method != 0 }; let total = Double(max(1, order.reduce(0) { $0 + $1.packed })); var at = 0, first = true, run = 0

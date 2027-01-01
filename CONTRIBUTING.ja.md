@@ -6,11 +6,11 @@
 
 | 内容 | 送り先 |
 |---|---|
-| 不具合 | [issue「不具合」](https://github.com/ZONGRUICHD-Rd/iDroidmony/issues/new?template=1-bug.yml)。ログを付けてください |
-| 要望 | [issue「要望」](https://github.com/ZONGRUICHD-Rd/iDroidmony/issues/new?template=2-request.yml) |
-| スマホで試した結果 | [issue「動作報告」](https://github.com/ZONGRUICHD-Rd/iDroidmony/issues/new?template=3-phone.yml) |
+| 不具合 | [issue「不具合」](https://github.com/ZONGRUICHD-Rd/iOSmony/issues/new?template=1-bug.yml)。ログを付けてください |
+| 要望 | [issue「要望」](https://github.com/ZONGRUICHD-Rd/iOSmony/issues/new?template=2-request.yml) |
+| スマホで試した結果 | [issue「動作報告」](https://github.com/ZONGRUICHD-Rd/iOSmony/issues/new?template=3-phone.yml) |
 | 翻訳 | [翻訳のしかた](docs/translating.ja.md) |
-| 質問 | [issue](https://github.com/ZONGRUICHD-Rd/iDroidmony/issues) |
+| 質問 | [issue](https://github.com/ZONGRUICHD-Rd/iOSmony/issues) |
 | 脆弱性 | [非公開で報告](SECURITY.md#セキュリティ) |
 
 ## issueの進み方

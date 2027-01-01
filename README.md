@@ -1,11 +1,11 @@
 <p align="center"><img src="ios/App/icon.png" alt="" width="120"></p>
-<h1 align="center">iDroidmony</h1>
+<h1 align="center">iOSmony</h1>
 <p align="center">HarmonyOS 7 on an iPhone, in an app. By <a href="https://github.com/ZONGRUICHD-Rd">ZONGRUICHD-Rd</a>.</p>
 <p align="center"><a href="../../releases">Download</a> · <a href="#how-to-use-it">How to use it</a> · <a href="#building">Build</a> · <a href="#built-on">Built on</a> · <a href="README.zh.md">简体中文</a></p>
 
 ---
 
-iDroidmony starts HUAWEI's own HarmonyOS 7, the one of the Pura 70 Pro+, on an iPhone. iOS has no Linux kernel and lets no app start other programs, so the app brings a small Linux in a virtual machine along and runs HarmonyOS in it.
+iOSmony starts HUAWEI's own HarmonyOS 7, the one of the Pura 70 Pro+, on an iPhone. iOS has no Linux kernel and lets no app start other programs, so the app brings a small Linux in a virtual machine along and runs HarmonyOS in it.
 
 > **An early version.** It has reached HarmonyOS' desktop on one phone: an iPhone 18 Pro with iOS 27.3, in LiveContainer-Ultimate, with JIT. Opening apps still stutters. No other model has been tried. What is marked "new" below has been checked piece by piece in an emulator and a simulator, not yet with HarmonyOS on a phone.
 
@@ -49,7 +49,7 @@ Compared with the original Droidmony for Android.
 
 ### What you need
 
-- An iPhone with 9.5 GB of free storage. iDroidmony needs iOS 16 or later, LiveContainer-Ultimate iOS 17.4 or later
+- An iPhone with 9.5 GB of free storage. iOSmony needs iOS 16 or later, LiveContainer-Ultimate iOS 17.4 or later
 - Developer Mode, switched on in Settings › Privacy & Security
 - A charger and good Wi-Fi (the firmware has 7 GB)
 
@@ -61,20 +61,20 @@ Compared with the original Droidmony for Android.
 4. Pair the phone and set up LocalDevVPN as its [JIT guide](https://github.com/123huaiyy/LiveContainer-Ultimate/blob/main/docs/JIT%E9%85%8D%E7%BD%AE%E6%95%99%E7%A8%8B.md) (Chinese) says. With iOS 27 no computer is needed for pairing.
 5. In its settings, open the performance and JIT centre (性能与 JIT 中心) and run the test of the built-in JIT.
 
-### Step 2: install iDroidmony
+### Step 2: install iOSmony
 
-1. Download `iDroidmony-…-unsigned.ipa` from the [releases](../../releases/latest). Those marked Pre-release are tests and may not start.
-2. Import the IPA in LiveContainer. The app is called **iDroidmony** there.
-3. That is all: no script and no "Launch with JIT" are needed. iDroidmony hands its own script over when you tap the button for JIT. (If you do use "Launch with JIT", choose [`jit.js`](https://raw.githubusercontent.com/ZONGRUICHD-Rd/iDroidmony/main/ios/App/jit.js) as its script.)
+1. Download the file ending in `-unsigned.ipa` from the [releases](../../releases/latest). Those marked Pre-release are tests and may not start.
+2. Import the IPA in LiveContainer. The app is called **iOSmony** there (0.2.3 test 2 and older: iDroidmony, its former name).
+3. That is all: no script and no "Launch with JIT" are needed. iOSmony hands its own script over when you tap the button for JIT. (If you do use "Launch with JIT", choose [`jit.js`](https://raw.githubusercontent.com/ZONGRUICHD-Rd/iOSmony/main/ios/App/jit.js) as its script.)
 
 ### Step 3: download HarmonyOS
 
-1. Open iDroidmony and tap Download. The firmware comes from HUAWEI's server; if you have a full package already, use "From a file…".
-2. Keep iDroidmony open until it is done: iOS stops the download in the background.
+1. Open iOSmony and tap Download. The firmware comes from HUAWEI's server; if you have a full package already, use "From a file…".
+2. Keep iOSmony open until it is done: iOS stops the download in the background.
 
 ### Step 4: start
 
-1. Connect LocalDevVPN. Close iDroidmony completely and open it from LiveContainer again, **as the only app and not in a window**: in a window it freezes.
+1. Connect LocalDevVPN. Close iOSmony completely and open it from LiveContainer again, **as the only app and not in a window**: in a window it freezes.
 2. Tap Start. The StikDebug inside LiveContainer-Ultimate switches JIT on, then HarmonyOS starts by itself. The app stands still for about a minute while the memory is prepared; that is normal.
 3. Leave the phone on its charger and the app open. **The first start takes very long**, since HarmonyOS starts its services and then installs its own apps; later ones are quicker. The waiting page shows the time and how far it is. Do not close the app before the desktop is there.
 
@@ -87,7 +87,7 @@ This is repeated each time the app is opened. Up to 0.2.2-test1 JIT has a button
 | open the menu (keyboard, back, volume, power, logs, switching off) | swipe down from the top with three fingers |
 | wake the screen | tap it |
 | switch HarmonyOS off | menu › Switch off |
-| start it again | close iDroidmony, open it and switch JIT on again |
+| start it again | close iOSmony, open it and switch JIT on again |
 
 ### Apps, files and more
 
@@ -124,7 +124,7 @@ Change them before HarmonyOS is started.
 
 | What you see | What to do |
 |---|---|
-| The debugger has not answered | if "Launch with JIT" is on, switch it off or choose `jit.js` anew; close iDroidmony completely and open it again |
+| The debugger has not answered | if "Launch with JIT" is on, switch it off or choose `jit.js` anew; close iOSmony completely and open it again |
 | ``missing field `public_key` `` | the pairing file is of the old kind: pair the phone anew in LiveContainer-Ultimate |
 | `10.7.0.1` cannot be reached | switch LocalDevVPN on and other VPNs off |
 | `LiveProcess.appex` is missing | install LiveContainer-Ultimate again and keep the extensions |
@@ -135,7 +135,7 @@ Change them before HarmonyOS is started.
 | The phone gets hot | switch on Settings › Keep the phone cool, choose a width of 720, and choose fewer preinstalled apps |
 | Opening apps stutters | known, and being worked on |
 
-Install new versions over the old one. **Do not delete iDroidmony first**: the firmware and HarmonyOS' data would go with it.
+Install new versions over the old one. **Do not delete iOSmony first**: the firmware and HarmonyOS' data would go with it.
 
 Without LiveContainer, the IPA can be signed and installed with SideStore, AltStore or Sideloadly, and [StikDebug](https://github.com/StikDebug/StikDebug#how-to-enable-jit) switches JIT on. How it all works: [technical notes](docs/ios.md).
 
@@ -144,8 +144,8 @@ Without LiveContainer, the IPA can be signed and installed with SideStore, AltSt
 On a Mac with Xcode 26, Intel or Apple's chip:
 
 ```
-git clone https://github.com/ZONGRUICHD-Rd/iDroidmony.git
-cd iDroidmony
+git clone https://github.com/ZONGRUICHD-Rd/iOSmony.git
+cd iOSmony
 sh ios/mac.sh
 ```
 

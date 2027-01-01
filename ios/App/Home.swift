@@ -24,7 +24,7 @@ struct Home: View {
                 } header: { Text(t("System", "系统")) }
                 Section(t("Help", "帮助")) { NavigationLink(value: Page.logs) { Entry("doc.text.fill", .gray, t("Logs", "日志")) }; NavigationLink(value: Page.about) { Entry("info.circle.fill", .gray, t("About", "关于")) } }
             }
-            .listStyle(.insetGrouped).navigationTitle("iDroidmony").navigationBarTitleDisplayMode(.inline)
+            .listStyle(.insetGrouped).navigationTitle("iOSmony").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .primaryAction) { NavigationLink(value: Page.settings) { Label(t("Settings", "设置"), systemImage: "gearshape") } } }
             .lower { lower }
             .navigationDestination(for: Page.self) { p in Group { switch p { case .install: InstallPage(); case .settings: SettingsPage(); case .memory: MemoryPage(); case .logs: LogsPage(); case .about: AboutPage(); case .boxes: BoxesPage(); case .roots: RootsPage() } }.environment(\.pushed, true) }
@@ -37,16 +37,16 @@ struct Home: View {
     }
 
     @ViewBuilder private var notices: some View {
-        if Inside.windowed { Section { Label(t("This is a multitasking window of LiveContainer. HarmonyOS hangs here: close it and open iDroidmony by itself.", "现在是LiveContainer的多任务窗口，HarmonyOS在这里会卡死。请关闭后单独打开iDroidmony。"), systemImage: "macwindow.badge.plus").font(.subheadline).foregroundColor(.orange) } }
+        if Inside.windowed { Section { Label(t("This is a multitasking window of LiveContainer. HarmonyOS hangs here: close it and open iOSmony by itself.", "现在是LiveContainer的多任务窗口，HarmonyOS在这里会卡死。请关闭后单独打开iOSmony。"), systemImage: "macwindow.badge.plus").font(.subheadline).foregroundColor(.orange) } }
         if crashed { Section { VStack(alignment: .leading, spacing: 6) { Label(t("The last run ended unexpectedly", "上次运行意外结束"), systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundColor(.orange); Text(LastRun.it.words).font(.subheadline).foregroundColor(.secondary); Text(LastRun.it.numbers).font(.caption.monospacedDigit()).foregroundColor(.secondary) }.padding(.vertical, 4); NavigationLink(t("Show the logs", "查看日志"), value: Page.logs) } }
-        if !newer.isEmpty { Section { Link(destination: News.page) { Entry("arrow.down.circle.fill", .blue, t("iDroidmony \(newer) is out", "iDroidmony \(newer)已发布"), t("Look", "查看")) } } }
+        if !newer.isEmpty { Section { Link(destination: News.page) { Entry("arrow.down.circle.fill", .blue, t("iOSmony \(newer) is out", "iOSmony \(newer)已发布"), t("Look", "查看")) } } }
         if let e = s.trouble { Section { Label(e, systemImage: "xmark.octagon.fill").foregroundColor(.red).font(.subheadline) } }
     }
 
     /// Nothing is here yet: what it is, and what it takes.
     private var welcome: some View { Section {
-        Head(name: t("Welcome to iDroidmony", "欢迎使用iDroidmony"), words: t("HarmonyOS 7, in an app on your iPhone.", "在iPhone上的一个应用里运行HarmonyOS 7。")) {}
-        point("arrow.down.circle", t("Straight from HUAWEI", "直接从华为下载"), t("iDroidmony contains nothing of HUAWEI's. The firmware of the \(Firmware.offer.name) (\(Firmware.offer.version)) comes from HUAWEI's own server.", "iDroidmony不含HUAWEI的任何文件，\(Firmware.offer.name)的固件（\(Firmware.offer.version)）由华为服务器提供。"))
+        Head(name: t("Welcome to iOSmony", "欢迎使用iOSmony"), words: t("HarmonyOS 7, in an app on your iPhone.", "在iPhone上的一个应用里运行HarmonyOS 7。")) {}
+        point("arrow.down.circle", t("Straight from HUAWEI", "直接从华为下载"), t("iOSmony contains nothing of HUAWEI's. The firmware of the \(Firmware.offer.name) (\(Firmware.offer.version)) comes from HUAWEI's own server.", "iOSmony不含HUAWEI的任何文件，\(Firmware.offer.name)的固件（\(Firmware.offer.version)）由华为服务器提供。"))
         point("internaldrive", t("\(size(Firmware.room)) of room", "需要\(size(Firmware.room))空间"), t("\(size(Firmware.offer.size)) are downloaded, best over Wi-Fi.", "下载量为\(size(Firmware.offer.size))，建议使用Wi-Fi。"))
         point("iphone", t("Keep the app open", "下载时保持打开"), t("iOS stops the download in the background.", "切到后台时，iOS会中断下载。"))
         if Inside.kind == .ultimate { point("network", t("Needs LocalDevVPN", "需要LocalDevVPN"), t("Connect it before HarmonyOS starts. LiveContainer does the rest.", "启动HarmonyOS前先连接它，其余的由LiveContainer完成。")) }
@@ -55,7 +55,7 @@ struct Home: View {
     private func point(_ sign: String, _ a: String, _ b: String) -> some View { HStack(alignment: .top, spacing: 16) { Image(systemName: sign).font(.title2).foregroundColor(blue).frame(width: 34).accessibilityHidden(true); VStack(alignment: .leading, spacing: 2) { Text(a).font(.subheadline.bold()); Text(b).font(.subheadline).foregroundColor(.secondary) } } }
 
     private var fetching: some View { Section {
-        Head(name: t("Fetching HarmonyOS", "正在获取HarmonyOS"), words: t("Keep iDroidmony open: iOS stops the download in the background.", "请保持iDroidmony在前台：切到后台时iOS会中断下载。")) { VStack(spacing: 8) { ProgressView(value: s.done); HStack { Text("\(Int(s.done * 100)) %"); Spacer(); Text(s.speed) }.font(.footnote.monospacedDigit()).foregroundColor(.secondary) }.padding(.top, 8) }
+        Head(name: t("Fetching HarmonyOS", "正在获取HarmonyOS"), words: t("Keep iOSmony open: iOS stops the download in the background.", "请保持iOSmony在前台：切到后台时iOS会中断下载。")) { VStack(spacing: 8) { ProgressView(value: s.done); HStack { Text("\(Int(s.done * 100)) %"); Spacer(); Text(s.speed) }.font(.footnote.monospacedDigit()).foregroundColor(.secondary) }.padding(.top, 8) }
     } }
 
     /// HarmonyOS is here.
@@ -66,8 +66,8 @@ struct Home: View {
     } footer: {
         if !jit { switch Inside.kind {
             case .ultimate: Text(soon ? t("Getting ready. HarmonyOS starts by itself after that.", "正在准备，完成后HarmonyOS会自动启动。") : t("Connect LocalDevVPN, then tap the button: HarmonyOS starts by itself.", "先连接LocalDevVPN，再点下面的按钮，HarmonyOS会自动启动。"))
-            case .container: Text(t("Without JIT HarmonyOS is far too slow to use. In this LiveContainer it has to be switched on before iDroidmony is opened.", "没有JIT时，HarmonyOS慢到无法使用。在这个版本的LiveContainer里，要先启用JIT，再打开iDroidmony。"))
-            case .alone: Text(t("Without JIT HarmonyOS is far too slow to use. StikDebug switches it on and opens iDroidmony again; then tap Start.", "没有JIT时，HarmonyOS慢到无法使用。StikDebug可以启用JIT，随后会重新打开iDroidmony，这时再点“启动”。")) } }
+            case .container: Text(t("Without JIT HarmonyOS is far too slow to use. In this LiveContainer it has to be switched on before iOSmony is opened.", "没有JIT时，HarmonyOS慢到无法使用。在这个版本的LiveContainer里，要先启用JIT，再打开iOSmony。"))
+            case .alone: Text(t("Without JIT HarmonyOS is far too slow to use. StikDebug switches it on and opens iOSmony again; then tap Start.", "没有JIT时，HarmonyOS慢到无法使用。StikDebug可以启用JIT，随后会重新打开iOSmony，这时再点“启动”。")) } }
         else if !Files.has(Files.data(box)) { Text(t("Before the first start you can choose below which apps HarmonyOS installs.", "首次启动前，可以先在下面选好要预装哪些应用。")) }
         else { Text(t("The app may stand still for a minute after the tap, while the memory is prepared.", "点“启动”后，应用可能会停住一分钟左右，这是在准备内存。")) }
     } }

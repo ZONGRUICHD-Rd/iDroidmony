@@ -59,6 +59,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"; rm -rf build/out; gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n ipa -D build/out
-          F=build/out/iDroidmony-${TAG#v}-unsigned.ipa; mv build/out/Droidmony-iOS-*.ipa "$F"; shasum -a 256 "$F"; N=${TAG#v}; case $N in *-test*) N="${N%%-*} test ${N##*-test}";; esac
+          F=build/out/iOSmony-${TAG#v}-unsigned.ipa; mv build/out/Droidmony-iOS-*.ipa "$F"; shasum -a 256 "$F"; N=${TAG#v}; case $N in *-test*) N="${N%%-*} test ${N##*-test}";; esac
           if [ "$FORMAL" = true ]; then set -- --latest; else set -- --prerelease --latest=false; fi
-          gh release create "$TAG" "$F" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "iDroidmony $N" --notes-file "ios/notes/$TAG.md" "$@"; rm -rf build/out
+          gh release create "$TAG" "$F" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "iOSmony $N" --notes-file "ios/notes/$TAG.md" "$@"; rm -rf build/out

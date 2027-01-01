@@ -32,7 +32,7 @@ enum Apps {
     static func offered(_ s: String) { var o: [String: Bool] = [:]; for w in s.split(separator: " ") { let p = w.split(separator: ":"); if p.count == 2, p[0].count < 100 { o[String(p[0])] = p[1] == "1" } }; if !o.isEmpty, o != offer { offer = o } }
     /// The shelves with what this firmware has; what nobody has given a name yet stands on the last one.
     static var shelves: [Shelf] { let o = offer; if o.isEmpty { return catalog }; let have = Set(catalog.flatMap { $0.apps.map(\.id) }), rest = o.keys.filter { !have.contains($0) }.sorted { $0.lowercased() < $1.lowercased() }
-        return (catalog.map { s in Shelf(id: s.id, note: s.note, apps: s.apps.filter { o[$0.id] != nil }) } + [Shelf(id: t("Others in this firmware", "固件中的其他应用"), note: t("iDroidmony has no names for these; the firmware's own are shown.", "iDroidmony没有收录这些应用的中文名，显示的是固件里的名字。"), apps: rest.map { App1(id: $0, name: $0, usual: o[$0] ?? false) })]).filter { !$0.apps.isEmpty } }
+        return (catalog.map { s in Shelf(id: s.id, note: s.note, apps: s.apps.filter { o[$0.id] != nil }) } + [Shelf(id: t("Others in this firmware", "固件中的其他应用"), note: t("iOSmony has no names for these; the firmware's own are shown.", "iOSmony没有收录这些应用的中文名，显示的是固件里的名字。"), apps: rest.map { App1(id: $0, name: $0, usual: o[$0] ?? false) })]).filter { !$0.apps.isEmpty } }
     static var known: [App1] { shelves.flatMap(\.apps) }
 
     private static func a(_ id: String, _ en: String, _ zh: String, usual: Bool = false) -> App1 { App1(id: id, name: t(en, zh), usual: usual) }

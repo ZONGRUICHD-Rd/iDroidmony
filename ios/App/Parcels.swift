@@ -1,4 +1,4 @@
-// Apps on their way into HarmonyOS. They are chosen at any time, also before HarmonyOS runs, opened from the Files app, or simply put into iDroidmony's folder "HAP" there; they wait in that folder and are installed as soon as HarmonyOS' desktop is up.
+// Apps on their way into HarmonyOS. They are chosen at any time, also before HarmonyOS runs, opened from the Files app, or simply put into iOSmony's folder "HAP" there; they wait in that folder and are installed as soon as HarmonyOS' desktop is up.
 import SwiftUI
 
 final class Parcels: ObservableObject {

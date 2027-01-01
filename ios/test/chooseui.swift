@@ -4,7 +4,7 @@ final class ChooseUI: XCTestCase {
     func go(_ env: [String: String]) -> XCUIApplication { let a = XCUIApplication(); a.launchArguments = ["-AppleLanguages", "(en)"]; a.launchEnvironment = env; a.launch(); return a }
     func state(_ a: XCUIApplication) -> String { a.staticTexts["state"].label }
     func pick(_ env: [String: String]) -> String { let a = go(env); XCTAssert(a.buttons["Choose HAP or APP files…"].waitForExistence(timeout: 20)); a.buttons["Choose HAP or APP files…"].tap()
-        let f = a.cells.containing(NSPredicate(format: "label BEGINSWITH 'probe'")).firstMatch; if !f.waitForExistence(timeout: 12) { for n in ["Browse", "On My iPhone", "iDroidmony", "Show"] { let b = a.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", n, n + ",")).firstMatch; if b.waitForExistence(timeout: 3), b.isHittable { b.tap() } } }
+        let f = a.cells.containing(NSPredicate(format: "label BEGINSWITH 'probe'")).firstMatch; if !f.waitForExistence(timeout: 12) { for n in ["Browse", "On My iPhone", "iOSmony", "Show"] { let b = a.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", n, n + ",")).firstMatch; if b.waitForExistence(timeout: 3), b.isHittable { b.tap() } } }
         guard f.waitForExistence(timeout: 5) else { print("SEEN", a.debugDescription.prefix(6000)); return "no file seen" }
         f.tap(); let o = a.buttons["Open"].firstMatch; if o.waitForExistence(timeout: 3), o.isEnabled { o.tap() }
         for _ in 0..<8 { if state(a).contains("probe.hap") { break }; sleep(1) }; return state(a) + (o.exists ? " | the picker is still there" : "") }

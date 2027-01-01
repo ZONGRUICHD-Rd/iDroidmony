@@ -1,5 +1,5 @@
 name: Something does not work / 不具合 / 问题
-description: A fault in Droidmony, or in HarmonyOS running in it. / DroidmonyやHarmonyOSが正しく動かない / Droidmony或HarmonyOS工作不正常
+description: A fault in iOSmony, or in HarmonyOS running in it. / iOSmonyやHarmonyOSが正しく動かない / iOSmony或HarmonyOS工作不正常
 labels: [bug, needs triage]
 body:
   - type: markdown
@@ -11,9 +11,9 @@ body:
     attributes:
       label: Before you send it / 送る前に / 提交之前
       options:
-        - label: I looked for the same fault in the [list of what is not supported yet](https://github.com/ZONGRUICHD-Rd/iDroidmony#not-supported-yet) and in the [issues](https://github.com/ZONGRUICHD-Rd/iDroidmony/issues?q=is%3Aissue). / [未対応の機能](https://github.com/ZONGRUICHD-Rd/iDroidmony#not-supported-yet)と[ほかのissue](https://github.com/ZONGRUICHD-Rd/iDroidmony/issues?q=is%3Aissue)に、同じ不具合がないことを確認しました。 / 我已确认[尚未支持的功能](https://github.com/ZONGRUICHD-Rd/iDroidmony/blob/main/README.zh.md#尚未支持)和其他issue中没有相同的问题。
+        - label: I looked for the same fault in the [list of what is not supported yet](https://github.com/ZONGRUICHD-Rd/iOSmony#not-supported-yet) and in the [issues](https://github.com/ZONGRUICHD-Rd/iOSmony/issues?q=is%3Aissue). / [未対応の機能](https://github.com/ZONGRUICHD-Rd/iOSmony#not-supported-yet)と[ほかのissue](https://github.com/ZONGRUICHD-Rd/iOSmony/issues?q=is%3Aissue)に、同じ不具合がないことを確認しました。 / 我已确认[尚未支持的功能](https://github.com/ZONGRUICHD-Rd/iOSmony/blob/main/README.zh.md#尚未支持)和其他issue中没有相同的问题。
           required: true
-        - label: It happens with the newest Droidmony. / 最新のDroidmonyで起きることを確認しました。 / 我已确认在最新版Droidmony中会出现。
+        - label: It happens with the newest iOSmony. / 最新のiOSmonyで起きることを確認しました。 / 我已确认在最新版iOSmony中会出现。
           required: true
   - type: dropdown
     id: where
@@ -27,7 +27,7 @@ body:
         - Network, SIM, battery, time / 通信・SIM・電池・時刻 / 网络、SIM卡、电池、时间
         - Touch, keyboard, menu / タッチ・キーボード・メニュー / 触摸、键盘、菜单
         - Apps, HAP packages, HUAWEI ID / アプリ・HAP・HUAWEI ID / 应用、HAP、HUAWEI ID
-        - Droidmony's own pages / Droidmonyの画面 / Droidmony的界面
+        - iOSmony's own pages / iOSmonyの画面 / iOSmony的界面
         - Something else / その他 / 其他
     validations: { required: true }
   - type: textarea
@@ -63,7 +63,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Droidmony's version / Droidmonyのバージョン / Droidmony版本
+      label: iOSmony's version / iOSmonyのバージョン / iOSmony版本
       placeholder: 0.1.0
     validations: { required: true }
   - type: input
@@ -77,6 +77,6 @@ body:
     attributes:
       label: Logs, pictures / ログと画像 / 日志和图片
       description: |
-        In Droidmony: the container › Logs › ⋮ › Save all logs. Drop the zip here. It may contain the name of your network, the container's serial number or names of your files: look through it first.
-        Droidmonyで、コンテナ › ログ › ⋮ ›「すべてのログを保存」を選び、できたzipをここに貼り付けてください。ネットワーク名、コンテナのシリアル番号、ファイル名などが含まれる場合があります。送る前に中を確認してください。
-        在Droidmony中选择：容器 › 日志 › ⋮ ›“保存所有日志”，然后把生成的zip拖到这里。其中可能包含网络名称、容器的序列号或文件名，提交前请先检查内容。
+        In iOSmony: the container › Logs › ⋮ › Save all logs. Drop the zip here. It may contain the name of your network, the container's serial number or names of your files: look through it first.
+        iOSmonyで、コンテナ › ログ › ⋮ ›「すべてのログを保存」を選び、できたzipをここに貼り付けてください。ネットワーク名、コンテナのシリアル番号、ファイル名などが含まれる場合があります。送る前に中を確認してください。
+        在iOSmony中选择：容器 › 日志 › ⋮ ›“保存所有日志”，然后把生成的zip拖到这里。其中可能包含网络名称、容器的序列号或文件名，提交前请先检查内容。
