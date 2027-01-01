@@ -39,7 +39,7 @@ jobs:
       - name: Does the machine start? (in the simulator)
         run: |
           xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | sort > "$RUNNER_TEMP/on" || true
-          sh ios/tools/start.sh build/*.ipa build/shots
+          GRAPHICS=0 sh ios/tools/start.sh build/*.ipa build/shots # not with the graphics chip: the simulator's Metal ends the app at a question MoltenVK asks (iOS 27.0)
       - name: The simulator as it was
         if: always()
         run: |
