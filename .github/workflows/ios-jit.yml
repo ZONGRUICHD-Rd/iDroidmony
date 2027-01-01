@@ -1,0 +1,22 @@
+# ios/App/jit.js, the script that prepares the engine's memory through StikDebug, against Apple's debugserver on the repository's own Mac. Started by hand: it needs the Mac's developer mode, which its owner has to switch on once: sudo DevToolsSecurity -enable
+name: iOS JIT script
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  script:
+    name: With debugserver
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          clean: false
+      - name: What it needs
+        run: |
+          for x in /Applications/Xcode.app /Applications/Xcode-beta.app; do [ ! -d "$x" ] || { echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"; break; }; done
+          N=$(ls -d "$GITHUB_WORKSPACE"/../../../externals/node*/bin 2> /dev/null | grep -v alpine | tail -1); [ -z "$N" ] || (cd "$N" && pwd) >> "$GITHUB_PATH" # the runner brings its own Node
+          DevToolsSecurity -status 2>&1 | grep -q enabled || { echo "::error::The Mac's developer mode is off. Its owner can switch it on once in the Terminal: sudo DevToolsSecurity -enable"; exit 1; }
+      - run: sh ios/test/jit.sh

@@ -1,0 +1,53 @@
+# The app for iPhone and iPad, unsigned, made by ios/mac.sh on the repository's own Mac (a self-hosted runner), then started in the simulator with Droidmony's engine on Apple's chip.
+# What needs Linux to be made (the kernel, HarmonyOS' drivers) comes ready made, as ios/mac.sh says; .github/workflows-off/ios.yml shows how it is made.
+# No workflow here runs at a pull request: the repository is public, and the Mac is somebody's.
+name: iOS
+on:
+  push:
+    branches: [main]
+    paths: ["ios/**", "!ios/notes/**", "runtime/**", "drivers/**", "protocol/**", "overlay/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  app:
+    name: The app
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          clean: false # build/ stays: the parts that are downloaded, and the engine's sources
+      - name: Which Xcode
+        run: |
+          for x in /Applications/Xcode.app /Applications/Xcode-beta.app; do [ ! -d "$x" ] || { echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"; "$x/Contents/Developer/usr/bin/xcodebuild" -version; exit 0; }; done; echo "::error::this Mac has no Xcode"; exit 1
+      - name: The IPA
+        run: |
+          rm -rf build/*.ipa build/shots build/ios/start; df -h . | awk 'NR == 2 { print "free:", $4 }'; sh ios/mac.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ipa
+          path: build/*.ipa
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+      - name: Does the machine start? (in the simulator)
+        run: |
+          xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | sort > "$RUNNER_TEMP/on" || true
+          sh ios/tools/start.sh build/*.ipa build/shots
+      - name: The simulator as it was
+        if: always()
+        run: |
+          for d in $(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}'); do xcrun simctl uninstall "$d" moe.n4tsu.droidmony.ios || true; grep -qx "$d" "$RUNNER_TEMP/on" 2> /dev/null || xcrun simctl shutdown "$d" || true; done; rm -rf build/ios/start
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shots
+          path: build/shots
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,64 @@
+# A release of the iPhone app, started by hand: gh workflow run release.yml -f tag=v0.2.2-test1. The version in the tag has to be that of ios/VERSION, and ios/notes/TAG.md has to be there. A pre-release, unless "formal" is chosen.
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag, for example v0.2.2-test1"
+        required: true
+        type: string
+      formal:
+        description: "A formal release, not a pre-release"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency: # one at a time, and none is broken off
+  group: release
+  cancel-in-progress: false
+env:
+  TAG: ${{ inputs.tag }}
+  FORMAL: ${{ inputs.formal }}
+jobs:
+  may:
+    name: May it be released?
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          clean: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"; no() { echo "::error::$1"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || no "only from main"
+          printf %s "$TAG" | grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+(-test[0-9]+)?' || no "a tag is like v0.2.2 or v0.2.2-test1"
+          V=${TAG#v}; [ "${V%%-*}" = "$(cat ios/VERSION)" ] || no "ios/VERSION says $(cat ios/VERSION)"
+          [ -f "ios/notes/$TAG.md" ] || no "ios/notes/$TAG.md is missing"
+          case "$FORMAL $TAG" in "true "*-test*) no "a test version is no formal release";; esac
+          ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > /dev/null 2>&1 || no "$TAG is there already"
+  app:
+    needs: may
+    uses: ./.github/workflows/ios.yml
+  release:
+    name: Publish
+    needs: app
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          clean: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"; rm -rf build/out; gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n ipa -D build/out
+          F=build/out/iDroidmony-${TAG#v}-unsigned.ipa; mv build/out/Droidmony-iOS-*.ipa "$F"; shasum -a 256 "$F"; N=${TAG#v}; case $N in *-test*) N="${N%%-*} test ${N##*-test}";; esac
+          if [ "$FORMAL" = true ]; then set -- --latest; else set -- --prerelease --latest=false; fi
+          gh release create "$TAG" "$F" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "iDroidmony $N" --notes-file "ios/notes/$TAG.md" "$@"; rm -rf build/out

@@ -1,0 +1,21 @@
+# What must never get into the repository (tools/check.sh), and whether Gradle's wrapper is Gradle's.
+name: Rules
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rules:
+    name: Rules of the repository
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          clean: false
+      - run: sh tools/check.sh
+      - run: sh ios/guest/made.sh check
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0

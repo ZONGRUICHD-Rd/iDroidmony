@@ -44,7 +44,7 @@ The IPA in the [releases](../../../releases) is **not signed**. iOS 16 or later 
 
 ## Building
 
-`.github/workflows-off/ios.yml` shows it all (it does not run in this repository; `ios/mac.sh` makes the IPA on a Mac): the machine's parts on Linux, the app on macOS. A version in `ios/VERSION` that has notes in `ios/notes/` and no release yet becomes one, `ios-vVERSION`.
+`ios/mac.sh` makes the IPA on a Mac; `.github/workflows/ios.yml` does so at every change, on a Mac of our own (a self-hosted runner), and `.github/workflows/release.yml` makes a release of it, started by hand. `.github/workflows-off/ios.yml` shows all the steps, also those that need Linux and do not run in this repository: the machine's parts on Linux, the app on macOS.
 
 | Step | Script |
 |---|---|
