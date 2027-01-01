@@ -1,0 +1,17 @@
+# What the Mac that runs the workflows (a self-hosted runner) has: versions only, nothing is installed or changed. Started by hand.
+name: Mac
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  look:
+    name: What is there
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 5
+    steps:
+      - shell: bash
+        run: |
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; df -h /System/Volumes/Data | awk 'NR==2 { print "free:", $4 }'
+          echo "developer folder: $(xcode-select -p 2>&1)"; for x in /Applications/Xcode*.app; do [ -d "$x" ] && { echo "$x"; DEVELOPER_DIR=$x/Contents/Developer xcodebuild -version 2>&1 | head -3; for s in iphoneos iphonesimulator macosx; do echo "$s $(DEVELOPER_DIR=$x/Contents/Developer xcrun -sdk $s --show-sdk-version 2>&1 | tail -1)"; done; DEVELOPER_DIR=$x/Contents/Developer xcrun metal --version 2>&1 | head -1; DEVELOPER_DIR=$x/Contents/Developer xcrun simctl list runtimes 2>&1 | grep -i ios; }; done
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"; for t in git gh python3 java brew cmake ninja meson node docker podman colima limactl orb container qemu-system-aarch64 qemu-aarch64 cpio patch glslangValidator; do p=$(command -v $t) && echo "$t: $p $($t --version 2>&1 | head -1)" || echo "$t: -"; done
+          sysctl -n kern.hv_support; /usr/sbin/DevToolsSecurity -status 2>&1; ls /Library/Developer/CommandLineTools > /dev/null 2>&1 && echo "command line tools: there"; uptime
