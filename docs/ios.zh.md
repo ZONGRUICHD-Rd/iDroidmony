@@ -44,4 +44,4 @@ iPhone ─ Droidmony.app (Swift) ─ 引擎 ─ Linux 6.12 ─ host (ios/guest/h
 
 ## 构建
 
-需要 Linux 的部分（`ios/guest`）可以手动启动 `.github/workflows/parts.yml` 重新构建，它在我们自己的 x64 机器上运行，需要 clang、lld、llvm、glslang-tools、erofs-utils、libelf-dev、qemu-user 和 podman。用 `ios/mac.sh` 在 Mac 上构建 IPA。每次改动后，`.github/workflows/ios.yml` 会在我们自己的 Mac（self-hosted runner）上自动构建；`.github/workflows/release.yml` 用来发布，需要手动启动。完整流程见 `.github/workflows-off/ios.yml`，其中需要 Linux 的步骤不在本仓库中运行：虚拟机部分在 Linux 上构建，应用在 macOS 上构建。各步骤和内部结构见[英文版](ios.md#building)。
+需要 Linux 的部分（`ios/guest`）可以手动启动 `.github/workflows/parts.yml` 重新构建，它在我们自己的 x64 机器上运行，需要 clang、lld、llvm、glslang-tools、erofs-utils、libelf-dev、qemu-user 和 podman。用 `ios/mac.sh` 在 Mac 上构建 IPA。每次改动后，`.github/workflows/ios.yml` 会在我们自己的 Mac（self-hosted runner）上自动构建；`.github/workflows/release.yml` 用来发布，需要手动启动。发布后 `.github/workflows/telegram.yml` 会自动发到 Telegram 频道，需要先设置 secret `TELEGRAM_BOT_TOKEN`（机器人要是频道管理员）和变量 `TELEGRAM_CHAT`（`@频道名`）。完整流程见 `.github/workflows-off/ios.yml`，其中需要 Linux 的步骤不在本仓库中运行：虚拟机部分在 Linux 上构建，应用在 macOS 上构建。各步骤和内部结构见[英文版](ios.md#building)。

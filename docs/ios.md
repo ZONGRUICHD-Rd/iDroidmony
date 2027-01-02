@@ -45,7 +45,7 @@ The IPA in the [releases](../../../releases) is **not signed**. iOS 16 or later 
 
 ## Building
 
-The parts that need Linux (`ios/guest`) can be made again with `.github/workflows/parts.yml`, started by hand, on an x64 machine of our own with clang, lld, llvm, glslang-tools, erofs-utils, libelf-dev, qemu-user and podman. `ios/mac.sh` makes the IPA on a Mac; `.github/workflows/ios.yml` does so at every change, on a Mac of our own (a self-hosted runner), and `.github/workflows/release.yml` makes a release of it, started by hand. `.github/workflows-off/ios.yml` shows all the steps, also those that need Linux and do not run in this repository: the machine's parts on Linux, the app on macOS.
+The parts that need Linux (`ios/guest`) can be made again with `.github/workflows/parts.yml`, started by hand, on an x64 machine of our own with clang, lld, llvm, glslang-tools, erofs-utils, libelf-dev, qemu-user and podman. `ios/mac.sh` makes the IPA on a Mac; `.github/workflows/ios.yml` does so at every change, on a Mac of our own (a self-hosted runner), and `.github/workflows/release.yml` makes a release of it, started by hand. After that `.github/workflows/telegram.yml` tells the Telegram channel, if the secret `TELEGRAM_BOT_TOKEN` (the bot has to be an administrator of the channel) and the variable `TELEGRAM_CHAT` (`@name`) are set. `.github/workflows-off/ios.yml` shows all the steps, also those that need Linux and do not run in this repository: the machine's parts on Linux, the app on macOS.
 
 | Step | Script |
 |---|---|

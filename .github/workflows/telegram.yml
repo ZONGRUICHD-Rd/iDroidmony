@@ -1,0 +1,47 @@
+# Tells the Telegram channel of a release (ios/tools/telegram.py). release.yml calls it after every release; by hand: gh workflow run telegram.yml -f tag=v0.3.0-test1, which only checks the bot and shows the post unless -f post=true is given.
+# Needs the secret TELEGRAM_BOT_TOKEN and the variable TELEGRAM_CHAT (docs/ios.md). Without them a release is made as before, with a warning.
+name: Telegram
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      post:
+        type: boolean
+        default: true
+    secrets:
+      TELEGRAM_BOT_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag of a release that is there, for example v0.3.0-test1"
+        required: true
+        type: string
+      post:
+        description: "Really post it, not only check"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  telegram:
+    name: Telegram channel
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          clean: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT: ${{ vars.TELEGRAM_CHAT }}
+          TAG: ${{ inputs.tag }}
+          HOW: ${{ inputs.post && 'post' || 'check' }}
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT" ]; then echo "::warning::not posted: TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT is not set"; exit 0; fi
+          python3 ios/tools/telegram.py "$TAG" "$HOW"
