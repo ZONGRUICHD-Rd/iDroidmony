@@ -19,7 +19,7 @@ iOSmony starts HUAWEI's own HarmonyOS 7, the one of the Pura 70 Pro+, on an iPho
 - **The phone's own parts (new):** cameras and flashlight, microphone, vibration, motion sensors, shared brightness, turning the screen, and films (H.264, H.265) decoded by the video chip.
 - **Installing `.hap`, `.hsp` and `.app` files (new)**, signed on the phone where nobody has signed them.
 - **Files in and out, a shell, several HarmonyOS side by side, publishers you trust, a gauge for speed and memory (new).**
-- **HarmonyOS for computers (new, for trying out):** the MateBook Pro's firmware, with its desktop and windows, on the iPhone's side, with a computer's keyboard on the screen and the screen as a touchpad. **Written, but not yet started with the real firmware.**
+- **HarmonyOS for computers (new, for trying out):** the MateBook Pro's firmware, with its desktop and windows, on the iPhone's side, with a computer's keyboard on the screen and the screen as a touchpad. It has started on a real iPhone as far as its first setup; that it gets to the desktop is **not confirmed yet**.
 
 ## What is missing
 
