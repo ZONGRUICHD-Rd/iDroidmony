@@ -21,7 +21,7 @@ fetch) # HarmonyOS into it from HUAWEI's server, about 7 GB, or with NAME=pc tha
   python3 ios/tools/vphone.py fetch build/vphone-out $([ "${NAME:-}" != pc ] || echo pc) ;;
 build) # this version, kept as "now" for app
   sh ios/tools/moved.sh
-  for x in /Applications/Xcode.app /Applications/Xcode-beta.app; do [ ! -d "$x" ] || { export DEVELOPER_DIR="$x/Contents/Developer"; break; }; done; rm -f build/*.ipa; sh ios/mac.sh > build/mac.log 2>&1 || { tail -40 build/mac.log; exit 1; }; tail -3 build/mac.log; mkdir -p "$T/ipa"; mv build/*.ipa "$T/ipa/${NAME:-now}.ipa"; ls -la "$T/ipa" ;;
+  for x in /Applications/Xcode.app /Applications/Xcode-beta.app; do [ ! -d "$x" ] || { export DEVELOPER_DIR="$x/Contents/Developer"; break; }; done; rm -f build/*.ipa; sh ios/mac.sh > build/mac.log 2>&1 || { tail -40 build/mac.log; exit 1; }; tail -3 build/mac.log; G=$(find "$PWD/build" -name guest.erofs | head -1); sh ios/test/spare.sh ${G:+"$G"}; mkdir -p "$T/ipa"; mv build/*.ipa "$T/ipa/${NAME:-now}.ipa"; ls -la "$T/ipa" ;;
 app) # NAME: a release such as v0.2.2, or one that build has kept
   I=$T/ipa/${NAME:=v0.2.2}.ipa; mkdir -p "$T/ipa"; [ -f "$I" ] || { for n in iOSmony iDroidmony; do # the name up to 0.2.3 test 2
     curl -fsSL --retry 5 -o "$I.part" "https://github.com/ZONGRUICHD-Rd/iOSmony/releases/download/$NAME/$n-${NAME#v}-unsigned.ipa" && break; done; mv "$I.part" "$I"; }

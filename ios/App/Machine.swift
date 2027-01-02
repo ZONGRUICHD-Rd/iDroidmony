@@ -87,6 +87,7 @@ final class Machine: ObservableObject {
     private func launch() throws {
         _ = Files.before; _ = LastRun.it; for l in ["qemu.log", "machine.log"] { let u = Files.logs.appendingPathComponent(l), o = Files.logs.appendingPathComponent("last-" + l); if Files.has(u) { Files.remove(o); try? FileManager.default.moveItem(at: u, to: o) } }
         Engine.write(to: Files.logs.appendingPathComponent("qemu.log")); Files.doing("start")
+        if Boxes.kind == .pc { Spare.once(Files.image("sys_prod")) }
         if !Files.has(Files.data) { print("making the data disk"); try Files.makeData() }
         let run = FileManager.default.temporaryDirectory.appendingPathComponent("vm"); Files.remove(run); try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
         if Engine.jit && !Settings.noJit { try fast(run); return }
