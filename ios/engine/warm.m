@@ -101,11 +101,11 @@ static MTLRenderPipelineDescriptor *descriptor(const Made *m, id<MTLFunction> co
 
 // ---- between the driver and Metal ----
 static id<MTLFunction> function(id self, SEL s, NSString *name) { // the caller owns what it gets
-    os_unfair_lock_lock(&mu); id (*was)(id, SEL, NSString *) = [[function_of objectForKey:(id)object_getClass(self)] pointerValue]; os_unfair_lock_unlock(&mu); id f = was(self, s, name); NSData *k = f ? objc_getAssociatedObject(self, &KEY) : nil; if (k) objc_setAssociatedObject(f, &KEY, k, OBJC_ASSOCIATION_RETAIN); return f;
+    os_unfair_lock_lock(&mu); id (*was)(id, SEL, NSString *) = NULL; for (Class k = object_getClass(self); k && !was; k = class_getSuperclass(k)) was = [[function_of objectForKey:(id)k] pointerValue]; os_unfair_lock_unlock(&mu); if (!was) return nil; id f = was(self, s, name); NSData *k = f ? objc_getAssociatedObject(self, &KEY) : nil; if (k) objc_setAssociatedObject(f, &KEY, k, OBJC_ASSOCIATION_RETAIN); return f;
 }
 static void know(id<MTLLibrary> l, NSData *key) { // its functions will say where they come from
     objc_setAssociatedObject(l, &KEY, key, OBJC_ASSOCIATION_RETAIN); Class c = object_getClass(l); SEL s = @selector(newFunctionWithName:);
-    os_unfair_lock_lock(&mu); if (![function_of objectForKey:(id)c]) { Method m = class_getInstanceMethod(c, s); [function_of setObject:[NSValue valueWithPointer:method_getImplementation(m)] forKey:(id<NSCopying>)c]; class_replaceMethod(c, s, (IMP)function, method_getTypeEncoding(m)); } os_unfair_lock_unlock(&mu);
+    os_unfair_lock_lock(&mu); if (![function_of objectForKey:(id)c]) { Method m = class_getInstanceMethod(c, s); IMP orig = m ? method_getImplementation(m) : NULL; if (orig && orig != (IMP)function) { [function_of setObject:[NSValue valueWithPointer:orig] forKey:(id<NSCopying>)c]; class_replaceMethod(c, s, (IMP)function, method_getTypeEncoding(m)); } } os_unfair_lock_unlock(&mu);
 }
 static void text(id self, SEL s, NSString *source, MTLCompileOptions *o, MTLNewLibraryCompletionHandler done) {
     @autoreleasepool { char *right = source ? mend_text(source.UTF8String) : NULL; if (right) { NSString *w = [NSString stringWithUTF8String:right]; free(right); if (w) source = w; static atomic_uint n; if (!atomic_fetch_add(&n, 1)) fprintf(stderr, "shaders: a text of MoltenVK put right (mend.h)\n"); }

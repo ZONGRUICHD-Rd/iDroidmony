@@ -27,7 +27,7 @@ final class Screen {
     /// Where the pictures go from now on.
     func attach(_ p: CAMetalLayer) { lock.lock(); panel = p; new = true; let first = !going; going = true; lock.signal(); lock.unlock(); if first { let t = Thread { self.run() }; t.name = "screen"; t.qualityOfService = .userInteractive; t.start() } }
     /// iOS ends an app that uses the graphics chip in the background. When this returns, nothing is under way.
-    func rest(_ on: Bool) { drawing.lock(); lock.lock(); rests = on; new = true; lock.signal(); lock.unlock(); if on { latest?.waitUntilScheduled(); latest = nil }; drawing.unlock() }
+    func rest(_ on: Bool) { drawing.lock(); lock.lock(); rests = on; new = true; lock.signal(); lock.unlock(); if on { latest?.waitUntilCompleted(); latest = nil }; drawing.unlock() }
 
     private func run() {
         guard let device, let queue = device.makeCommandQueue(), let c = Composer(device, .bgra8Unorm) else { print("screen: no Metal"); return }; var turn = 0, copies: [MTLTexture?] = [nil, nil, nil], count = 0, short = 0, long = 0, last = 0.0, waited = 0.0, since = CACurrentMediaTime()
@@ -64,7 +64,7 @@ final class Screen {
         let th = Thread { self.ask(w, false); while self.next(w) {} }; th.qualityOfService = .userInteractive; th.name = "screen"; th.start()
     }
     /// A picture of Droidmony's own engine where the machine has put it together itself.
-    func show(_ p: UnsafePointer<UInt8>, _ w: Int, _ h: Int, _ row: Int) { size(w, h); lock.lock(); if let q = pixels { if row == w * 4 { memcpy(q, p, row * h) } else { for y in 0 ..< h { memcpy(q + y * w * 4, p + y * row, w * 4) } } }; listed = false; new = true; lock.signal(); lock.unlock() }
+    func show(_ p: UnsafePointer<UInt8>, _ w: Int, _ h: Int, _ row: Int) { size(w, h); lock.lock(); if let q = pixels { if row == w * 4 { memcpy(q, p, row * h) } else { for y in 0 ..< h { memcpy(q + y * w * 4, p + y * row, w * 4) } } }; frame &+= 1; listed = false; new = true; lock.signal(); lock.unlock() }
     private func size(_ w: Int, _ h: Int) { lock.lock(); defer { lock.unlock() }; if w == width, h == height { return }; pixels?.deallocate(); width = w; height = h; pixels = .allocate(byteCount: max(4, w * h * 4), alignment: 16384); memset(pixels!, 0, w * h * 4) }
     private func ask(_ w: Wire, _ more: Bool) { w.send(Data([3, more ? 1 : 0, 0, 0, 0, 0, UInt8(width >> 8), UInt8(width & 255), UInt8(height >> 8), UInt8(height & 255)])) }
     private func next(_ w: Wire) -> Bool {
@@ -73,7 +73,7 @@ final class Screen {
         case 0: guard let h = w.read(3) else { return false }; var all = true
             for _ in 0 ..< h.be16(1) { guard let r = w.read(12) else { return false }; let x = Int(r.be16(0)), y = Int(r.be16(2)), rw = Int(r.be16(4)), rh = Int(r.be16(6)); let e = Int32(bitPattern: r.be32(8)); if e == -223 { size(rw, rh); all = false; continue }; guard e == 0, x + rw <= width, y + rh <= height, let p = pixels else { return false }
                 if x == 0, rw == width { guard w.read(p + y * width * 4, rw * rh * 4) else { return false } } else { for l in y ..< y + rh { guard w.read(p + (l * width + x) * 4, rw * 4) else { return false } } } }
-            lock.lock(); listed = false; new = true; lock.signal(); lock.unlock(); ask(w, all)
+            lock.lock(); frame &+= 1; listed = false; new = true; lock.signal(); lock.unlock(); ask(w, all)
         case 1: guard let h = w.read(5), w.read(Int(h.be16(3)) * 6) != nil else { return false }
         case 2: break
         case 3: guard let h = w.read(7), w.read(Int(h.be32(3))) != nil else { return false }
@@ -104,14 +104,14 @@ final class ScreenView: UIView, UIKeyInput {
 
     // ---- fingers ----  three from the top open Droidmony's menu; HarmonyOS no longer has them then
     private func point(_ t: UITouch) -> CGPoint { inside(t.location(in: self)) }
-    private func inside(_ q: CGPoint) -> CGPoint { let r = place; return CGPoint(x: (q.x - r.minX) / r.width * CGFloat(machine.width), y: (q.y - r.minY) / r.height * CGFloat(machine.height)) }
+    private func inside(_ q: CGPoint) -> CGPoint { let r = place; guard r.width > 0, r.height > 0 else { return .zero }; return CGPoint(x: (q.x - r.minX) / r.width * CGFloat(machine.width), y: (q.y - r.minY) / r.height * CGFloat(machine.height)) }
     /// The screen is a touchpad, for a computer's HarmonyOS.
     var pads = false { didSet { if pads != oldValue { for (_, s) in fingers { machine.finger(s, nil) }; fingers = [:]; pad.cancel(); if pads { machine.say("M 1 0"); machine.say("M -1 0") /* HarmonyOS shows the pointer */ } } } }
     private lazy var pointer = Pointer(machine); private lazy var pad = Pad(pointer) { [unowned self] in CGFloat(machine.width) / max(1, place.width) }
     /// A mouse, where iOS tells of one: over the picture, with its buttons, and its wheel.
     private func listen() { let h = UIHoverGestureRecognizer(target: self, action: #selector(hover(_:))), w = UIPanGestureRecognizer(target: self, action: #selector(turn(_:))); w.allowedScrollTypesMask = .all; w.allowedTouchTypes = []; addGestureRecognizer(h); addGestureRecognizer(w); addInteraction(UIPointerInteraction(delegate: self)) }
     @objc private func hover(_ g: UIHoverGestureRecognizer) { if machine.lies, g.state == .began || g.state == .changed { pointer.go(inside(g.location(in: self))) } }
-    @objc private func turn(_ g: UIPanGestureRecognizer) { let d = g.translation(in: self); g.setTranslation(.zero, in: self); pointer.wheel(CGPoint(x: d.x * 3, y: d.y * 3)) }
+    @objc private func turn(_ g: UIPanGestureRecognizer) { guard machine.lies else { return }; let d = g.translation(in: self); g.setTranslation(.zero, in: self); pointer.wheel(CGPoint(x: d.x * 3, y: d.y * 3)) }
     private func mouse(_ ts: Set<UITouch>, _ e: UIEvent?, _ up: Bool) -> Set<UITouch> { let m = machine.lies ? ts.filter { $0.type == .indirectPointer } : []; if let t = m.first { pointer.go(point(t)); let b = e?.buttonMask.rawValue ?? 0; pointer.buttons(up ? 0 : b & 7 == 0 ? 1 : b & 7) }; return m.isEmpty ? ts : ts.subtracting(m) }
 
     override func touchesBegan(_ ts: Set<UITouch>, with e: UIEvent?) { let ts = mouse(ts, e, false); if pads, !taken { pad.down(ts, self) }
@@ -124,6 +124,7 @@ final class ScreenView: UIView, UIKeyInput {
 
     // ---- keys ----  the keyboard of the phone for Latin letters (HarmonyOS has one of its own for everything), and real keyboards
     override var canBecomeFirstResponder: Bool { true }
+    var wantActive = true
     var typing = false { didSet { reloadInputViews(); if typing { machine.key(0, true) /* the keyboard is there before the first key */ } } }; private let none = UIView(); override var inputView: UIView? { typing ? nil : none }
     var hasText: Bool { true }; var autocorrectionType: UITextAutocorrectionType = .no; var autocapitalizationType: UITextAutocapitalizationType = .none; var keyboardType: UIKeyboardType = .asciiCapable
     func insertText(_ s: String) { for c in s { guard let (k, up) = Keys.of(c) else { continue }; if up { machine.key(42, true) }; machine.key(k, true); machine.key(k, false); if up { machine.key(42, false) } } }
@@ -145,7 +146,15 @@ enum Keys {
 }
 
 struct ScreenBox: UIViewRepresentable {
-    let machine: Machine; @Binding var typing: Bool; var pads = false; let menu: () -> Void
-    func makeUIView(context: Context) -> UIView { let v = ScreenView(machine); v.menu = menu; DispatchQueue.main.async { v.becomeFirstResponder() }; return v }
-    func updateUIView(_ u: UIView, context: Context) { guard let v = u as? ScreenView else { return }; v.menu = menu; v.pads = pads; if v.typing != typing { v.typing = typing; v.becomeFirstResponder() } }
+    let machine: Machine; @Binding var typing: Bool; var pads = false; var active = true; let menu: () -> Void
+    func makeUIView(context: Context) -> UIView { let v = ScreenView(machine); v.menu = menu; v.wantActive = active; DispatchQueue.main.async { if v.wantActive { v.becomeFirstResponder() } }; return v }
+    func updateUIView(_ u: UIView, context: Context) {
+        guard let v = u as? ScreenView else { return }
+        v.menu = menu; v.pads = pads; v.wantActive = active
+        if v.typing != typing { v.typing = typing; if active { v.becomeFirstResponder() } }
+        if active, !v.isFirstResponder {
+            DispatchQueue.main.async { if v.wantActive, v.window != nil, !v.isFirstResponder { v.becomeFirstResponder() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { if v.wantActive, v.window != nil, !v.isFirstResponder { v.becomeFirstResponder() } }
+        }
+    }
 }

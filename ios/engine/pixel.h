@@ -23,7 +23,7 @@ static inline uint32_t *pixel_mark(const uint32_t *w, size_t n, uint32_t map, si
         else if (op == 54) break; at += len; } // the functions begin
     uint32_t *o = ok && any && names ? malloc((n + 5 * 8 * 4) * 4) : NULL; size_t to = 0; if (o) { memcpy(o, w, 20); to = 5; unsigned put = 0; uint32_t seen = 0;
         for (size_t at = 5; at < n;) { const uint32_t len = w[at] >> 16; if (at == names) for (uint32_t i = 0; i < w[3] && put < 32; i++) if (k[i] == 3) { const uint32_t t = (map >> 4 * (index[i] - 1) & 15) - 1; if (seen >> t & 1) { free(o); o = NULL; goto out; } /* the same one twice: two names would be needed */ seen |= 1u << t; put++; char s[12] = {0}; snprintf(s, sizeof s, "dmPixel%u", t); o[to] = 5u << 16 | 5; o[to + 1] = i; memcpy(o + to + 2, s, 12); to += 5; }
-            if (!((w[at] & 0xffff) == 5 && w[at + 1] < w[3] && k[w[at + 1]] == 3)) { memcpy(o + to, w + at, len * 4); to += len; } at += len; } }
+            if (!((w[at] & 0xffff) == 5 && len > 1 && w[at + 1] < w[3] && k[w[at + 1]] == 3)) { memcpy(o + to, w + at, len * 4); to += len; } at += len; } }
 out: free(k); free(index); if (o) *words = to; return o;
 }
 
@@ -51,7 +51,7 @@ static inline char *pixel_fetch(const char *s) {
             const char *a = strchr(p, '<'), *b = a ? strchr(a, '>') : NULL; const char *q = b ? b + 1 : NULL; const bool by = q && *q == '&'; if (by) q++; while (q && *q == ' ') q++; const char *e = q; while (e && pixel_word(*e)) e++;
             if (q && e > q && b - a < 24) { char el[24] = {0}, nm[64] = {0}; size_t k = 0; for (const char *c = a + 1; c < b && pixel_word(*c); c++) el[k++] = *c; if (e - q < 60) memcpy(nm, q, (size_t)(e - q)); const int t = pixel_name(q); char use[128]; snprintf(use, sizeof use, "%s.read(uint2(gl_FragCoord.xy)", nm);
                 if (t >= 0) snprintf(of[t], sizeof of[t], "%s", el);
-                if (t >= 0 && !strncmp(e, " [[texture(", 11) && p > open && p < shut) { const char *z = strstr(e, "]]"); char y[24], w[80]; pixel_type(s, t, y); snprintf(w, sizeof w, "%s%s dmPixel%d_in [[color(%d)]]", y[0] ? y : el, y[0] ? "" : "4", t, t); pixel_say(&o, w); there[t] = true; p = z + 2; continue; }
+                if (t >= 0 && !strncmp(e, " [[texture(", 11) && p > open && p < shut) { const char *z = strstr(e, "]]"); if (!z) { o.bad = true; break; } char y[24], w[80]; pixel_type(s, t, y); snprintf(w, sizeof w, "%s%s dmPixel%d_in [[color(%d)]]", y[0] ? y : el, y[0] ? "" : "4", t, t); pixel_say(&o, w); there[t] = true; p = z + 2; continue; }
                 if ((t >= 0 || (nm[0] && strstr(s, use))) && p < f && strncmp(e, " [[", 3)) { if (by && o.n >= 9 && !strcmp(o.s + o.n - 9, "constant ")) o.n -= 9, o.s[o.n] = 0; char w[128]; snprintf(w, sizeof w, "dmRead<%s> %s", el, nm); pixel_say(&o, w); p = e; continue; } } }
         if (fresh && !strncmp(p, "spvDescriptorSet", 16)) { const char *q = p + 16; while (isdigit((unsigned char)*q)) q++; if (*q == '.' && pixel_name(q + 1) >= 0) { p = q + 1; continue; } }
         pixel_put(&o, p++, 1);

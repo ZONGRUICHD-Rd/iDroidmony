@@ -39,8 +39,7 @@ static int guarded(void) { return 0; } static char said[1];
 
 /// Whether a small program written at one place runs at the other: 0, the signal it fell with, or -1.
 static int runs(void *x, void *w) {
-    *(uint32_t *)w = 0x528d6000; ((uint32_t *)w)[1] = 0xd65f03c0; sys_icache_invalidate(x, 8); // mov w0, #0x6b00; ret
-    volatile int r = 0; int fell = sigsetjmp(back, 1); if (!fell) { careful(1); r = ((int (*)(void))x)(); } careful(0); return fell ? fell : r == 0x6b00 ? 0 : -1; }
+    volatile int r = 0; int fell = sigsetjmp(back, 1); if (!fell) { careful(1); *(uint32_t *)w = 0x528d6000; ((uint32_t *)w)[1] = 0xd65f03c0; sys_icache_invalidate(x, 8); /* mov w0, #0x6b00; ret */ r = ((int (*)(void))x)(); } careful(0); return fell ? fell : r == 0x6b00 ? 0 : -1; }
 
 /// Memory that is seen at two places: written at one, run at the other. From iOS 26 on it must not have been writable at either place before the debugger has made it ready (as in UTM's QEMU, tcg/region.c).
 const char *dm_jit(size_t n, void **rx, void **rw) {
@@ -53,8 +52,8 @@ const char *dm_jit(size_t n, void **rx, void **rw) {
         if (place != x) { munmap((void *)x, n); munmap(w, n); x = (vm_address_t)place; vm_address_t v = 0; k = vm_remap(mach_task_self(), &v, n, 0, VM_FLAGS_ANYWHERE, mach_task_self(), x, FALSE, &a, &b, VM_INHERIT_NONE); if (k) { snprintf(no, sizeof no, "JIT: vm_remap of the debugger's memory: %s", mach_error_string(k)); return no; } w = (void *)v; }
     }
 #endif
-    if (mprotect(w, n, PROT_READ | PROT_WRITE)) { snprintf(no, sizeof no, "JIT: mprotect: %s (%s)", strerror(errno), said); return no; }
-    const size_t last = n - 0x4000; int r = runs((void *)x, w), r2 = r ? 0 : runs((char *)x + last, (char *)w + last); if (r || r2) { snprintf(no, sizeof no, "JIT: what was written does not run: %d, at the end %d (%s)", r, r2, said); fprintf(stderr, "%s\n", no); return no; }
+    if (mprotect(w, n, PROT_READ | PROT_WRITE)) { snprintf(no, sizeof no, "JIT: mprotect: %s (%s)", strerror(errno), said); munmap((void *)x, n); munmap(w, n); return no; }
+    const size_t last = n - 0x4000; int r = runs((void *)x, w), r2 = r ? 0 : runs((char *)x + last, (char *)w + last); if (r || r2) { snprintf(no, sizeof no, "JIT: what was written does not run: %d, at the end %d (%s)", r, r2, said); fprintf(stderr, "%s\n", no); munmap((void *)x, n); munmap(w, n); return no; }
     *rx = (void *)x, *rw = w; return NULL;
 }
 

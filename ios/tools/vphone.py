@@ -105,6 +105,7 @@ def do(out, steps):
         elif w[0] == 'log': print('\n'.join(x[:400] for x in log()[-int(w[1]):]))
         elif w[0] == 'again': # the app is started once more
             rpc('apps.terminate', bundle_id=ID); pid = launch(); g = Debugger(); g.hold(pid); time.sleep(2); tap('Start', '启动'); g.serve()
+        elif w[0] == 'away': rpc('apps.launch', bundle_id='com.apple.Preferences'); time.sleep(float(w[1])); rpc('apps.launch', bundle_id=ID); time.sleep(2) # the app lies in the background for so many seconds
         elif w[0] == 'open': launch() # the app's own pages, without starting HarmonyOS
         elif w[0] == 'press': tap(*' '.join(w[1:]).split('|')) # what has this name on the app's pages, or one of several names
         elif w[0] == 'find': print('\n'.join('   ' + y[:700] for y in log() if re.search(' '.join(w[1:]), y)), flush=True) # lines of the engine's log

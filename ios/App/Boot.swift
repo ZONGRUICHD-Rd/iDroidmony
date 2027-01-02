@@ -21,11 +21,12 @@ final class Boot: ObservableObject {
 
 struct Starting: View {
     let words, again: String; @ObservedObject var boot: Boot; let logs, close: () -> Void
+    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     var body: some View { VStack(spacing: 12) {
         ProgressView().tint(.white); Text(boot.title(words)).font(.headline).foregroundColor(.white).multilineTextAlignment(.center)
         if boot.installs == 1, boot.apps > 0, boot.apps < boot.all { ProgressView(value: Double(boot.apps), total: Double(boot.all)).tint(.white).frame(maxWidth: 220) }
         Text(boot.time + (boot.programs == 0 ? "" : " · " + t("\(boot.programs) programs", "\(boot.programs)个程序") + " · " + t("processors \(boot.busy) %", "处理器\(boot.busy)%"))).font(.footnote.monospacedDigit()).foregroundColor(.gray)
         if let e = boot.trouble { Text(e).font(.footnote).foregroundColor(.orange).multilineTextAlignment(.center).frame(maxWidth: 320); HStack(spacing: 12) { Button(t("Logs", "日志"), action: logs).glassy(); Button(t("Close iOSmony", "关闭iOSmony"), action: close).glassy(true) }.controlSize(.large) }
         else { Text(boot.cleaned ? t("The last first start was broken off, so HarmonyOS begins anew. Please leave the app open until the desktop is there.", "上次的首次启动没有完成，正在重新开始。请让应用保持打开，直到出现桌面。") : !again.isEmpty ? again : boot.installs < 0 ? "" : boot.installs == 0 ? t("The apps are installed already.", "应用已经安装好，不需要重新安装。") : boot.installs == 2 ? t("HarmonyOS installs what you have added and removes what you have taken out. This happens once for each change. Leave the app open.", "HarmonyOS正在安装新选的应用、移除取消的应用。每次更改只需一次，请让应用保持打开。") : t("The first start takes long: HarmonyOS installs its own apps once its services run. Leave the app open.", "首次启动耗时较长：系统服务启动后，HarmonyOS会安装自带的应用。请让应用保持打开。")).font(.footnote).foregroundColor(.gray).multilineTextAlignment(.center).frame(maxWidth: 300) }
-    }.padding().onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in boot.tick() } }
+    }.padding().onReceive(tick) { _ in boot.tick() } }
 }

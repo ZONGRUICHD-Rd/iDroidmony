@@ -18,14 +18,16 @@ final class Chooser: NSObject, UIDocumentPickerDelegate {
         method_setImplementation(m, imp_implementationWithBlock(new)); print("files: the picker is told the name of the signature"); return true }()
 
     /// `copy`: iOS puts copies into the app's own folder, also of files that lie in iCloud; else the files stay where they are.
-    static func show(many: Bool, copy: Bool, _ done: @escaping ([URL]) -> Void) {
+    static func show(many: Bool, copy: Bool, _ done: @escaping ([URL]) -> Void) { present(many: many, copy: copy, tries: 10, done) }
+    private static func present(many: Bool, copy: Bool, tries: Int, _ done: @escaping ([URL]) -> Void) {
         _ = mended; guard var top = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController else { return }; while let n = top.presentedViewController, !n.isBeingDismissed { top = n }
+        if top.presentedViewController?.isBeingDismissed == true { guard tries > 0 else { return }; DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { present(many: many, copy: copy, tries: tries - 1, done) }; return }
         let p = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: copy), c = Chooser(done); p.allowsMultipleSelection = many; p.shouldShowFileExtensions = true; p.delegate = c; last = c; top.present(p, animated: true) }
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { print("files: the picker was told \(Chooser.told.isEmpty ? "the usual name" : Chooser.told); \(urls.count) chosen, \(urls.filter { Files.fm.isReadableFile(atPath: $0.path) }.count) can be read"); Chooser.last = nil; done(urls) }
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { print("files: none chosen; the picker was told \(Chooser.told.isEmpty ? "the usual name" : Chooser.told)"); Chooser.last = nil }
 
     /// What was copied in the Files app (hold a file, Copy): a way that does not need the picker. Gives copies in a folder of their own.
-    static func pasted(_ done: @escaping ([URL]) -> Void) { let l = UIPasteboard.general.itemProviders, g = DispatchGroup(), dir = Files.fm.temporaryDirectory.appendingPathComponent("pasted"), lock = NSLock(); Files.remove(dir); try? Files.fm.createDirectory(at: dir, withIntermediateDirectories: true); var out: [URL] = []
+    static func pasted(_ done: @escaping ([URL]) -> Void) { let l = UIPasteboard.general.itemProviders, g = DispatchGroup(), dir = Files.fm.temporaryDirectory.appendingPathComponent("pasted").appendingPathComponent(UUID().uuidString), lock = NSLock(); try? Files.fm.createDirectory(at: dir, withIntermediateDirectories: true); var out: [URL] = []
         for (i, p) in l.enumerated() { guard let kind = p.registeredTypeIdentifiers.first(where: { $0 != UTType.fileURL.identifier && $0 != UTType.url.identifier }) ?? p.registeredTypeIdentifiers.first else { continue }; g.enter()
             p.loadFileRepresentation(forTypeIdentifier: kind) { u, _ in defer { g.leave() }; guard let u else { return } /* it is gone when this returns */
                 var n = u.lastPathComponent; if let s = p.suggestedName.map({ ($0 as NSString).lastPathComponent }), !s.isEmpty { n = Parcels.wanted(URL(fileURLWithPath: s)) || u.pathExtension.isEmpty ? s : s + "." + u.pathExtension } else if let a = (try? Signer.Zip(u)).flatMap({ try? Signer.about($0) }) { n = a.bundle + "-\(i + 1).hap" /* iOS made up a name of numbers */ }

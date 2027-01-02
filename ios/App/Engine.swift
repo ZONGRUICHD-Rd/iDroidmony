@@ -26,7 +26,11 @@ enum Engine {
     static func write(to log: URL) {
         let f = open(log.path, O_WRONLY | O_CREAT | O_TRUNC, 0o644); if f >= 0 { dup2(f, 1); dup2(f, 2); close(f); setvbuf(stdout, nil, _IOLBF, 0) }
         for s in [SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGABRT, SIGFPE] { signal(s) { n in // where the app fell goes to the log too
-            var at = [UnsafeMutableRawPointer?](repeating: nil, count: 48); let c = backtrace(&at, 48); dprintf_(2, "signal \(n)\n"); backtrace_symbols_fd(&at, c, 2); signal(n, SIG_DFL); raise(n) } }
+            var at = CrashFrames()
+            let c = withUnsafeMutableBytes(of: &at) { backtrace($0.bindMemory(to: UnsafeMutableRawPointer?.self).baseAddress!, 48) }
+            writeSignal(2, n)
+            withUnsafeMutableBytes(of: &at) { backtrace_symbols_fd($0.bindMemory(to: UnsafeMutableRawPointer?.self).baseAddress!, c, 2) }
+            signal(n, SIG_DFL); raise(n) } }
     }
     /// What of the engine's functions (ios/engine/board.h) is needed. It is not there in every app: the simulator's has none.
     struct Own { let create: @convention(c) (UnsafePointer<DmConfig>?) -> UnsafePointer<CChar>?, run: @convention(c) () -> Int32, jit: @convention(c) (Int, UnsafeMutablePointer<UnsafeMutableRawPointer?>?, UnsafeMutablePointer<UnsafeMutableRawPointer?>?) -> UnsafePointer<CChar>?, apart: @convention(c) (Int) -> UnsafeMutableRawPointer?, hold: @convention(c) (Int32) -> Void, heat: @convention(c) (Int32) -> Void, shown: @convention(c) (UInt64, Int32) -> Void, shared: @convention(c) (UInt32, UnsafeMutablePointer<Int>?) -> UnsafeMutableRawPointer?, borrow: @convention(c) (UInt32, UnsafeMutablePointer<Int>?, UnsafeMutablePointer<Int32>?) -> UnsafeMutableRawPointer?, back: @convention(c) (Int32) -> Void
@@ -50,22 +54,44 @@ enum Engine {
         let th = Thread { start(Int32(words.count), v); let r = loop(); cleanup(r); ended() }; th.stackSize = 8 << 20; th.qualityOfService = .userInteractive; th.name = "QEMU"; th.start()
     }
 }
-private func dprintf_(_ f: Int32, _ s: String) { _ = s.utf8CString.withUnsafeBufferPointer { write(f, $0.baseAddress!, $0.count - 1) } }
+private struct CrashFrames {
+    var p0, p1, p2, p3, p4, p5, p6, p7: UnsafeMutableRawPointer?
+    var p8, p9, p10, p11, p12, p13, p14, p15: UnsafeMutableRawPointer?
+    var p16, p17, p18, p19, p20, p21, p22, p23: UnsafeMutableRawPointer?
+    var p24, p25, p26, p27, p28, p29, p30, p31: UnsafeMutableRawPointer?
+    var p32, p33, p34, p35, p36, p37, p38, p39: UnsafeMutableRawPointer?
+    var p40, p41, p42, p43, p44, p45, p46, p47: UnsafeMutableRawPointer?
+}
+private func writeSignal(_ fd: Int32, _ n: Int32) {
+    var msg: (UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8) = (115, 105, 103, 110, 97, 108, 32, 0, 0, 0, 0, 0)
+    var digits: (UInt8, UInt8, UInt8, UInt8) = (0, 0, 0, 0)
+    var v = n < 0 ? 0 : Int(n), nd = 0, len = 7
+    withUnsafeMutableBytes(of: &digits) { d in
+        repeat { d[nd] = UInt8(48 + v % 10); v /= 10; nd += 1 } while v > 0 && nd < 4
+        withUnsafeMutableBytes(of: &msg) { m in
+            while nd > 0 { nd -= 1; m[len] = d[nd]; len += 1 }
+            m[len] = 10; len += 1
+            _ = write(fd, m.baseAddress!, len)
+        }
+    }
+}
 @_silgen_name("csops") private func csops(_ pid: pid_t, _ op: UInt32, _ p: UnsafeMutableRawPointer, _ n: Int) -> Int32
 
 /// One end of a unix socket on which the engine listens.
 final class Wire {
-    let fd: Int32; private let lock = NSLock()
+    let fd: Int32; private let lock = NSLock(); private var closed = false
     /// It opens its sockets while it starts: tried again for a while.
     init(_ name: String, patience: TimeInterval = 30) throws {
         let end = Date().addingTimeInterval(patience); while true {
-            let s = socket(AF_UNIX, SOCK_STREAM, 0); var a = sockaddr_un(); a.sun_family = sa_family_t(AF_UNIX); withUnsafeMutableBytes(of: &a.sun_path) { p in p.copyBytes(from: name.utf8.prefix(p.count - 1)) }
+            let s = socket(AF_UNIX, SOCK_STREAM, 0); if s < 0 { let e = errno; if Date() > end { throw Trouble("\(name): " + String(cString: strerror(e))) }; usleep(100_000); continue }
+            var a = sockaddr_un(); a.sun_family = sa_family_t(AF_UNIX); withUnsafeMutableBytes(of: &a.sun_path) { p in p.copyBytes(from: name.utf8.prefix(p.count - 1)) }
             let n = socklen_t(MemoryLayout<sockaddr_un>.size); let r = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, n) } }
             if r == 0 { fd = s; var one: Int32 = 1; setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, 4); return }
             let e = errno; close(s); if Date() > end { throw Trouble("\(name): " + String(cString: strerror(e))) }; usleep(100_000) } }
-    func close_() { shutdown(fd, SHUT_RDWR) }
-    @discardableResult func send(_ d: Data) -> Bool { lock.lock(); defer { lock.unlock() }; return d.withUnsafeBytes { r in var k = 0; while k < r.count { let n = write(fd, r.baseAddress! + k, r.count - k); if n <= 0 { return false }; k += n }; return true } }
-    func read(_ p: UnsafeMutableRawPointer, _ n: Int) -> Bool { var k = 0; while k < n { let r = Darwin.read(fd, p + k, n - k); if r <= 0 { return false }; k += r }; return true }
-    func read(_ n: Int) -> Data? { var d = Data(count: n); return d.withUnsafeMutableBytes { read($0.baseAddress!, n) } ? d : nil }
-    func some(_ n: Int) -> Data? { var d = Data(count: n); let r = d.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress!, n) }; return r > 0 ? d.prefix(r) : nil }
+    deinit { close(fd) }
+    func close_() { lock.lock(); let was = closed; closed = true; lock.unlock(); if !was { shutdown(fd, SHUT_RDWR) } }
+    @discardableResult func send(_ d: Data) -> Bool { lock.lock(); defer { lock.unlock() }; if closed { return false }; return d.withUnsafeBytes { r in var k = 0; while k < r.count { let n = write(fd, r.baseAddress! + k, r.count - k); if n < 0 { if errno == EINTR { continue }; return false }; if n == 0 { return false }; k += n }; return true } }
+    func read(_ p: UnsafeMutableRawPointer, _ n: Int) -> Bool { var k = 0; while k < n { let r = Darwin.read(fd, p + k, n - k); if r < 0 { if errno == EINTR { continue }; return false }; if r == 0 { return false }; k += r }; return true }
+    func read(_ n: Int) -> Data? { if n == 0 { return Data() }; guard n > 0 else { return nil }; var d = Data(count: n); return d.withUnsafeMutableBytes { read($0.baseAddress!, n) } ? d : nil }
+    func some(_ n: Int) -> Data? { if n <= 0 { return n == 0 ? Data() : nil }; var d = Data(count: n); while true { let r = d.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress!, n) }; if r > 0 { return d.prefix(r) }; if r < 0 && errno == EINTR { continue }; return nil } }
 }

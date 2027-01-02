@@ -3,7 +3,7 @@ import UIKit
 
 /// The mouse as HarmonyOS has it: steps, buttons and a wheel. HarmonyOS takes the steps one to one (pointer() in ios/guest/prepare.cc).
 final class Pointer {
-    private unowned let m: Machine; private var at: (x: Int, y: Int)?, held = 0, rest = CGPoint.zero, turned = CGPoint.zero
+    private unowned let m: Machine; private var at: (x: Int, y: Int)?, held = 0, rest = CGPoint.zero, turned = CGPoint.zero, pending: [Int: DispatchWorkItem] = [:]
     init(_ m: Machine) { self.m = m }
     /// To a place in HarmonyOS' picture. At first it is pushed into the corner, so that both know where it is. On reaching an edge it goes far beyond: HarmonyOS stops its pointer there, and both are at the same place again (Mouse.kt).
     func go(_ p: CGPoint) {
@@ -15,16 +15,29 @@ final class Pointer {
     /// 120 is one notch.
     func wheel(_ d: CGPoint) { turned.x += d.x; turned.y += d.y; let x = Int(turned.x), y = Int(turned.y); guard x != 0 || y != 0 else { return }; turned.x -= CGFloat(x); turned.y -= CGFloat(y); m.say("W \(y) \(-x)") }
     /// The buttons that are down: 1 the left one, 2 the right one, 4 the middle one.
-    func buttons(_ now: Int) { for i in 0 ..< 3 where (now ^ held) >> i & 1 == 1 { m.say("D \(i) \(now >> i & 1)") }; held = now }
-    func click(_ b: Int) { buttons(held | b); DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.buttons(self.held & ~b) } }
-    func release() { buttons(0); at = nil }
+    func buttons(_ now: Int) {
+        for i in 0 ..< 3 { let b = 1 << i; if let w = pending.removeValue(forKey: b) { w.cancel(); if (now & b) != 0, (held & b) != 0 { m.say("D \(i) 0"); held &= ~b } } }
+        for i in 0 ..< 3 where (now ^ held) >> i & 1 == 1 { m.say("D \(i) \(now >> i & 1)") }; held = now
+    }
+    func click(_ b: Int) {
+        for (k, w) in pending { w.cancel(); pending[k] = nil; buttons(held & ~k) }
+        buttons(held | b)
+        let w = DispatchWorkItem { [weak self] in guard let self else { return }; self.pending[b] = nil; self.buttons(self.held & ~b) }
+        pending[b] = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: w)
+    }
+    func release() { for w in pending.values { w.cancel() }; pending = [:]; buttons(0); at = nil }
 }
 
 /// The screen as a touchpad: one finger moves the pointer, a tap clicks, two fingers tap for the right button and turn the wheel; a tap and then a finger that stays down drags.
 final class Pad {
     private let p: Pointer, scale: () -> CGFloat; private var on: [UITouch: CGPoint] = [:], began = 0.0, way: CGFloat = 0, most = 0, tapped = 0.0, drags = false
     init(_ p: Pointer, _ scale: @escaping () -> CGFloat) { self.p = p; self.scale = scale }
-    func down(_ ts: Set<UITouch>, _ v: UIView) { for t in ts { if on.isEmpty { began = t.timestamp; way = 0; most = 0; if t.timestamp - tapped < 0.25 { drags = true; p.buttons(1) } }; on[t] = t.location(in: v); most = max(most, on.count) } }
+    func down(_ ts: Set<UITouch>, _ v: UIView) {
+        let first = on.isEmpty
+        for t in ts { if on.isEmpty { began = t.timestamp; way = 0; most = 0 }; on[t] = t.location(in: v); most = max(most, on.count) }
+        if on.count > 1 { if drags { drags = false; p.buttons(0) } }
+        else if first, let t = ts.first, t.timestamp - tapped < 0.25 { drags = true; p.buttons(1) }
+    }
     func move(_ ts: Set<UITouch>, _ v: UIView) {
         var d = CGPoint.zero, dt = 0.0; for t in ts { guard let was = on[t] else { continue }; let now = t.location(in: v); d.x += now.x - was.x; d.y += now.y - was.y; dt = max(dt, t.timestamp - (last[t] ?? t.timestamp - 0.016)); last[t] = t.timestamp; on[t] = now }
         let n = CGFloat(max(1, on.count)); d.x /= n; d.y /= n; let far = hypot(d.x, d.y); way += far; guard way > 6 || drags else { return } // a tap is never quite still

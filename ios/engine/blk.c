@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "devices.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -13,9 +14,9 @@
 #include <unistd.h>
 enum { RING = 256, WORKERS = 3, SEGS = HV_VIRTQ_MAX_SEGS - 2, IN = 0, OUT = 1, FLUSH = 4, GET_ID = 8, DISCARD = 11, ZEROES = 13 };
 typedef struct { HvVirtqElem e; uint32_t written; int done, given; } Req;
-struct DmBlk { HvVirtio v; int fd, ro; uint64_t size; char name[21]; Req *ring; uint32_t in, taken, out; int busy, fence; pthread_mutex_t mu; pthread_cond_t cv, idle; };
+struct DmBlk { HvVirtio v; int fd, ro; uint64_t size; char name[21]; Req *ring; uint32_t in, taken, out; pthread_mutex_t mu; pthread_cond_t cv; };
 
-static int whole(int fd, int in, struct iovec *v, int n, off_t at) { while (n) { ssize_t k = in ? preadv(fd, v, n > 64 ? 64 : n, at) : pwritev(fd, v, n > 64 ? 64 : n, at); if (k <= 0) return -1; at += k; while (n && (size_t)k >= v->iov_len) k -= (ssize_t)v->iov_len, v++, n--; if (n && k) v->iov_base = (char *)v->iov_base + k, v->iov_len -= (size_t)k; } return 0; }
+static int whole(int fd, int in, struct iovec *v, int n, off_t at) { while (n) { ssize_t k = in ? preadv(fd, v, n > 64 ? 64 : n, at) : pwritev(fd, v, n > 64 ? 64 : n, at); if (k < 0 && errno == EINTR) continue; if (k <= 0) return -1; at += k; while (n && (size_t)k >= v->iov_len) k -= (ssize_t)v->iov_len, v++, n--; if (n && k) v->iov_base = (char *)v->iov_base + k, v->iov_len -= (size_t)k; } return 0; }
 static int hole(DmBlk *b, uint64_t at, uint64_t len) {
 #ifdef __APPLE__
     uint64_t end = (at + len) & ~4095ull; at = (at + 4095) & ~4095ull; if (end <= at) return 0; struct fpunchhole h = {.fp_offset = (off_t)at, .fp_length = (off_t)(end - at)}; return fcntl(b->fd, F_PUNCHHOLE, &h);
@@ -28,11 +29,11 @@ static void serve(DmBlk *b, Req *r) {
     switch (h.type) {
     case IN: case OUT: { int in = h.type == IN; struct iovec io[HV_VIRTQ_MAX_SEGS]; int n = 0; uint64_t sum = 0; uint32_t skip = in ? 0 : 16; left = w - 1; ok = !in && b->ro;
         for (int i = 0; i < r->e.nseg && !ok; i++) { HvVirtqSeg s = r->e.seg[i]; if (s.write != in) continue; if (skip >= s.len) { skip -= s.len; continue; } s.addr += skip, s.len -= skip, skip = 0; if (in) { if (s.len > left) s.len = left; left -= s.len; } if (!s.len) continue; void *p = hv_phys_ptr(v->m, s.addr, s.len); if (!p) ok = 1; else io[n++] = (struct iovec){p, s.len}, sum += s.len; }
-        if (!ok && (h.sector * 512 > b->size || sum > b->size - h.sector * 512 || whole(b->fd, in, io, n, (off_t)(h.sector * 512)))) ok = 1;
+        if (!ok && (h.sector > b->size / 512 || sum > b->size - h.sector * 512 || whole(b->fd, in, io, n, (off_t)(h.sector * 512)))) ok = 1;
         if (in && !ok) { r->written = (uint32_t)sum; for (int i = 0; i < r->e.nseg; i++) if (r->e.seg[i].write) hv_dma_written(v->m, r->e.seg[i].addr, r->e.seg[i].len); } break; }
-    case FLUSH: break; // what is written is the system's: safe unless the phone itself fails (dm_blk_sync at the end)
+    case FLUSH: break; // the kernel asks when what it wrote is done; that is the system's then: safe unless the phone itself fails (dm_blk_sync at the end)
     case GET_ID: { char id[20] = ""; memcpy(id, b->name, strlen(b->name)); r->written = hv_virtq_write(v, &r->e, 0, id, w - 1 < 20 ? w - 1 : 20); break; }
-    case DISCARD: { struct { uint64_t at; uint32_t n, flags; } d; for (uint32_t o = 16; hv_virtq_read(v, &r->e, o, &d, 16) == 16; o += 16) if (d.at * 512 < b->size) hole(b, d.at * 512, (uint64_t)d.n * 512); break; }
+    case DISCARD: { if (b->ro) { ok = 1; break; } struct { uint64_t at; uint32_t n, flags; } d; for (uint32_t o = 16; hv_virtq_read(v, &r->e, o, &d, 16) == 16; o += 16) if (d.at < b->size / 512 && d.n) { uint64_t at = d.at * 512, len = (uint64_t)d.n * 512; if (len > b->size - at) len = b->size - at; hole(b, at, len); } break; }
     default: ok = 2; }
     if (ok) { static int said; if (said++ < 20) fprintf(stderr, "disk %s: request %u at %llu failed\n", b->name, h.type, (unsigned long long)h.sector); } hv_virtq_write(v, &r->e, w - 1, &ok, 1); r->written++;
 }
@@ -41,7 +42,7 @@ static void notify(HvVirtio *v, int q) { DmBlk *b = v->dev; int any = 0; while (
 void dm_blk_poll(DmBlk *b) { int any = 0; for (uint32_t i = b->out; i != b->in; i++) { Req *r = &b->ring[i % RING]; if (r->given || !__atomic_load_n(&r->done, __ATOMIC_ACQUIRE)) continue; hv_virtq_push(&b->v, 0, &r->e, r->written); r->given = any = 1; } while (b->out != b->in && b->ring[b->out % RING].given) b->out++; if (any) { hv_virtio_interrupt(&b->v); notify(&b->v, 0); } }
 void dm_blk_sync(DmBlk *b) { if (!b->ro) fsync(b->fd); }
 DmBlk *dm_blk(HvMachine *m, HvPcie *bus, const DmDisk *d) {
-    int fd = open(d->path, d->readonly ? O_RDONLY : O_RDWR); struct stat st; if (fd < 0 || fstat(fd, &st)) return NULL; DmBlk *b = calloc(1, sizeof *b); b->fd = fd; b->ro = d->readonly; b->size = (uint64_t)st.st_size; snprintf(b->name, sizeof b->name, "%s", d->name); b->ring = calloc(RING, sizeof(Req));
+    int fd = open(d->path, d->readonly ? O_RDONLY : O_RDWR); struct stat st; if (fd < 0 || fstat(fd, &st)) { if (fd >= 0) close(fd); return NULL; } DmBlk *b = calloc(1, sizeof *b); b->fd = fd; b->ro = d->readonly; b->size = (uint64_t)st.st_size; snprintf(b->name, sizeof b->name, "%s", d->name); b->ring = calloc(RING, sizeof(Req));
     HvVirtio *v = &b->v; hv_virtio_init(v, m, 2, 0x010000, 1, 1ull << 2 | 1ull << 6 | 1ull << 9 | (b->ro ? 1ull << 5 : 1ull << 13)); v->dev = b; v->notify = notify; uint64_t n = b->size / 512; uint32_t segs = SEGS, bs = 512; memcpy(v->config, &n, 8); memcpy(v->config + 12, &segs, 4); memcpy(v->config + 20, &bs, 4);
     uint32_t dis[3] = {0x3fffff, 1, 8}; memcpy(v->config + 36, dis, 12); v->config_len = 60; pthread_mutex_init(&b->mu, NULL); pthread_cond_init(&b->cv, NULL); for (int i = 0; i < WORKERS; i++) { pthread_t t; pthread_create(&t, NULL, worker, b); pthread_detach(t); } hv_pcie_attach(bus, &v->pci); return b;
 }

@@ -14,7 +14,7 @@ struct Settings {
     /// How much lies on a computer's desktop: its height in HarmonyOS' own measure. The more, the smaller everything is.
     static var desk: Int { min(1200, max(400, number("desk", 600))) }
     /// How many pictures in a second: 30, 60 or, where the panel has them, 120.
-    static var fps: Int { let n = number("fps", 0); return n <= 0 ? (chip ? 60 : 30) : min(max(n, 30), d.bool(forKey: "cool") ? 60 : panel) }
+    static var fps: Int { let n = number("fps", 0); return n <= 0 ? (chip ? 60 : 30) : min(max(n, 30), cool ? 60 : panel) }
     static let panel = max(60, UIScreen.main.maximumFramesPerSecond)
     static var moves: Bool { number("moves", 1) != 0 } // HarmonyOS' animations; never where the processors draw
     /// How much of HarmonyOS' liquid glass is drawn: 0 all of it, 1 what the Pura 70 has (the default), 2 the least. Always the least where the processors draw (ios/guest/prepare.cc).
@@ -65,7 +65,14 @@ final class Machine: ObservableObject {
     @Published var again = "" // why HarmonyOS is started once more
     private var chipping = false
     private var coming: (name: String, kind: String, size: Int, all: Data)?
-    private(set) var width = 720, height = 1560; let screen = Screen(); private var ctl: Wire?, sound: Sound?; private(set) var phone: Phone?; private var lend: Phone.Lend?, share: ((UInt32, UnsafeMutablePointer<Int>) -> UnsafeMutableRawPointer?)?, turned = -1, waiting: [String: (String) -> Void] = [:], n = 0; private let lock = NSLock()
+    private(set) var width = 720, height = 1560; let screen = Screen(); private var ctl: Wire?, sound: Sound?; private(set) var phone: Phone?; private var lend: Phone.Lend?, share: ((UInt32, UnsafeMutablePointer<Int>) -> UnsafeMutableRawPointer?)?, turned = -1, waiting: [String: (String) -> Void] = [:], n = 0; private let lock = NSLock(); private var live = false, startFps = 60, startBattery = (100, 4), bgObserver: Any?
+    var isRunning: Bool { lock.lock(); defer { lock.unlock() }; return live }
+    func currentPhone() -> Phone? { lock.lock(); defer { lock.unlock() }; return phone }
+    private func currentCtl() -> Wire? { lock.lock(); defer { lock.unlock() }; return ctl }
+    private func currentHold() -> (@convention(c) (Int32) -> Void)? { lock.lock(); defer { lock.unlock() }; return hold }
+    /// SwiftUI tells of the background a little later, maybe too late for the graphics chip.
+    init() { bgObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in self?.rest(true) } }
+    deinit { if let bgObserver { NotificationCenter.default.removeObserver(bgObserver) } }
     private(set) var note = ""
     /// Which kind this run is of. A computer's lies on its side.
     private(set) var kind = Kind.phone; var lies: Bool { kind == .pc || UserDefaults.standard.bool(forKey: "lies") /* for tests with the firmware of a phone */ }
@@ -75,10 +82,11 @@ final class Machine: ObservableObject {
     func start(_ size: CGSize, plain: Bool = false) {
         guard state == .off else { return }; self.plain = plain; kind = Boxes.kind; let w = min(size.width, size.height), h = max(size.width, size.height); width = Settings.width / 8 * 8; height = Int(CGFloat(width) * min(max(h / w, 1.6), 2.3)) / 8 * 8
         if lies { height = width; width = Int(CGFloat(height) * min(max((h - 2 * Turner.hole) / w, 1.3), 2.3)) / 8 * 8; Turner.lie() } // beside the camera hole and the round corners: a computer has something in every corner
-        state = .starting(t("Starting the virtual machine", "正在启动虚拟机")); UIDevice.current.isBatteryMonitoringEnabled = true; film = Films.here
+        _ = Settings.panel; startFps = Settings.fps; UIDevice.current.isBatteryMonitoringEnabled = true; startBattery = Machine.battery()
+        state = .starting(t("Starting the virtual machine", "正在启动虚拟机")); film = Films.here
         DispatchQueue.global(qos: .userInitiated).async { do { try self.launch() } catch { self.set(.failed(error.localizedDescription)) } }
     }
-    private func set(_ s: State) { DispatchQueue.main.async { if case .failed = self.state { return }; if s == .ended, self.closing { exit(0) }; if s == .running, self.film != nil { withAnimation(.easeOut(duration: 0.5)) { self.state = s } } else { self.state = s } } }
+    private func set(_ s: State) { DispatchQueue.main.async { if case .failed = self.state { return }; if s == .ended, self.closing { exit(0) }; self.lock.lock(); self.live = s == .running; self.lock.unlock(); if s == .running, self.film != nil { withAnimation(.easeOut(duration: 0.5)) { self.state = s } } else { self.state = s } } }
 
     /// How much memory the machine gets. iOS ends an app that takes more than it may; memory that lies in a file of the app does not count, but it wears the storage and is slower.
     private func memory() -> (Int, Bool) { let may = Int(os_proc_available_memory() >> 20), room = may - 700, want = Settings.memory; if Settings.stored == 1 { return (want > 0 ? want : 4096, true) }
@@ -106,11 +114,11 @@ final class Machine: ObservableObject {
         try join(); try screen.connect(Wire("v"))
     }
     private lazy var began = (box: Settings.box, apps: Apps.chosen(Settings.box)) // which HarmonyOS this run is, and the choice of apps it began with
-    private func join() throws { let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); let p = Phone(try Wire("dev"), trust: Install.trust, apps: { [began] in began.apps ?? "" }, shared: share, lend: lend); p.light.say = { [weak self] v in self?.say("L \(v)") }; phone = p; asked(); tellTime(); Thread.detachNewThread { self.listen(c) }; if Settings.turns, !lies { DispatchQueue.main.async { UIDevice.current.beginGeneratingDeviceOrientationNotifications(); NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.turn() }; self.turn() } } }
+    private func join() throws { let c = try Wire("ctl"); lock.lock(); ctl = c; lock.unlock(); sound = Sound(try Wire("snd")); let p = Phone(try Wire("dev"), trust: Install.trust, apps: { [began] in began.apps ?? "" }, shared: share, lend: lend); p.light.say = { [weak self] v in self?.say("L \(v)") }; lock.lock(); phone = p; lock.unlock(); asked(); tellTime(); Thread.detachNewThread { self.listen(c) }; if Settings.turns, !lies { DispatchQueue.main.async { UIDevice.current.beginGeneratingDeviceOrientationNotifications(); NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.turn() }; self.turn() } } }
     /// Quarters as Android counts them. The app itself stays upright: HarmonyOS turns its own pages.
     private func turn() { let q: Int; switch UIDevice.current.orientation { case .portrait: q = 0; case .landscapeLeft: q = 1; case .landscapeRight: q = 3; case .portraitUpsideDown: guard UIDevice.current.userInterfaceIdiom == .pad else { return }; q = 2; default: return }; if q != turned { turned = q; say("V \(q)") } }
     /// The machine stands still while the app is in the background.
-    private var hold: (@convention(c) (Int32) -> Void)?; func rest(_ on: Bool) { if on { screen.rest(true) }; phone?.rest(on); hold?(on ? 1 : 0); if !on { screen.rest(false) } }
+    private var hold: (@convention(c) (Int32) -> Void)?; func rest(_ on: Bool) { if on { screen.rest(true) }; currentPhone()?.rest(on); currentHold()?(on ? 1 : 0); if !on { screen.rest(false) } }
     /// With JIT: Droidmony's own engine.
     private func fast(_ run: URL) throws {
         let e = try Engine.Own(), has = Int(ProcessInfo.processInfo.physicalMemory >> 20), stood = Files.before == "jit", jit = (has > 11000 && !stood ? 512 : 256) << 20 /* when it is full everything is translated anew, with all processors standing still. But the debugger writes to each page of it while the app stands still, and all of it counts for the app: with 1024 (0.1.3 test 1 and 2) a phone got no further than here. Half of it if the last start has ended here */; func own(_ s: String) -> UnsafePointer<CChar> { UnsafePointer(strdup(s)!) }
@@ -123,8 +131,8 @@ final class Machine: ObservableObject {
         var disks: Int32 = 0; withUnsafeMutableBytes(of: &c.disk) { r in let d = r.bindMemory(to: DmDisk.self); var k = 0; func add(_ n: String, _ u: URL, _ ro: Bool) { d[k] = DmDisk(name: own(n), path: own(u.path), readonly: ro ? 1 : 0); k += 1 }
             for p in Firmware.wanted where Files.has(Files.image(p)) { add(p, Files.image(p), true) }; add("guest", Files.resource("guest.erofs"), true); add("data", Files.data, false); disks = Int32(k) }; c.disks = disks
         c.me = Unmanaged.passUnretained(screen).toOpaque(); c.picture = { me, p, w, h, row in guard let me, let p else { return }; Unmanaged<Screen>.fromOpaque(me).takeUnretainedValue().show(p, Int(w), Int(h), Int(row)) }
-        c.layers = { me, n, l, k, w, h in guard let me else { return }; Unmanaged<Screen>.fromOpaque(me).takeUnretainedValue().show(n, UnsafeBufferPointer(start: l, count: Int(k)), Int(w), Int(h)) }; screen.shown = e.shown; screen.stay = 0.9 / Double(max(1, Settings.fps)) // a little less than one: the panel makes whole steps of it
-        hold = e.hold; share = { e.shared($0, $1) }; lend = { id, use in var n = 0, hold: Int32 = -1; let p = e.borrow(id, &n, &hold); use(p.map { ($0, n) }); if p != nil { e.back(hold) } }
+        c.layers = { me, n, l, k, w, h in guard let me else { return }; Unmanaged<Screen>.fromOpaque(me).takeUnretainedValue().show(n, UnsafeBufferPointer(start: l, count: Int(k)), Int(w), Int(h)) }; screen.shown = e.shown; screen.stay = 0.9 / Double(max(1, startFps)) // a little less than one: the panel makes whole steps of it
+        lock.lock(); hold = e.hold; lock.unlock(); share = { e.shared($0, $1) }; lend = { id, use in var n = 0, hold: Int32 = -1; let p = e.borrow(id, &n, &hold); use(p.map { ($0, n) }); if p != nil { e.back(hold) } }
         var known = -1; func warmth() { let p = ProcessInfo.processInfo, h = max(p.thermalState.rawValue, Settings.cool ? 2 : 0); e.heat(Int32(h)); if h != known { known = h; print("heat: \(p.thermalState.rawValue), the engine is told \(h)") } }; warmth()
         for n in [ProcessInfo.thermalStateDidChangeNotification, .NSProcessInfoPowerStateDidChange, UserDefaults.didChangeNotification] { NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { _ in warmth() } }
         try Engine.run(e, c, folder: run) { r in print("end: \(r)"); Files.remove(run); if r == 2 { Files.doing("gave up"); self.set(.failed(t("The engine has given up; the logs say more.", "引擎已停止运行，详情见日志。"))) } else { Files.remove(Files.flag); self.set(.ended) } }
@@ -135,16 +143,19 @@ final class Machine: ObservableObject {
     func seen(_ on: Bool) { if running, state != .ended, Files.has(Files.flag) { Files.doing(on ? (up ? "run" : "boot") : "rest") } }
     private func words() -> String { // %XX for what a word of the kernel's command line cannot hold
         var ok = CharacterSet.alphanumerics; ok.insert(charactersIn: "-_./:+"); func e(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: ok.intersection(CharacterSet(charactersIn: Unicode.Scalar(33)...Unicode.Scalar(126)))) ?? "" }
-        let (l, s) = Machine.battery(); var m = ["w": "\(width)", "h": "\(height)", "hz": "\(Settings.fps)", "kind": kind.rawValue, "dpi": "\(lies ? height * 160 / Settings.desk : width * 160 / 360)", "zone": TimeZone.current.identifier, "battery": "\(l)", "charging": "\(s)", "apps": began.apps == nil ? "few" : "some", "slow": "\(Settings.slow)", "anim": Settings.moves ? "" : "0", "glass": "\(Settings.glass)", "film": Films.word, "drivers": UserDefaults.standard.bool(forKey: "oldDrivers") ? "old" : ""]
+        let (l, s) = startBattery; var m = ["w": "\(width)", "h": "\(height)", "hz": "\(startFps)", "kind": kind.rawValue, "dpi": "\(lies ? height * 160 / Settings.desk : width * 160 / 360)", "zone": TimeZone.current.identifier, "battery": "\(l)", "charging": "\(s)", "apps": began.apps == nil ? "few" : "some", "slow": "\(Settings.slow)", "anim": Settings.moves ? "" : "0", "glass": "\(Settings.glass)", "film": Films.word, "drivers": UserDefaults.standard.bool(forKey: "oldDrivers") ? "old" : ""]
         for (k, v) in ["device.name": "name", "device.model": "model", "device.serial": "serial"] { m[k] = Settings.text(v) }
         return "console=ttyAMA0 loglevel=6 panic=-1 " + m.filter { !$0.value.isEmpty }.map { "drmy.\($0.key)=\(e($0.value))" }.sorted().joined(separator: " ") }
     /// Android's numbers for the battery's state: 1 charging, 2 discharging, 4 full.
     static func battery() -> (Int, Int) { let d = UIDevice.current; let l = d.batteryLevel < 0 ? 100 : Int(d.batteryLevel * 100 + 0.5); return (l, d.batteryState == .full ? 4 : d.batteryState == .charging ? 1 : d.batteryState == .unknown ? 4 : 2) }
 
-    private func listen(_ c: Wire) { var b = Data(); while let d = c.some(65536) { b.append(d); while let i = b.firstIndex(of: 10) { heard(String(decoding: b[b.startIndex ..< i], as: UTF8.self)); b = Data(b[(i + 1)...]) } } }
+    private func listen(_ c: Wire) {
+        defer { lock.lock(); let rest = waiting; waiting = [:]; if ctl === c { ctl = nil }; lock.unlock(); for (_, f) in rest { f("") } }
+        var b = Data(); while let d = c.some(65536) { b.append(d); while let i = b.firstIndex(of: 10) { heard(String(decoding: b[b.startIndex ..< i], as: UTF8.self)); b = Data(b[(i + 1)...]) } }
+    }
     private func heard(_ l: String) { let w = l.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false).map(String.init); DispatchQueue.main.async { self.boot.heard() }; switch w[0] {
         case "hello": tellTime(); set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS")))
-        case "state": switch w.count > 1 ? w[1] : "" { case "preparing": set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS"))); case "cleaning": DispatchQueue.main.async { self.boot.cleaned = true }; case "starting": set(.starting(t("HarmonyOS is starting", "HarmonyOS正在启动"))); DispatchQueue.main.async { self.boot.programs = 0; self.boot.apps = 0; self.boot.had = 0; self.boot.desktop = false }; case "running": set(.running); DispatchQueue.main.async { self.up = true; if Files.before("boot") { Files.doing("run") } }; phone?.light.start(); case "stopping", "off": set(.stopping); default: break }
+        case "state": switch w.count > 1 ? w[1] : "" { case "preparing": set(.starting(t("Preparing HarmonyOS", "正在准备HarmonyOS"))); DispatchQueue.main.async { self.asleep = false }; case "cleaning": DispatchQueue.main.async { self.boot.cleaned = true }; case "starting": set(.starting(t("HarmonyOS is starting", "HarmonyOS正在启动"))); DispatchQueue.main.async { self.asleep = false; self.boot.programs = 0; self.boot.apps = 0; self.boot.had = 0; self.boot.desktop = false }; case "running": set(.running); DispatchQueue.main.async { self.up = true; if Files.before("boot") { Files.doing("run") } }; currentPhone()?.light.start(); case "stopping", "off": set(.stopping); default: break }
         case "apps": if w.count == 3, let n = Int(w[1]), let all = Int(w[2]) { DispatchQueue.main.async { if n > self.boot.apps { self.boot.stuck = nil }; if self.boot.apps == 0 { self.boot.had = n }; self.boot.apps = n; self.boot.all = all } }
         case "offer": if w.count == 3 { Apps.offered(w[2]) }
         case "chosen": if let c = began.apps { Apps.done(began.box, c) }
@@ -162,9 +173,13 @@ final class Machine: ObservableObject {
         case "R": guard w.count == 3 else { return }; lock.lock(); let f = waiting.removeValue(forKey: w[1]); lock.unlock(); f?(w[2].replacingOccurrences(of: "\\\\", with: "\u{1}").replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\u{1}", with: "\\"))
         default: break } }
     private let out = DispatchQueue(label: "orders", qos: .userInteractive) // the machine may be slow to listen
-    func say(_ l: String) { guard let c = ctl else { return }; out.async { c.send(Data((l + "\n").utf8)) } }
+    func say(_ l: String) { guard let c = currentCtl() else { return }; out.async { c.send(Data((l + "\n").utf8)) } }
     /// Runs a command: in HarmonyOS, or beside it with the tools of the virtual machine.
-    func run(_ c: String, inside: Bool, _ done: @escaping (String) -> Void) { lock.lock(); n += 1; let id = "\(n)"; waiting[id] = done; lock.unlock(); say("\(inside ? "C" : "X") \(id) " + c.replacingOccurrences(of: "\n", with: "; ")) }
+    func run(_ c: String, inside: Bool, _ done: @escaping (String) -> Void) {
+        lock.lock(); guard let wire = ctl else { lock.unlock(); done(""); return }; n += 1; let id = "\(n)"; waiting[id] = done; lock.unlock()
+        let cmd = "\(inside ? "C" : "X") \(id) " + c.replacingOccurrences(of: "\n", with: "; ") + "\n"
+        out.async { if !wire.send(Data(cmd.utf8)) { self.lock.lock(); let f = self.waiting.removeValue(forKey: id); self.lock.unlock(); f?("") } }
+    }
     /// For tests (ios/tools/vphone.py, "run"), where the switch is on: what is written into ask.txt is done in HarmonyOS, answer.txt is what it said.
     private func asked() { guard UserDefaults.standard.bool(forKey: "asks") else { return }; let a = Files.logs.appendingPathComponent("ask.txt"), o = Files.logs.appendingPathComponent("answer.txt"); Thread.detachNewThread { [weak self] in while let self { Thread.sleep(forTimeInterval: 1); guard let c = try? String(contentsOf: a, encoding: .utf8), !c.isEmpty else { continue }; Files.remove(a); self.run(c.trimmingCharacters(in: .whitespacesAndNewlines), inside: true) { r in try? r.write(to: o, atomically: true, encoding: .utf8) } } } }
     func finger(_ s: Int, _ p: CGPoint?) { if let p { say("T \(s) \(max(0, min(width - 1, Int(p.x)))) \(max(0, min(height - 1, Int(p.y))))") } else { say("U \(s)") } }
@@ -174,6 +189,7 @@ final class Machine: ObservableObject {
     func tellTime() { say("N \(Int64(Date().timeIntervalSince1970 * 1000))") }
     func tellBattery() { let (l, s) = Machine.battery(); say("B \(l) \(s)") }
     /// Out of a start that gets nowhere: the machine writes what it still has, then the app ends.
-    func close() { closing = true; Files.remove(Files.flag); say("H"); DispatchQueue.main.asyncAfter(deadline: .now() + 5) { exit(0) } }
-    func off() { say("OFF") }; func pull() { say("H"); DispatchQueue.main.asyncAfter(deadline: .now() + 15) { Files.remove(Files.flag); exit(0) } } // if it does not even do that
+    func close() { closing = true; Files.remove(Files.flag); guard currentCtl() != nil else { exit(0) }; set(.stopping); say("H"); DispatchQueue.main.asyncAfter(deadline: .now() + 5) { exit(0) } }
+    func off() { guard currentCtl() != nil else { close(); return }; set(.stopping); say("OFF") }
+    func pull() { Files.remove(Files.flag); guard currentCtl() != nil else { exit(0) }; set(.stopping); say("H"); DispatchQueue.main.asyncAfter(deadline: .now() + 15) { if case .failed = self.state { return }; if self.state != .ended { exit(0) } } } // if it does not even do that
 }

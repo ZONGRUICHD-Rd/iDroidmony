@@ -1378,7 +1378,7 @@
      }
      free(m->slots);
      free(m->slot_site);
-@@ -278,7 +417,17 @@
+@@ -278,7 +417,19 @@
      free(m->slot_cond);
      free(m->slot_xa);
      free(m->slot_xpa);
@@ -1388,6 +1388,8 @@
 +    if (m->locks_initialized) {
 +        pthread_mutex_destroy(&m->big_mu);
 +        pthread_cond_destroy(&m->big_cv);
++        pthread_mutex_destroy(&m->kicker_mu);
++        pthread_cond_destroy(&m->kicker_cv);
 +        pthread_mutex_destroy(&m->dev_mu);
 +        pthread_mutex_destroy(&m->tr_mu);
 +        pthread_mutex_destroy(&m->stw_mu);
@@ -1397,7 +1399,7 @@
  }
  
  int hv_machine_add_ram(HvMachine *m, uint64_t pa, uint64_t size, void *host, int readonly) {
-@@ -295,8 +444,11 @@
+@@ -295,8 +446,11 @@
      r->code_pages = calloc((size_t)1 << r->pages_log2, 1);
      if (!m->main_ram || size > m->main_ram->size) m->main_ram = r;
      r->page_gen = calloc(pages, sizeof *r->page_gen);
@@ -1410,7 +1412,7 @@
  }
  
  int hv_machine_add_mmio(HvMachine *m, uint64_t pa, uint64_t size, void *opaque,
-@@ -329,7 +481,7 @@
+@@ -329,7 +483,7 @@
         finish with the old code, as it would with a real instruction pipeline. */
      r->code_pages[pg] = 0;
      __atomic_add_fetch(&r->page_gen[pg], 1, __ATOMIC_SEQ_CST);
@@ -1419,7 +1421,7 @@
      if (hv_smc_counts && pg < hv_smc_pages) {
          hv_smc_counts[pg]++;
          uint64_t caller = hv_self ? hv_self->pc : 0;
-@@ -341,27 +493,31 @@
+@@ -341,27 +495,31 @@
         (whose next chain finds the new translation). Under the translation lock,
         as chaining them is: one that saw the old generation is done by now. */
      pthread_mutex_lock(&m->tr_mu);
@@ -1464,7 +1466,7 @@
      for (int i = 0; i < m->ncpus; i++) {
          HvCpu *c = m->cpus[i];
          if (!c) continue;
-@@ -369,13 +525,19 @@
+@@ -369,13 +527,19 @@
             or no CPU running yet) it is a request, or a running CPU could read a
             half-written entry and jump into the wrong code. */
          if (c == hv_self) {
@@ -1488,7 +1490,7 @@
      /* Make a running chain leave (chains stay patched: see chain() in dispatch.c). */
      hv_machine_kick_all(m);
  }
-@@ -466,6 +628,7 @@
+@@ -466,6 +630,7 @@
      memset((char *)cpu + b + sizeof cpu->pc_state, 0, sizeof *cpu - b - sizeof cpu->pc_state);
      cpu->m = m;
      cpu->index = index;
@@ -1496,7 +1498,7 @@
      cpu->pc_state = &m->percpu[index];
      m->cpus[index] = cpu;
      if (m->ncpus <= (int)index) m->ncpus = (int)index + 1;
-@@ -491,6 +654,10 @@
+@@ -491,6 +656,10 @@
      cpu->exit_routine = (uint64_t)hv_exit;
      cpu->helper_routine = (uint64_t)hv_helper_entry;
      cpu->helper_thunk = (uint64_t)hv_helper_thunk;
@@ -1507,7 +1509,7 @@
      cpu->chain_thunk = (uint64_t)hv_chain_thunk;
      cpu->ijc_thunk = (uint64_t)hv_ijc_thunk;
      cpu->xjump_thunk = (uint64_t)hv_xjump_thunk;
-@@ -499,6 +666,7 @@
+@@ -499,6 +668,7 @@
      cpu->daif = HV_PSTATE_DAIF;
      cpu->excl_addr = ~0ull;
      /* Architectural reset value has the MMU and caches off; RES1 bits set. */
@@ -2558,7 +2560,7 @@
 +    HvPerCpu *p = cpu->pc_state;
 +    uint32_t insn = info->insn, el, spsel;
 +    int svc = (info->op & 0xff) == HV_OP_EXCEPTION;
-+    if (svc && ((insn & 0xffe0001f) != 0xd4000001 || cpu->el)) return NULL;
++    if (svc ? ((insn & 0xffe0001f) != 0xd4000001 || cpu->el) : !cpu->el) return NULL;
 +    if (!p || !m->chain || m->stats_interval || m->trace || m->log || cpu->halted || cpu->off ||
 +        __atomic_load_n(&cpu->exit_req, __ATOMIC_RELAXED) || __atomic_load_n(&m->flush_pending, __ATOMIC_RELAXED) || __atomic_load_n(&m->stw_active, __ATOMIC_RELAXED))
 +        return NULL; /* a timer that is due sets exit_req */
@@ -3802,6 +3804,14 @@
      if ((e->flags & HV_BLOCK_FPOFF) && kind != HV_INSN_UNDEFINED && is_fp_insn(insn)) {
          put_helper(e, pc, insn, HV_OP_FPTRAP);
          return 1;
+@@ -1824,6 +1936,6 @@
+         return 1;
+     case HV_INSN_ERET:
+-        put_helper(e, pc, insn, HV_OP_ERET);
++        put_helper(e, pc, insn, (e->flags & HV_BLOCK_EL1) ? HV_OP_ERET : HV_OP_UNDEF);
+         put_exit(e, pc + 4);
+         return 1;
+     case HV_INSN_UNDEFINED:
 @@ -1844,7 +1956,7 @@
  /* The hot-part branch at `at` to the next cold word. TBZ and TBNZ reach only 32 KB, so they
     go through one word at the end of the hot part. */
@@ -4778,6 +4788,24 @@
      ldr x1, [x7, #8]
      ldr w2, [x7]
      and w2, w2, #0x7fffffff
+@@ -420,15 +623,17 @@
+ // hv_fp_enter(cpu): the guest's FPCR and FPSR into the host registers.
+ _hv_fp_enter:
++    add x0, x0, #CPU_BIAS_PAGES, lsl #12
+     ldr x1, [x0, #CPU_FPCR]
+     msr fpcr, x1
+     ldr x1, [x0, #CPU_FPSR]
+     msr fpsr, x1
+     ret
+ 
+ // hv_fp_leave(cpu): and back into the HvCpu.
+ _hv_fp_leave:
++    add x0, x0, #CPU_BIAS_PAGES, lsl #12
+     mrs x1, fpcr
+     str x1, [x0, #CPU_FPCR]
+     mrs x1, fpsr
+     str x1, [x0, #CPU_FPSR]
+     ret
 --- a/host/jit_region.c
 +++ b/host/jit_region.c
 @@ -91,6 +91,38 @@
