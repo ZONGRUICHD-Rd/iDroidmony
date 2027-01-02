@@ -20,6 +20,7 @@
 	<key>CADisableMinimumFrameDurationOnPhone</key><true/>
 	<key>UILaunchScreen</key><dict/>
 	<key>UIRequiresFullScreen</key><true/>
+	<key>UIApplicationSupportsIndirectInputEvents</key><true/>
 	<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 	<key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string></array>
 	<key>NSCameraUsageDescription</key><string>HarmonyOS' camera app takes its pictures with this camera. 供HarmonyOS中的相机使用。</string>

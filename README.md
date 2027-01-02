@@ -19,7 +19,7 @@ iOSmony starts HUAWEI's own HarmonyOS 7, the one of the Pura 70 Pro+, on an iPho
 - **The phone's own parts (new):** cameras and flashlight, microphone, vibration, motion sensors, shared brightness, turning the screen, and films (H.264, H.265) decoded by the video chip.
 - **Installing `.hap`, `.hsp` and `.app` files (new)**, signed on the phone where nobody has signed them.
 - **Files in and out, a shell, several HarmonyOS side by side, publishers you trust, a gauge for speed and memory (new).**
-- **HarmonyOS for computers (new, for trying out):** the MateBook Pro's firmware, with its desktop and windows, on the iPhone's side and with a computer's keyboard on the screen.
+- **HarmonyOS for computers (new, for trying out):** the MateBook Pro's firmware, with its desktop and windows, on the iPhone's side, with a computer's keyboard on the screen and the screen as a touchpad. **Written, but not yet started with the real firmware.**
 
 ## What is missing
 
@@ -102,6 +102,7 @@ These are in the menu while HarmonyOS runs (three fingers down from the top), or
 | have a second HarmonyOS with its own apps and data | first screen › Several HarmonyOS |
 | use HarmonyOS for computers | before the first download: choose “Computer” on the first screen. Later: first screen › Several HarmonyOS › Another one for computers. Its firmware is a download of its own (12 GB), needs 17.5 GB of free space and takes about 13 GB afterwards |
 | bring up the computer's keyboard | menu › Keyboard; its bar moves it, the arrow puts it away |
+| move the pointer, click with the right button | menu › Touchpad: one finger moves, a tap clicks, two fingers tap for the right button and scroll, a tap and then holding drags. On an iPad a mouse works as well |
 | make everything on the computer's desktop larger or smaller | settings › Size of the desktop |
 | accept the apps of another publisher | first screen › Trusted publishers; only add certificates you trust |
 | switch camera, turning or shared brightness off | Settings › The phone's parts (the video chip: Settings › Advanced) |

@@ -90,7 +90,7 @@ private final class Asks { weak var v: ScreenView?; init(_ v: ScreenView) { self
 final class ScreenView: UIView, UIKeyInput {
     private let machine: Machine; private var fingers: [UITouch: Int] = [:]; private var three: [UITouch: CGPoint] = [:], taken = false; var menu: () -> Void = {}
     override class var layerClass: AnyClass { CAMetalLayer.self }
-    init(_ m: Machine) { machine = m; super.init(frame: .zero); let l = layer as! CAMetalLayer; l.device = MTLCreateSystemDefaultDevice(); l.pixelFormat = .bgra8Unorm; l.framebufferOnly = true; l.maximumDrawableCount = 3; l.isOpaque = true; l.backgroundColor = UIColor.black.cgColor; isMultipleTouchEnabled = true; isOpaque = true }
+    init(_ m: Machine) { machine = m; super.init(frame: .zero); let l = layer as! CAMetalLayer; l.device = MTLCreateSystemDefaultDevice(); l.pixelFormat = .bgra8Unorm; l.framebufferOnly = true; l.maximumDrawableCount = 3; l.isOpaque = true; l.backgroundColor = UIColor.black.cgColor; isMultipleTouchEnabled = true; isOpaque = true; listen() }
     required init(coder: NSCoder) { fatalError() }
     /// Where the picture lies in the view: as large as possible, never out of shape.
     private var place: CGRect { let w = CGFloat(machine.width), h = CGFloat(machine.height), k = min(bounds.width / w, bounds.height / h); return CGRect(x: (bounds.width - w * k) / 2, y: (bounds.height - h * k) / 2, width: w * k, height: h * k) }
@@ -103,17 +103,28 @@ final class ScreenView: UIView, UIKeyInput {
     private func lay() { guard bounds.width > 0, bounds.height > 0, let w = window else { return }; let l = layer as! CAMetalLayer, k = w.screen.nativeScale; l.contentsScale = k; l.drawableSize = CGSize(width: (bounds.width * k).rounded(), height: (bounds.height * k).rounded()); machine.screen.attach(l) }
 
     // ---- fingers ----  three from the top open Droidmony's menu; HarmonyOS no longer has them then
-    private func point(_ t: UITouch) -> CGPoint { let q = t.location(in: self), r = place; return CGPoint(x: (q.x - r.minX) / r.width * CGFloat(machine.width), y: (q.y - r.minY) / r.height * CGFloat(machine.height)) }
-    override func touchesBegan(_ ts: Set<UITouch>, with e: UIEvent?) { for t in ts { three[t] = t.location(in: self); guard !taken, let s = (0 ..< 10).first(where: { k in !fingers.values.contains(k) }) else { continue }; fingers[t] = s; machine.finger(s, point(t)) } }
+    private func point(_ t: UITouch) -> CGPoint { inside(t.location(in: self)) }
+    private func inside(_ q: CGPoint) -> CGPoint { let r = place; return CGPoint(x: (q.x - r.minX) / r.width * CGFloat(machine.width), y: (q.y - r.minY) / r.height * CGFloat(machine.height)) }
+    /// The screen is a touchpad, for a computer's HarmonyOS.
+    var pads = false { didSet { if pads != oldValue { for (_, s) in fingers { machine.finger(s, nil) }; fingers = [:]; pad.cancel(); if pads { machine.say("M 1 0"); machine.say("M -1 0") /* HarmonyOS shows the pointer */ } } } }
+    private lazy var pointer = Pointer(machine); private lazy var pad = Pad(pointer) { [unowned self] in CGFloat(machine.width) / max(1, place.width) }
+    /// A mouse, where iOS tells of one: over the picture, with its buttons, and its wheel.
+    private func listen() { let h = UIHoverGestureRecognizer(target: self, action: #selector(hover(_:))), w = UIPanGestureRecognizer(target: self, action: #selector(turn(_:))); w.allowedScrollTypesMask = .all; w.allowedTouchTypes = []; addGestureRecognizer(h); addGestureRecognizer(w); addInteraction(UIPointerInteraction(delegate: self)) }
+    @objc private func hover(_ g: UIHoverGestureRecognizer) { if machine.lies, g.state == .began || g.state == .changed { pointer.go(inside(g.location(in: self))) } }
+    @objc private func turn(_ g: UIPanGestureRecognizer) { let d = g.translation(in: self); g.setTranslation(.zero, in: self); pointer.wheel(CGPoint(x: d.x * 3, y: d.y * 3)) }
+    private func mouse(_ ts: Set<UITouch>, _ e: UIEvent?, _ up: Bool) -> Set<UITouch> { let m = machine.lies ? ts.filter { $0.type == .indirectPointer } : []; if let t = m.first { pointer.go(point(t)); let b = e?.buttonMask.rawValue ?? 0; pointer.buttons(up ? 0 : b & 7 == 0 ? 1 : b & 7) }; return m.isEmpty ? ts : ts.subtracting(m) }
+
+    override func touchesBegan(_ ts: Set<UITouch>, with e: UIEvent?) { let ts = mouse(ts, e, false); if pads, !taken { pad.down(ts, self) }
+        for t in ts { three[t] = t.location(in: self); guard !taken, !pads, let s = (0 ..< 10).first(where: { k in !fingers.values.contains(k) }) else { continue }; fingers[t] = s; machine.finger(s, point(t)) } }
     override func touchesMoved(_ ts: Set<UITouch>, with e: UIEvent?) {
-        if !taken, three.count == 3, three.allSatisfy({ $0.value.y < bounds.height * 0.3 && $0.key.location(in: self).y - $0.value.y > 60 }) { taken = true; for (_, s) in fingers { machine.finger(s, nil) }; fingers = [:]; UIImpactFeedbackGenerator(style: .medium).impactOccurred(); menu() }
-        for t in ts { if let s = fingers[t] { machine.finger(s, point(t)) } } }
-    override func touchesEnded(_ ts: Set<UITouch>, with e: UIEvent?) { for t in ts { three[t] = nil; if let s = fingers.removeValue(forKey: t) { machine.finger(s, nil) } }; if three.isEmpty { taken = false } }
-    override func touchesCancelled(_ ts: Set<UITouch>, with e: UIEvent?) { touchesEnded(ts, with: e) }
+        let ts = mouse(ts, e, false); if !taken, three.count == 3, three.allSatisfy({ $0.value.y < bounds.height * 0.3 && $0.key.location(in: self).y - $0.value.y > 60 }) { taken = true; for (_, s) in fingers { machine.finger(s, nil) }; fingers = [:]; if pads { pad.cancel() }; UIImpactFeedbackGenerator(style: .medium).impactOccurred(); menu() }
+        if pads { if !taken { pad.move(ts, self) }; return }; for t in ts { if let s = fingers[t] { machine.finger(s, point(t)) } } }
+    override func touchesEnded(_ ts: Set<UITouch>, with e: UIEvent?) { let ts = mouse(ts, e, true); if pads { pad.up(ts) }; for t in ts { three[t] = nil; if let s = fingers.removeValue(forKey: t) { machine.finger(s, nil) } }; if three.isEmpty { taken = false } }
+    override func touchesCancelled(_ ts: Set<UITouch>, with e: UIEvent?) { if pads { pad.cancel() }; touchesEnded(ts, with: e) }
 
     // ---- keys ----  the keyboard of the phone for Latin letters (HarmonyOS has one of its own for everything), and real keyboards
     override var canBecomeFirstResponder: Bool { true }
-    var typing = false { didSet { reloadInputViews() } }; private let none = UIView(); override var inputView: UIView? { typing ? nil : none }
+    var typing = false { didSet { reloadInputViews(); if typing { machine.key(0, true) /* the keyboard is there before the first key */ } } }; private let none = UIView(); override var inputView: UIView? { typing ? nil : none }
     var hasText: Bool { true }; var autocorrectionType: UITextAutocorrectionType = .no; var autocapitalizationType: UITextAutocapitalizationType = .none; var keyboardType: UIKeyboardType = .asciiCapable
     func insertText(_ s: String) { for c in s { guard let (k, up) = Keys.of(c) else { continue }; if up { machine.key(42, true) }; machine.key(k, true); machine.key(k, false); if up { machine.key(42, false) } } }
     func deleteBackward() { machine.key(14, true); machine.key(14, false) }
@@ -123,6 +134,9 @@ final class ScreenView: UIView, UIKeyInput {
     private func keys(_ ps: Set<UIPress>, _ on: Bool) -> Bool { var all = true; for p in ps { if let k = p.key, let c = Keys.hid[Int(k.keyCode.rawValue)] { machine.key(c, on) } else { all = false } }; return all }
 }
 
+/// HarmonyOS draws its own pointer: no second one over it.
+extension ScreenView: UIPointerInteractionDelegate { func pointerInteraction(_ i: UIPointerInteraction, styleFor r: UIPointerRegion) -> UIPointerStyle? { machine.lies ? .hidden() : nil } }
+
 enum Keys {
     /// The numbers of USB keyboards -> the kernel's.
     static let hid: [Int: Int] = { var m: [Int: Int] = [:]; for (i, c) in [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 28, 1, 14, 15, 57, 12, 13, 26, 27, 43, 43, 39, 40, 41, 51, 52, 53, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 87, 88, 99, 70, 119, 110, 102, 104, 111, 107, 109, 106, 105, 108, 103].enumerated() { m[4 + i] = c }; for (i, c) in [29, 42, 56, 125, 97, 54, 100, 126].enumerated() { m[224 + i] = c }; return m }()
@@ -131,7 +145,7 @@ enum Keys {
 }
 
 struct ScreenBox: UIViewRepresentable {
-    let machine: Machine; @Binding var typing: Bool; let menu: () -> Void
+    let machine: Machine; @Binding var typing: Bool; var pads = false; let menu: () -> Void
     func makeUIView(context: Context) -> UIView { let v = ScreenView(machine); v.menu = menu; DispatchQueue.main.async { v.becomeFirstResponder() }; return v }
-    func updateUIView(_ u: UIView, context: Context) { guard let v = u as? ScreenView else { return }; v.menu = menu; if v.typing != typing { v.typing = typing; v.becomeFirstResponder() } }
+    func updateUIView(_ u: UIView, context: Context) { guard let v = u as? ScreenView else { return }; v.menu = menu; v.pads = pads; if v.typing != typing { v.typing = typing; v.becomeFirstResponder() } }
 }
