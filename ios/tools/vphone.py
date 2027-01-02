@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """vphone.py IPA OUT [key=value ...]: iOSmony in the running virtual iPhone (vphone.sh start). Puts the IPA in, with empty disks instead of HUAWEI's as start.sh does, starts the machine and brings pictures and logs to OUT.
 JIT is made ready as on a phone: a debugger holds the app and answers it just as ios/App/jit.js does in StikDebug. key=value: the app's switches, such as graphics=0."""
-import base64, json, os, plistlib, re, shutil, socket, struct, subprocess, sys, threading, time
+import gzip, base64, json, os, plistlib, re, shutil, socket, struct, subprocess, sys, threading, time
 ID = 'moe.n4tsu.droidmony.ios'; BOX = os.path.expanduser('~/.vphone/machines/droidmony/vphone.sock')
 def say(**what):
     s = socket.socket(socket.AF_UNIX); s.settimeout(300); s.connect(BOX); s.sendall(json.dumps(what).encode() + b'\n'); f = s.makefile('rb'); a = json.loads(f.readline()); s.close()
@@ -128,9 +128,18 @@ def main():
         with open('build/vphone/empty', 'wb') as f: f.truncate(4 << 20)
         for n in ('system', 'chip_prod', 'sys_prod', 'vendor'): push('build/vphone/empty', f'{firm}/{n}.img'); own(f'{firm}/{n}.img')
         rpc('files.write', path=f'{firm}/firmware.txt', content='test'); own(f'{firm}/firmware.txt')
+    likeness = d.pop('ext4', False) # a second HarmonyOS, for computers, whose parts are all ext4.gz: as far as the firmware is mounted
+    if likeness:
+        assert size(f'{firm}/pc-firmware.txt') < 0, 'the firmware of a computer is there'; d.update({'box': 1, 'boxes': [1], 'kind-1': 'pc'})
+        with gzip.open('ios/test/ext4.gz') as z, open('build/vphone/ext4', 'wb') as f: f.write(z.read())
+        for n in ('system', 'chip_prod', 'sys_prod', 'vendor'): push('build/vphone/ext4', f'{firm}/pc-{n}.img'); own(f'{firm}/pc-{n}.img')
+        rpc('files.write', path=f'{firm}/pc-firmware.txt', content='test'); own(f'{firm}/pc-firmware.txt')
     switches(home, d); pid = launch(); g = Debugger(); g.hold(pid); time.sleep(2); shot(out, 'home'); tap('Start', '启动'); g.serve(); t = time.time(); print('started', flush=True)
     while time.time() - t < minutes * 60:
         time.sleep(15); shot(out, '%04d' % (time.time() - t))
         if not rpc('processes.list', filter='Droidmony').get('total'): print(f'the app has ended after {time.time() - t:.0f} s'); break
     logs(home, out, 90)
+    if likeness:
+        rpc('apps.terminate', bundle_id=ID)
+        for n in ('pc-system.img', 'pc-chip_prod.img', 'pc-sys_prod.img', 'pc-vendor.img', 'pc-firmware.txt'): rpc('files.remove', path=f'{firm}/{n}')
 main()
