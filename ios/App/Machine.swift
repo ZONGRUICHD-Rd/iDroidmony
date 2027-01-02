@@ -68,7 +68,7 @@ final class Machine: ObservableObject {
     private(set) var width = 720, height = 1560; let screen = Screen(); private var ctl: Wire?, sound: Sound?; private(set) var phone: Phone?; private var lend: Phone.Lend?, share: ((UInt32, UnsafeMutablePointer<Int>) -> UnsafeMutableRawPointer?)?, turned = -1, waiting: [String: (String) -> Void] = [:], n = 0; private let lock = NSLock()
     private(set) var note = ""
     /// Which kind this run is of. A computer's lies on its side.
-    private(set) var kind = Kind.phone; var lies: Bool { kind == .pc }
+    private(set) var kind = Kind.phone; var lies: Bool { kind == .pc || UserDefaults.standard.bool(forKey: "lies") /* for tests with the firmware of a phone */ }
 
     let boot = Boot(); private var plain = false, closing = false
     /// `plain`: also without JIT, which takes hours.

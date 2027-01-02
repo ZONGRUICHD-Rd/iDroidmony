@@ -45,10 +45,10 @@ final class Setup: ObservableObject {
 func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
 struct Running: View {
-    @EnvironmentObject var m: Machine; @State private var menu = false; @State private var typing = false; @State private var logs = false; @State private var hint = true; @State private var sheet: Tool?; @AppStorage("gauge") private var gauge = false; @ObservedObject private var parcels = Parcels.it
+    @EnvironmentObject var m: Machine; @State private var menu = false; @State private var typing = false; @AppStorage("board") private var board = false; @State private var logs = false; @State private var hint = true; @State private var sheet: Tool?; @AppStorage("gauge") private var gauge = false; @ObservedObject private var parcels = Parcels.it
     enum Tool: Identifiable { case install, files, shell; var id: Self { self } }
     var body: some View {
-        ZStack { Color.black; ScreenBox(machine: m, typing: m.lies ? .constant(false) : $typing) { open(true) }
+        ZStack { Color.black; ScreenBox(machine: m, typing: m.lies ? .constant(false) : $typing) { open(true) }.onAppear { if m.lies { typing = board } }.onChange(of: typing) { v in if m.lies { board = v } } // a computer's keyboard is there again the next time
             if typing, m.lies, m.state == .running, !m.asleep { BoardBox(machine: m) { typing = false } }
             if m.asleep, m.state == .running { VStack(spacing: 8) { Image(systemName: "moon.fill").font(.largeTitle); Text(t("HarmonyOS' screen is off. Tap to wake it.", "HarmonyOS已熄屏，轻点唤醒。")) }.foregroundColor(.gray).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black).onTapGesture { m.press(116) } }
             if case .starting = m.state, let f = m.film { FilmBox(file: f) { Films.bad($0); m.film = nil }.id(f).transition(.opacity) }
