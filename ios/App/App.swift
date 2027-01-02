@@ -14,33 +14,35 @@ private let zhPhone = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
 
 struct Root: View {
     @EnvironmentObject var m: Machine
-    var body: some View { ZStack { if m.state == .off { Home() } else { Lying(on: m.lies) { Running() }.ignoresSafeArea() } }.onOpenURL { u in if u.isFileURL { Parcels.it.add([u], m) } }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in m.tellBattery() }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in m.tellBattery() } }
+    var body: some View { ZStack { if m.state == .off { Home() } else { Lying(on: m.lies) { Running() }.ignoresSafeArea() } }.onAppear { let machine = m; Turner.onBackground = { [weak machine] in machine?.rest(true) } }.onOpenURL { u in if u.isFileURL { Parcels.it.add([u], m) } }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in m.tellBattery() }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in m.tellBattery() } }
 }
 
 /// Getting the firmware onto the phone.
 final class Setup: ObservableObject {
     @Published var installed = Files.installed;     @Published var busy = false;     @Published var done: Double = 0;     @Published var speed = "";     @Published var trouble: String?;     @Published var about = (try? String(contentsOf: Files.about, encoding: .utf8)) ?? ""
-    private var source: Source?
+    private let lock = NSLock(); private var source: Source?, cancelled = false
     /// Another HarmonyOS was chosen, which may be of the other kind.
     func look() { guard !busy else { return }; installed = Files.installed; about = (try? String(contentsOf: Files.about, encoding: .utf8)) ?? ""; trouble = nil }
     func take(_ make: @escaping () throws -> Source) {
-        guard !busy else { return }; let kind = Boxes.kind, room = Firmware.offer(kind).room; busy = true; trouble = nil; done = 0; speed = ""; UIApplication.shared.isIdleTimerDisabled = true
+        guard !busy else { return }; let kind = Boxes.kind, room = Firmware.offer(kind).room; busy = true; trouble = nil; done = 0; speed = ""; lock.lock(); source = nil; cancelled = false; lock.unlock(); UIApplication.shared.isIdleTimerDisabled = true
         DispatchQueue.global(qos: .userInitiated).async {
             var bad: String?, info = ""
             do {
                 if Files.free > 0, Files.free < room { throw Trouble(t("Not enough room: \(size(room)) are needed, \(size(Files.free)) are free.", "空间不足：需要\(size(room))，可用\(size(Files.free))。")) }
-                let s = try make(); DispatchQueue.main.async { self.source = s }; let p = try Firmware.look(s); if let k = Firmware.kind(p.model), k != kind { throw Trouble(k == .pc ? t("This is the firmware of a computer. Choose “Computer” first.", "这是电脑版的固件，请先选择“电脑版”。") : t("This is the firmware of a phone. Choose “Phone” first.", "这是手机版的固件，请先选择“手机版”。")) }; Files.remove(Files.about(kind)); var last = Date(), was: Int64 = 0
+                let s = try make(); self.lock.lock(); self.source = s; let stop = self.cancelled; self.lock.unlock(); if stop { s.cancel(); throw CancellationError() }
+                let p = try Firmware.look(s); if let k = Firmware.kind(p.model), k != kind { throw Trouble(k == .pc ? t("This is the firmware of a computer. Choose “Computer” first.", "这是电脑版的固件，请先选择“电脑版”。") : t("This is the firmware of a phone. Choose “Phone” first.", "这是手机版的固件，请先选择“手机版”。")) }; Files.remove(Files.about(kind)); var last = Date(), was: Int64 = 0
                 try Firmware.unpack(s, p, kind, to: Files.home) { n in let now = Date(), dt = now.timeIntervalSince(last); if dt > 0.5 { let v = Double(n - was) / dt; last = now; was = n; let left = v > 0 ? Int(Double(p.packed - n) / v / 60) + 1 : 0; DispatchQueue.main.async { self.done = Double(n) / Double(p.packed); self.speed = "\(size(Int64(v)))/s · " + t("about \(left) min left", "约剩\(left)分钟") } } }
                 if kind == .pc { Spare.trim(Files.image("sys_prod", kind)) }
                 info = "\(p.model.split(separator: ";").first ?? "") \(p.version)"; try info.write(to: Files.about(kind), atomically: true, encoding: .utf8)
             } catch is CancellationError { bad = "" } catch { bad = error.localizedDescription }
+            self.lock.lock(); self.source = nil; self.lock.unlock()
             if bad != nil { for n in Firmware.wanted { Files.remove(Files.home.appendingPathComponent(kind.mark + n + ".part")) } }
-            DispatchQueue.main.async { self.busy = false; self.source = nil; self.look(); if let bad, !bad.isEmpty { self.trouble = bad }; UIApplication.shared.isIdleTimerDisabled = false } }
+            DispatchQueue.main.async { self.busy = false; self.look(); if let bad, !bad.isEmpty { self.trouble = bad }; UIApplication.shared.isIdleTimerDisabled = false } }
     }
-    func stop() { source?.cancel() }
-    func erase() { Files.remove(Files.data); Apps.forget(Settings.box, choice: false); UserDefaults.standard.removeObject(forKey: "installed-\(Settings.box)") }
+    func stop() { lock.lock(); cancelled = true; let s = source; lock.unlock(); s?.cancel() }
+    func erase() { guard !busy else { return }; Files.remove(Files.data); Apps.forget(Settings.box, choice: false); UserDefaults.standard.removeObject(forKey: "installed-\(Settings.box)") }
     /// The firmware of the kind that is chosen, and every HarmonyOS made with it.
-    func remove() { let k = Boxes.kind; for n in Firmware.wanted { Files.remove(Files.image(n, k)) }; Files.remove(Files.about(k)); Apps.offer = [:]; for b in Boxes.all.reversed() where Boxes.kind(b) == k { Boxes.remove(b) }; look() }
+    func remove() { guard !busy else { return }; let k = Boxes.kind; for n in Firmware.wanted { Files.remove(Files.image(n, k)) }; Files.remove(Files.about(k)); Apps.offer = [:]; for b in Boxes.all.reversed() where Boxes.kind(b) == k { Boxes.remove(b) }; look() }
 }
 func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
@@ -48,7 +50,7 @@ struct Running: View {
     @EnvironmentObject var m: Machine; @State private var menu = false; @State private var typing = false; @AppStorage("board") private var board = false; @AppStorage("pad") private var pad = false; @State private var logs = false; @State private var hint = true; @State private var sheet: Tool?; @AppStorage("gauge") private var gauge = false; @ObservedObject private var parcels = Parcels.it
     enum Tool: Identifiable { case install, files, shell; var id: Self { self } }
     var body: some View {
-        ZStack { Color.black; ScreenBox(machine: m, typing: m.lies ? .constant(false) : $typing, pads: m.lies && pad && m.state == .running) { open(true) }.onAppear { if m.lies { typing = board } }.onChange(of: typing) { v in if m.lies { board = v } } // a computer's keyboard is there again the next time
+        ZStack { Color.black; ScreenBox(machine: m, typing: m.lies ? .constant(false) : $typing, pads: m.lies && pad && m.state == .running, active: !menu && !logs && sheet == nil && m.state == .running && !m.asleep) { open(true) }.onAppear { if m.lies { typing = board } }.onChange(of: typing) { v in if m.lies { board = v } } // a computer's keyboard is there again the next time
             if typing, m.lies, m.state == .running, !m.asleep { BoardBox(machine: m) { typing = false } }
             if m.asleep, m.state == .running { VStack(spacing: 8) { Image(systemName: "moon.fill").font(.largeTitle); Text(t("HarmonyOS' screen is off. Tap to wake it.", "HarmonyOS已熄屏，轻点唤醒。")) }.foregroundColor(.gray).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black).onTapGesture { m.press(116) } }
             if case .starting = m.state, let f = m.film { FilmBox(file: f) { Films.bad($0); m.film = nil }.id(f).transition(.opacity) }
@@ -63,7 +65,7 @@ struct Running: View {
             if case .starting = m.state, !menu { VStack { HStack { Spacer(); Button { open(true) } label: { Image(systemName: "ellipsis").font(.title3.weight(.medium)).foregroundColor(.white).frame(width: 44, height: 44).glass(Circle(), live: true) }.buttonStyle(.plain).accessibilityLabel(t("Menu", "菜单")).padding(20).padding(.top, 36) }; Spacer() } }
             if menu { Panel(typing: $typing, gauge: $gauge, close: { open(false) }, show: { sheet = $0 }, logs: { logs = true }).transition(.opacity) }
         }.environment(\.colorScheme, .dark)
-        .statusBar(hidden: true).persistentHidden().onAppear { UIApplication.shared.isIdleTimerDisabled = true }.onChange(of: m.state) { s in if s == .running { parcels.deliver(m) } }
+        .statusBar(hidden: true).persistentHidden().onAppear { UIApplication.shared.isIdleTimerDisabled = true }.onChange(of: m.state) { s in if s == .running { parcels.deliver(m) } }.onChange(of: m.asleep) { if $0, !m.lies { typing = false } }.onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in if !m.lies, typing, !logs, sheet == nil { typing = false } }
         .sheet(isPresented: $logs) { LogsPage() }.sheet(item: $sheet) { p in switch p { case .install: InstallPage(); case .files: FilesPage(); case .shell: ShellPage() } }
     }
     private func open(_ on: Bool) { withAnimation(.easeOut(duration: 0.2)) { menu = on } }
@@ -86,8 +88,7 @@ struct Panel: View {
                     key("lock.fill", t("Screen off", "锁屏")) { m.press(116); close() }
                     key("keyboard", t("Keyboard", "键盘"), on: typing) { typing.toggle(); close() }
                     if m.lies { key("rectangle.and.hand.point.up.left.fill", t("Touchpad", "触控板"), on: pad) { pad.toggle(); close() } }
-                    if runs { key("plus.app", t("Install apps", "安装应用")) { close(); show(.install) }; key("folder.fill", t("Files", "文件")) { close(); show(.files) } }
-                    key("terminal.fill", t("Shell", "终端")) { close(); show(.shell) }
+                    if runs { key("plus.app", t("Install apps", "安装应用")) { close(); show(.install) }; key("folder.fill", t("Files", "文件")) { close(); show(.files) }; key("terminal.fill", t("Shell", "终端")) { close(); show(.shell) } }
                     key("gauge.with.needle", t("Figures", "性能信息"), on: gauge) { gauge.toggle(); close() }
                     key("doc.text", t("Logs", "日志")) { close(); logs() }
                     key("power", t("Switch off", "关机"), colour: .red) { off = true }
@@ -110,7 +111,7 @@ extension View { @ViewBuilder func persistentHidden() -> some View { if #availab
 struct LogsPage: View {
     @EnvironmentObject var m: Machine; @State private var which = "machine.log"; @State private var text = ""; private let own = ["machine.log", "qemu.log", "last-machine.log", "last-qemu.log"]
     var body: some View { VStack(spacing: 0) {
-        Picker("", selection: $which) { Text(t("Machine", "虚拟机")).tag("machine.log"); Text(t("Engine", "引擎")).tag("qemu.log"); Text(t("Last time", "上次")).tag("last-machine.log"); Text(t("Engine, last", "上次引擎")).tag("last-qemu.log"); if m.state != .off { Text("hilog").tag("hilog") } }.pickerStyle(.segmented).padding()
+        Picker("", selection: $which) { Text(t("Machine", "虚拟机")).tag("machine.log"); Text(t("Engine", "引擎")).tag("qemu.log"); Text(t("Last time", "上次")).tag("last-machine.log"); Text(t("Engine, last", "上次引擎")).tag("last-qemu.log"); if m.state == .running { Text("hilog").tag("hilog") } }.pickerStyle(.segmented).padding()
         ScrollView { Text(text.isEmpty ? t("Nothing yet", "暂无内容") : text).font(.system(size: 10, design: .monospaced)).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal).textSelection(.enabled) } }
         .onAppear(perform: load).onChange(of: which) { _ in load() }.toolbar { ToolbarItemGroup(placement: .primaryAction) { Button { UIPasteboard.general.string = text } label: { Label(t("Copy", "拷贝"), systemImage: "doc.on.doc") }; ShareLink(item: text) { Label(t("Share", "分享"), systemImage: "square.and.arrow.up") } } }.modifier(Close(n: t("Logs", "日志"))) }
     private func load() { text = ""; if which == "hilog" { m.run("hilog -x | tail -n 400", inside: true) { r in DispatchQueue.main.async { if which == "hilog" { text = r } } }; return }; let u = Files.logs.appendingPathComponent(which); guard let f = try? FileHandle(forReadingFrom: u) else { return }; let n = (try? f.seekToEnd()) ?? 0; try? f.seek(toOffset: n > 60000 ? n - 60000 : 0); text = String(decoding: (try? f.readToEnd()) ?? Data(), as: UTF8.self) }

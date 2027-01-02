@@ -38,10 +38,10 @@ final class Phone {
         case K.camera: lens.async { self.camera(id, d) }
         case K.set: lens.async { if let l = self.open, l.id == id { l.set(d) } }
         case K.shot: lens.async { if let l = self.open, l.id == id { l.shoot(d) } else { self.tell(K.photo, id, Lens.failed(d.count >= 44 ? d.u32(40) : 0)) } }
-        case K.shut: let c = d.count == 4 ? d.u32(0) : 0; lens.async { if let l = self.open, l.id == c { l.close(); self.open = nil }; self.answer(id, 0) }
+        case K.shut: let c = d.count == 4 ? d.u32(0) : 0; lens.async { if let l = self.open, l.id == c { self.lock.lock(); self.open = nil; self.lock.unlock(); l.close() }; self.answer(id, 0) }
         case K.frame: if d.count == 4 { let s = Int(d.u32(0)); lock.lock(); let l = open; lock.unlock(); if let l, l.id == id { l.free(s) } }
-        case K.mic: guard d.count == 16 else { answer(id, -22); return }; let e = Ear(rate: Double(d.u32(0)), channels: Int(d.u32(4)), kind: Int(d.u32(8))) { [weak self, s = d.u32(12)] x in self?.tell(K.heard, s, x) }; lock.lock(); ears[d.u32(12)] = e; lock.unlock(); answer(id, 0); work.async { e.start() }
-        case K.micShut: lock.lock(); let e = ears.removeValue(forKey: id); lock.unlock(); work.async { e?.stop() }
+        case K.mic: guard d.count == 16 else { answer(id, -22); return }; let e = Ear(rate: Double(d.u32(0)), channels: Int(d.u32(4)), kind: Int(d.u32(8))) { [weak self, s = d.u32(12)] x in self?.tell(K.heard, s, x) }; lock.lock(); let old = ears.updateValue(e, forKey: d.u32(12)); lock.unlock(); old?.stop(); answer(id, 0); e.start()
+        case K.micShut: lock.lock(); let e = ears.removeValue(forKey: id); lock.unlock(); e?.stop()
         case K.video: work.async { self.film(id, d) }
         case K.videoDo: guard d.count == 8 + MemoryLayout<Decoder.Order>.size else { answer(id, Data()); return }; lock.lock(); let f = films[d.u32(0)]; lock.unlock(); guard let (c, q) = f else { answer(id, Data()); return }; q.async { let o = d.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 8, as: Decoder.Order.self) }; var r = o; if d.u32(4) != 0, let l = self.lend { l(d.u32(4)) { r = c.act(o, to: $0.map { ($0.0, min($0.1, Int(clamping: o.size))) }) } } else { r = c.act(o) }; self.answer(id, withUnsafeBytes(of: r) { Data($0) }) }
         case K.videoShut: let v = d.count == 4 ? d.u32(0) : 0; lock.lock(); let f = films.removeValue(forKey: v); lock.unlock(); if let (c, q) = f { q.async { c.close(); self.answer(id, 0) } } else { answer(id, 0) }
@@ -52,15 +52,22 @@ final class Phone {
     /// The struct PhoneCamera behind the camera's number.
     private func camera(_ id: UInt32, _ d: Data) {
         guard d.count == 8 + 56 else { answer(id, Data()); return }; var c = Data(d.suffix(56)); let me = d.u32(0); func no(_ e: Int32) { c.put(at: 40, UInt32(bitPattern: e)); answer(id, c) }; guard let (p, n) = memory(c.u32(0), c.u64(8)) else { no(-12); return }
-        if let l = open { l.close(); lock.lock(); open = nil; lock.unlock() }; let (l, e) = Lens.make(me, c, p, n) { [weak self] k, x in self?.tell(k, me, x) }; guard let l else { no(e); return }; lock.lock(); open = l; lock.unlock(); answer(id, l.about(c)); l.start() }
+        if let l = open { lock.lock(); open = nil; lock.unlock(); l.close() }; let (l, e) = Lens.make(me, c, p, n) { [weak self] k, x in self?.tell(k, me, x) }; guard let l else { no(e); return }; lock.lock(); open = l; lock.unlock(); answer(id, l.about(c)); l.start() }
 
     // ---- files ----
     /// Brings a file into HarmonyOS. Not on the main thread.
     func put(_ u: URL, _ path: String, _ progress: (Double) -> Void = { _ in }) throws {
-        let f = try FileHandle(forReadingFrom: u); defer { try? f.close() }; let all = Double(max(1, (try? f.seekToEnd()) ?? 1)); try f.seek(toOffset: 0); lock.lock(); n += 1; let id = n; lock.unlock(); let done = DispatchSemaphore(value: 0); var bad: String?; lock.lock(); waits[id] = { bad = String(decoding: $0, as: UTF8.self); done.signal() }; lock.unlock(); let gone = Trouble(t("HarmonyOS does not answer.", "HarmonyOS没有回应。"))
-        guard tell(K.file, id, Data(path.utf8)) else { throw gone }; var k = 0.0; while let d = try f.read(upToCount: 1 << 18), !d.isEmpty { guard tell(K.part, id, d) else { throw gone }; k += Double(d.count); progress(k / all) }; tell(K.end, id); guard done.wait(timeout: .now() + 120) == .success else { throw gone }; if let bad, !bad.isEmpty { throw Trouble(bad) } }
+        let f = try FileHandle(forReadingFrom: u); defer { try? f.close() }; let all = Double(max(1, (try? f.seekToEnd()) ?? 1)); try f.seek(toOffset: 0); let done = DispatchSemaphore(value: 0); var bad: String?; lock.lock(); n += 1; let id = n; waits[id] = { bad = String(decoding: $0, as: UTF8.self); done.signal() }; lock.unlock(); defer { lock.lock(); waits.removeValue(forKey: id); lock.unlock() }; let gone = Trouble(t("HarmonyOS does not answer.", "HarmonyOS没有回应。"))
+        guard tell(K.file, id, Data(path.utf8)) else { throw gone }; var k = 0.0; while let d = try f.read(upToCount: 1 << 18), !d.isEmpty { guard tell(K.part, id, d) else { throw gone }; k += Double(d.count); progress(k / all) }; guard tell(K.end, id) else { throw gone }; guard done.wait(timeout: .now() + 120) == .success else { throw gone }; if let bad, !bad.isEmpty { throw Trouble(bad) } }
     /// Gets a file out of HarmonyOS.
-    func get(_ path: String, _ u: URL) throws { Files.fm.createFile(atPath: u.path, contents: nil); let f = try FileHandle(forWritingTo: u); defer { try? f.close() }; let done = DispatchSemaphore(value: 0); lock.lock(); n += 1; let id = n; comes[id] = { d in if d.isEmpty { done.signal() } else { try? f.write(contentsOf: d) } }; lock.unlock(); tell(K.fetch, id, Data(path.utf8)); guard done.wait(timeout: .now() + 600) == .success else { throw Trouble(t("HarmonyOS does not answer.", "HarmonyOS没有回应。")) } }
+    func get(_ path: String, _ u: URL) throws {
+        Files.fm.createFile(atPath: u.path, contents: nil); let f = try FileHandle(forWritingTo: u); let done = DispatchSemaphore(value: 0), io = NSLock(); var closed = false, writeErr: Error?
+        lock.lock(); n += 1; let id = n; comes[id] = { d in if d.isEmpty { done.signal(); return }; io.lock(); defer { io.unlock() }; guard !closed, writeErr == nil else { return }; do { try f.write(contentsOf: d) } catch { writeErr = error } }; lock.unlock()
+        defer { lock.lock(); comes.removeValue(forKey: id); lock.unlock(); io.lock(); closed = true; try? f.close(); io.unlock() }
+        let gone = Trouble(t("HarmonyOS does not answer.", "HarmonyOS没有回应。"))
+        guard tell(K.fetch, id, Data(path.utf8)) else { throw gone }; guard done.wait(timeout: .now() + 600) == .success else { throw gone }
+        io.lock(); let err = writeErr; io.unlock(); if let err { throw err }
+    }
     /// The app goes to the background: iOS takes camera and microphone away by itself, but not the light.
     func rest(_ on: Bool) { light.rest(on); if on { haptics.stop() } }
 }
@@ -126,7 +133,7 @@ final class Ear {
     private let engine = AVAudioEngine(), rate: Double, ch, kind: Int, send: (Data) -> Void, q = DispatchQueue(label: "microphone", qos: .userInteractive); private var hush: DispatchSourceTimer?, over = false, real = false
     init(rate: Double, channels: Int, kind: Int, _ s: @escaping (Data) -> Void) { self.rate = rate; ch = max(1, min(8, channels)); self.kind = kind; send = s }
     private var bytes: Int { [1: 2, 2: 4, 3: 3, 4: 4][kind] ?? 2 }
-    func start() { q.async { [self] in let z = DispatchSource.makeTimerSource(queue: q), n = Int(rate / 50) * ch * bytes; z.schedule(deadline: .now(), repeating: 0.02); z.setEventHandler { [weak self] in self?.send(Data(count: n)) }; z.resume(); hush = z; AVAudioSession.sharedInstance().requestRecordPermission { ok in self.q.async { if ok { self.listen() } else { print("phone: the microphone is not allowed") } } } } }
+    func start() { q.async { [self] in guard !over else { return }; let z = DispatchSource.makeTimerSource(queue: q), n = Int(rate / 50) * ch * bytes; z.schedule(deadline: .now(), repeating: 0.02); z.setEventHandler { [weak self] in self?.send(Data(count: n)) }; z.resume(); hush = z; AVAudioSession.sharedInstance().requestRecordPermission { ok in self.q.async { if ok { self.listen() } else { print("phone: the microphone is not allowed") } } } } }
     private func listen() {
         guard !over else { return }; let s = AVAudioSession.sharedInstance(); do { try s.setCategory(.playAndRecord, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP]); try s.setActive(true) } catch { print("phone: microphone: \(error.localizedDescription)"); return }; Ear.lock.lock(); Ear.many += 1; Ear.lock.unlock(); real = true
         let i = engine.inputNode, f = i.outputFormat(forBus: 0); guard f.sampleRate > 0, f.channelCount > 0, let o = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false), let c = AVAudioConverter(from: f, to: o) else { print("phone: no microphone"); return }

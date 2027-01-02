@@ -24,7 +24,7 @@ static Slirp *(*s_new)(const Wishes *, const Calls *, void *); static void (*s_f
 enum { ROOM = 1024 }; typedef struct { uint32_t n; uint8_t *b; } Frame; typedef struct { Frame f[ROOM]; _Atomic uint32_t in, out; } Queue; // one thread puts, one takes
 static Queue guest, host; static Slirp *slirp; static HvMachine *machine; static HvVirtioNet *net; static int wake[2]; static _Atomic int waked;
 static struct pollfd fds[1024]; static int nfds; static struct { int used, id; void *me; int64_t at; } timers[16];
-static int put(Queue *q, const void *b, uint32_t n) { uint32_t i = q->in; if (i - atomic_load(&q->out) == ROOM) return 0; Frame *f = &q->f[i % ROOM]; f->b = malloc(n); memcpy(f->b, b, f->n = n); atomic_store(&q->in, i + 1); return 1; }
+static int put(Queue *q, const void *b, uint32_t n) { uint32_t i = q->in; if (i - atomic_load(&q->out) == ROOM) return 0; uint8_t *p = malloc(n ? n : 1); if (!p) return 0; if (n) memcpy(p, b, n); Frame *f = &q->f[i % ROOM]; f->b = p; f->n = n; atomic_store(&q->in, i + 1); return 1; }
 static Frame *first(Queue *q) { uint32_t o = q->out; return o == atomic_load(&q->in) ? NULL : &q->f[o % ROOM]; }
 static void done(Queue *q) { free(q->f[q->out % ROOM].b); atomic_fetch_add(&q->out, 1); }
 static int64_t now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec; }
@@ -46,7 +46,7 @@ static void *work(void *me) {
     for (;;) {
         uint32_t ms = 1000; int64_t t = now() / 1000000; for (int i = 0; i < 16; i++) if (timers[i].used && timers[i].at >= 0) { int64_t left = timers[i].at > t ? timers[i].at - t : 0; if (left < ms) ms = (uint32_t)left; }
         nfds = 1; fds[0] = (struct pollfd){wake[0], POLLIN, 0}; s_fill(slirp, &ms, add, NULL); int r = poll(fds, (nfds_t)nfds, (int)ms);
-        if (r > 0 && fds[0].revents) { char b[64]; atomic_store(&waked, 0); while (read(wake[0], b, sizeof b) == sizeof b) {} }
+        if (r > 0 && fds[0].revents) { char b[64]; while (read(wake[0], b, sizeof b) > 0) {} atomic_store_explicit(&waked, 0, memory_order_seq_cst); }
         s_poll(slirp, r < 0, got, NULL); t = now() / 1000000; for (int i = 0; i < 16; i++) if (timers[i].used && timers[i].at >= 0 && timers[i].at <= t) { timers[i].at = -1; s_timer(slirp, timers[i].id, timers[i].me); }
         for (Frame *f; (f = first(&host)); done(&host)) s_input(slirp, f->b, (int)f->n);
     }

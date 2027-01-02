@@ -4,6 +4,7 @@ import UIKit
 
 struct Home: View {
     @EnvironmentObject var m: Machine; @EnvironmentObject var s: Setup; @State private var pick = false; @State private var ask = false; @State private var address = ""; @State private var apps = false; @State private var crashed = Files.has(Files.flag) && Files.before != "rest"; @State private var jit = Engine.jit; @State private var missing = false; @State private var slowly = false; @State private var soon = false; @State private var tries = 0; @State private var guide = false; @State private var newer = ""; @ObservedObject private var parcels = Parcels.it; @State private var kind = Boxes.kind; @AppStorage("box") private var box = 0; @AppStorage("noJit") private var noJit = false
+    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     enum Page: Hashable { case install, settings, memory, logs, about, boxes, roots }
     private var offer: Offer { Firmware.offer(kind) }
     private var ready: Bool { jit && !noJit }
@@ -31,10 +32,10 @@ struct Home: View {
             .navigationDestination(for: Page.self) { p in Group { switch p { case .install: InstallPage(); case .settings: SettingsPage(); case .memory: MemoryPage(); case .logs: LogsPage(); case .about: AboutPage(); case .boxes: BoxesPage(); case .roots: RootsPage() } }.environment(\.pushed, true) }
         }
         .choose($pick) { l in if let u = l.first { s.take { try FileSource(u) } } }
-        .alert(t("Address of a full package", "完整固件包的网址"), isPresented: $ask) { TextField("https://update.dbankcdn.com/…", text: $address); Button(t("Download", "下载")) { let a = address; s.take { try NetSource(a) } }; Button(t("Cancel", "取消"), role: .cancel) {} }
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in if soon, ready { soon = false; start() }; if jit != Engine.jit { jit.toggle() } } // the debugger comes when the app is already open; a second later it is at work, and what was asked for begins
+        .alert(t("Address of a full package", "完整固件包的网址"), isPresented: $ask) { TextField("https://update.dbankcdn.com/…", text: $address); Button(t("Download", "下载")) { let a = address; s.take { NetSource(try NetSource.clean(a)) } }; Button(t("Cancel", "取消"), role: .cancel) {} }
+        .onReceive(tick) { _ in if soon, ready, s.installed, !s.busy { soon = false; start() }; if jit != Engine.jit { jit.toggle() } } // the debugger comes when the app is already open; a second later it is at work, and what was asked for begins
         .onAppear { parcels.look(); News.look { newer = $0 }; if UserDefaults.standard.bool(forKey: "startNow"), s.installed { m.start(UIScreen.main.bounds.size, plain: true) } } // for ios/tools/start.sh
-        .onChange(of: box) { _ in kind = Boxes.kind; s.look() }.onChange(of: kind) { k in if k != Boxes.kind { Boxes.make(box, k); kind = Boxes.kind; s.look() } }
+        .onChange(of: box) { _ in soon = false; kind = Boxes.kind; s.look() }.onChange(of: kind) { k in if k != Boxes.kind { Boxes.make(box, k); kind = Boxes.kind; s.look() } }.onChange(of: s.installed) { if !$0 { soon = false } }
         .sheet(isPresented: $apps) { AppsPage() }.sheet(isPresented: $guide) { GuidePage() }
     }
 
@@ -80,7 +81,7 @@ struct Home: View {
     private var lower: some View { VStack(spacing: 10) {
         if s.busy { Button { s.stop() } label: { wide(t("Cancel", "取消")) }.glassy() }
         else if !s.installed {
-            Button { s.take { try NetSource(offer.address) } } label: { wide(t("Download HarmonyOS", "下载HarmonyOS")) }.glassy(true)
+            Button { s.take { NetSource(try NetSource.clean(offer.address)) } } label: { wide(t("Download HarmonyOS", "下载HarmonyOS")) }.glassy(true)
             Menu(t("Other ways", "其他方式")) { Button { pick = true } label: { Label(t("From a file…", "从文件导入…"), systemImage: "folder") }; Button { ask = true } label: { Label(t("From an address…", "从网址下载…"), systemImage: "link") } }.font(.subheadline)
         } else if ready { Button { start() } label: { wide(t("Start", "启动"), "play.fill") }.glassy(true) }
         else {

@@ -10,12 +10,16 @@ struct Trouble: LocalizedError { let text: String; init(_ t: String) { text = t 
 protocol Source: AnyObject { var size: Int64 { get }; func read(_ at: Int64, _ count: Int) throws -> Data; func parts(_ from: Int64, _ to: Int64, _ take: (Data) throws -> Void) throws; func cancel() }
 
 final class FileSource: Source {
-    private let f: FileHandle, url: URL, scoped: Bool; let size: Int64; private var over = false
+    private let f: FileHandle, url: URL, scoped: Bool, lock = NSLock(); let size: Int64; private var over = false
     init(_ u: URL) throws { url = u; scoped = u.startAccessingSecurityScopedResource(); f = try FileHandle(forReadingFrom: u); size = Int64(try f.seekToEnd()) }
     deinit { try? f.close(); if scoped { url.stopAccessingSecurityScopedResource() } }
-    func read(_ at: Int64, _ count: Int) throws -> Data { try f.seek(toOffset: UInt64(at)); guard let d = try f.read(upToCount: count), d.count == count else { throw Trouble(t("The package is cut off.", "固件包不完整。")) }; return d }
-    func parts(_ from: Int64, _ to: Int64, _ take: (Data) throws -> Void) throws { var at = from; while at < to { if over { throw CancellationError() }; let n = Int(min(4 << 20, to - at)); try autoreleasepool { try take(read(at, n)) }; at += Int64(n) } }
-    func cancel() { over = true }
+    func read(_ at: Int64, _ count: Int) throws -> Data {
+        if count == 0 { return Data() }
+        guard at >= 0, count > 0, Int64(count) <= size - at else { throw Trouble(t("The package is cut off.", "固件包不完整。")) }
+        try f.seek(toOffset: UInt64(at)); guard let d = try f.read(upToCount: count), d.count == count else { throw Trouble(t("The package is cut off.", "固件包不完整。")) }; return d
+    }
+    func parts(_ from: Int64, _ to: Int64, _ take: (Data) throws -> Void) throws { var at = from; while at < to { lock.lock(); let stop = over; lock.unlock(); if stop { throw CancellationError() }; let n = Int(min(4 << 20, to - at)); try autoreleasepool { try take(read(at, n)) }; at += Int64(n) } }
+    func cancel() { lock.lock(); over = true; lock.unlock() }
 }
 
 /// HUAWEI's server gives one connection about 4 MB a second, so sixteen fetch the package at once; the parts are handed on in order.
@@ -27,30 +31,44 @@ final class NetSource: Source {
         guard ["dbankcdn.com", "dbankcdn.cn", "hicloud.com", "huawei.com"].contains(where: { h == $0 || h.hasSuffix("." + $0) }) else { throw Trouble(t("Not one of HUAWEI's servers.", "这不是HUAWEI的服务器。")) }
         var c = u; c.scheme = "https"; guard let r = c.url else { throw Trouble(t("Not an address.", "这不是一个网址。")) }; return r
     }
-    init(_ a: String) throws { url = try NetSource.clean(a); let c = URLSessionConfiguration.ephemeral; c.httpMaximumConnectionsPerHost = NetSource.lines; c.timeoutIntervalForRequest = 25; c.urlCache = nil; c.waitsForConnectivity = true; c.timeoutIntervalForResource = 7 * 86400; session = URLSession(configuration: c)
-        _ = try read(0, 4) }
+    init(_ url: URL) { self.url = url; let c = URLSessionConfiguration.ephemeral; c.httpMaximumConnectionsPerHost = NetSource.lines; c.timeoutIntervalForRequest = 25; c.urlCache = nil; c.waitsForConnectivity = false; c.timeoutIntervalForResource = 120; session = URLSession(configuration: c) }
+    convenience init(_ a: String) throws { self.init(try NetSource.clean(a)) }
+    deinit { session.invalidateAndCancel() }
+    func open() throws { if size == 0 { _ = try read(0, 4, left: 25) } }
     func cancel() { lock.lock(); over = true; lock.broadcast(); lock.unlock(); session.invalidateAndCancel() }
     /// Fetches [at, at+count), again and again for fifteen minutes if it has to. The time in which iOS lets the app sleep does not count: the download goes on where it was.
     private func fetch(_ at: Int64, _ count: Int, _ left: Double = 900, _ done: @escaping (Result<Data, Error>) -> Void) {
         var q = URLRequest(url: url); q.setValue("bytes=\(at)-\(at + Int64(count) - 1)", forHTTPHeaderField: "Range")
         lock.lock(); let stop = over; lock.unlock(); if stop { done(.failure(CancellationError())); return }; let began = Date()
         session.dataTask(with: q) { [self] d, r, e in let h = r as? HTTPURLResponse
-            if let d, let h, h.statusCode == 206, d.count == count { if size == 0, let c = h.value(forHTTPHeaderField: "Content-Range"), let n = Int64(c.split(separator: "/").last ?? "") { size = n }; done(.success(d)); return }
+            if let d, let h, h.statusCode == 206 {
+                let total = h.value(forHTTPHeaderField: "Content-Range").flatMap { Int64($0.split(separator: "/").last ?? "") }
+                if d.count == count { if let total, size == 0 { lock.lock(); if size == 0 { size = total }; lock.unlock() }; done(.success(d)); return }
+                if let total, at + Int64(count) > total { done(.failure(Trouble(t("The package is cut off.", "固件包不完整。")))); return }
+            }
             if let h, [403, 404, 410].contains(h.statusCode) { done(.failure(Trouble(t("HUAWEI's server no longer has this package (\(h.statusCode)).", "HUAWEI的服务器上已经没有这个固件包（\(h.statusCode)）。")))); return }
             if let h, h.statusCode == 200 { done(.failure(Trouble(t("The server does not give parts of files.", "服务器不支持分段下载。")))); return }
+            if let h, (400 ..< 500).contains(h.statusCode), h.statusCode != 408, h.statusCode != 429 { done(.failure(Trouble(t("The server refused the request (\(h.statusCode)).", "服务器拒绝了请求（\(h.statusCode)）。")))); return }
             lock.lock(); let stop = over; lock.unlock()
             let left = left - 1.5 - min(30, Date().timeIntervalSince(began)); if stop || left < 0 { done(.failure(stop ? CancellationError() : (e ?? Trouble(t("The connection was lost.", "网络连接中断。"))))); return }
             DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { self.fetch(at, count, left, done) }
         }.resume()
     }
-    func read(_ at: Int64, _ count: Int) throws -> Data { let s = DispatchSemaphore(value: 0); var r: Result<Data, Error>!; fetch(at, count) { r = $0; s.signal() }; s.wait(); return try r.get() }
+    func read(_ at: Int64, _ count: Int) throws -> Data {
+        if count == 0 { return Data() }
+        guard at >= 0, count > 0, size == 0 || Int64(count) <= size - at else { throw Trouble(t("The package is cut off.", "固件包不完整。")) }
+        return try read(at, count, left: 900)
+    }
+    private func read(_ at: Int64, _ count: Int, left: Double) throws -> Data { let s = DispatchSemaphore(value: 0); var r: Result<Data, Error>!; fetch(at, count, left) { r = $0; s.signal() }; s.wait(); return try r.get() }
     func parts(_ from: Int64, _ to: Int64, _ take: (Data) throws -> Void) throws {
+        var finished = false; defer { if !finished { cancel() } }
         let P = Int64(NetSource.part), n = Int((to - from + P - 1) / P); var have: [Int: Result<Data, Error>] = [:], asked = 0, flying = 0
         for i in 0..<n {
             lock.lock(); while asked < n, flying < NetSource.lines, asked < i + NetSource.lines + NetSource.spare { ask() }
             while have[i] == nil, !over { lock.wait() }; let r = have.removeValue(forKey: i); let stop = over; lock.unlock()
             guard let r, !stop else { throw CancellationError() }; try autoreleasepool { try take(try r.get()) }
         }
+        finished = true
         func ask() { let k = asked; asked += 1; flying += 1; let a = from + Int64(k) * P; let c = Int(min(P, to - a))
             // the callbacks start the next ones themselves: the connections must not wait for the unpacking
             DispatchQueue.global().async { self.fetch(a, c) { r in self.lock.lock(); have[k] = r; flying -= 1; self.lock.broadcast(); self.lock.unlock() } } }
@@ -79,17 +97,19 @@ enum Firmware {
 
     /// Reads the table at the end of the zip.
     static func look(_ s: Source) throws -> Pack {
+        if let n = s as? NetSource { try n.open() }
         let bad = Trouble(t("This is not a full update package.", "这不是完整的固件包。")), n = Int(min(s.size, 70000)); guard n > 22 else { throw bad }; let b = try s.read(s.size - Int64(n), n)
         guard let e = stride(from: n - 22, through: 0, by: -1).first(where: { b.u32($0) == 0x06054b50 && $0 + 22 + Int(b.u16($0 + 20)) == n }) else { throw bad }
         var size = Int64(b.u32(e + 12)), at = Int64(b.u32(e + 16))
-        if size == 0xffffffff || at == 0xffffffff || b.u16(e + 10) == 0xffff { guard e >= 20, b.u32(e - 20) == 0x07064b50 else { throw bad }; let z = try s.read(Int64(bitPattern: b.u64(e - 12)), 56); guard z.u32(0) == 0x06064b50 else { throw bad }; size = Int64(bitPattern: z.u64(40)); at = Int64(bitPattern: z.u64(48)) }
+        if size == 0xffffffff || at == 0xffffffff || b.u16(e + 10) == 0xffff { guard e >= 20, b.u32(e - 20) == 0x07064b50 else { throw bad }; let zoff = Int64(bitPattern: b.u64(e - 12)); guard zoff >= 0, zoff <= s.size - 56 else { throw bad }; let z = try s.read(zoff, 56); guard z.u32(0) == 0x06064b50 else { throw bad }; size = Int64(bitPattern: z.u64(40)); at = Int64(bitPattern: z.u64(48)) }
         guard size > 0, size < 1 << 20, at >= 0, at <= s.size - size else { throw bad }; let d = try s.read(at, Int(size)); var p = 0, info = "", big: (Int64, Int64, Int64)?
         while p + 46 <= d.count, d.u32(p) == 0x02014b50 {
             let how = d.u16(p + 10), nl = Int(d.u16(p + 28)), xl = Int(d.u16(p + 30)), cl = Int(d.u16(p + 32)); var packed = Int64(d.u32(p + 20)), plain = Int64(d.u32(p + 24)), off = Int64(d.u32(p + 42)); guard p + 46 + nl + xl + cl <= d.count else { throw bad }
             let name = String(decoding: d[p + 46 ..< p + 46 + nl], as: UTF8.self); var x = p + 46 + nl; let end = x + xl
             while x + 4 <= end { let id = d.u16(x), l = Int(d.u16(x + 2)); if id == 1 { var q = x + 4; func next(_ v: inout Int64) { if v == 0xffffffff, q + 8 <= end { v = Int64(bitPattern: d.u64(q)); q += 8 } }; next(&plain); next(&packed); next(&off) }; x += 4 + l }
             p = end + cl; guard ["update.bin", "package_info", "packageinfo.mbn"].contains(name) else { continue }
-            let h = try s.read(off, 30); guard h.u32(0) == 0x04034b50 else { throw bad }; let body = off + 30 + Int64(h.u16(26)) + Int64(h.u16(28)); guard body + packed <= s.size else { throw Trouble(t("The package is cut off.", "固件包不完整。")) }
+            guard off >= 0, off <= s.size - 30, packed >= 0, plain >= 0 else { throw bad }
+            let h = try s.read(off, 30); guard h.u32(0) == 0x04034b50 else { throw bad }; let body = off + 30 + Int64(h.u16(26)) + Int64(h.u16(28)); guard body >= 0, body <= s.size, packed <= s.size - body else { throw Trouble(t("The package is cut off.", "固件包不完整。")) }
             if name == "update.bin" { guard how == 8 else { throw bad }; big = (body, packed, plain) } else if info.isEmpty, packed < 65536 { let raw = try s.read(body, Int(packed)); if how == 0 { info = String(decoding: raw, as: UTF8.self) } else { let z = Inflater(); var o = Data(); try z.feed(raw, last: true) { o.append($0) }; info = String(decoding: o, as: UTF8.self) } }
         }
         guard let u = big else { throw bad }; var v: [String: String] = [:]; for l in info.split(whereSeparator: \.isNewline) { if let i = l.firstIndex(of: "=") { v[l[..<i].trimmingCharacters(in: .whitespaces)] = l[l.index(after: i)...].trimmingCharacters(in: .whitespaces) } }

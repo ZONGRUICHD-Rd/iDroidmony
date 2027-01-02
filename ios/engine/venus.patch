@@ -408,7 +408,7 @@
  
  #include "vkr_descriptor_set_gen.h"
  
-@@ -132,6 +133,57 @@
+@@ -132,6 +133,59 @@
     args->ret = VK_SUCCESS;
  }
  
@@ -444,6 +444,8 @@
 +          w->descriptorType != VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE &&
 +          w->descriptorType != VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT)
 +         continue;
++      if (!w->pImageInfo)
++         continue;
 +      for (uint32_t j = 0; j < w->descriptorCount; j++) {
 +         const struct vkr_image_view *v = vkr_image_view_from_handle(w->pImageInfo[j].imageView);
 +         if (!v)
@@ -466,7 +468,7 @@
  static void
  vkr_dispatch_vkUpdateDescriptorSets(UNUSED struct vn_dispatch_context *dispatch,
                                      struct vn_command_vkUpdateDescriptorSets *args)
-@@ -139,6 +191,7 @@
+@@ -139,6 +193,7 @@
     struct vkr_device *dev = vkr_device_from_handle(args->device);
     struct vn_device_proc_table *vk = &dev->proc_table;
  
@@ -778,7 +780,7 @@
  {
 -   vkr_image_view_create_and_add(dispatch->data, args);
 +   const struct vkr_image *img = vkr_image_from_handle(args->pCreateInfo->image);
-+   struct vkr_image_tale tale = img->tale;
++   struct vkr_image_tale tale = img ? img->tale : (struct vkr_image_tale){ 0 };
 +   tale.view = args->pCreateInfo->format;
 +   tale.aspects = args->pCreateInfo->subresourceRange.aspectMask;
 +   struct vkr_image_view *view = vkr_image_view_create_and_add(dispatch->data, args);
@@ -857,7 +859,7 @@
  
 --- a/src/venus/vkr_pipeline.c
 +++ b/src/venus/vkr_pipeline.c
-@@ -6,6 +6,455 @@
+@@ -6,6 +6,457 @@
  #include "vkr_pipeline.h"
  
  #include "vkr_pipeline_gen.h"
@@ -1082,6 +1084,8 @@
 +         vk->DestroyPipelineLayout(device, (VkPipelineLayout)l->handle, NULL);
 +      else if (l->type == VK_OBJECT_TYPE_RENDER_PASS)
 +         vk->DestroyRenderPass(device, (VkRenderPass)l->handle, NULL);
++      else if (l->type == VK_OBJECT_TYPE_PIPELINE)
++         vk->DestroyPipeline(device, (VkPipeline)l->handle, NULL);
 +      free(l);
 +      l = next;
 +   }
@@ -1313,7 +1317,7 @@
  
  static void
  vkr_dispatch_vkCreateShaderModule(struct vn_dispatch_context *dispatch,
-@@ -41,13 +490,125 @@
+@@ -41,13 +492,125 @@
        return;
     }
  
@@ -1440,7 +1444,7 @@
     vkr_shader_module_destroy_and_remove(dispatch->data, args);
  }
  
-@@ -62,6 +623,11 @@
+@@ -62,6 +625,11 @@
  vkr_dispatch_vkDestroyPipelineLayout(struct vn_dispatch_context *dispatch,
                                       struct vn_command_vkDestroyPipelineLayout *args)
  {
@@ -1452,7 +1456,7 @@
     vkr_pipeline_layout_destroy_and_remove(dispatch->data, args);
  }
  
-@@ -105,6 +671,29 @@
+@@ -105,6 +673,29 @@
                                         args->pSrcCaches);
  }
  
@@ -1482,7 +1486,7 @@
  static void
  vkr_dispatch_vkCreateGraphicsPipelines(struct vn_dispatch_context *dispatch,
                                         struct vn_command_vkCreateGraphicsPipelines *args)
-@@ -114,7 +703,39 @@
+@@ -114,7 +705,42 @@
     struct vkr_device *dev = vkr_device_from_handle(args->device);
     struct object_array arr;
  
@@ -1494,8 +1498,11 @@
 +      const uint32_t k = tell(ctx, ids[i], 0, 0);
 +      const VkPipelineLibraryCreateInfoKHR *l = vkr_find_struct(
 +         args->pCreateInfos[i].pNext, VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR);
-+      for (uint32_t j = 0; l && j < l->libraryCount && j < 4; j++)
-+         tale[k].more[j] = vkr_pipeline_from_handle(l->pLibraries[j])->base.id;
++      for (uint32_t j = 0; l && l->pLibraries && j < l->libraryCount && j < 4; j++) {
++         struct vkr_pipeline *p = vkr_pipeline_from_handle(l->pLibraries[j]);
++         if (p)
++            tale[k].more[j] = p->base.id;
++      }
 +      tale[k].stages = args->pCreateInfos[i].stageCount;
 +      tale[k].flags = args->pCreateInfos[i].flags;
 +   }
@@ -1523,7 +1530,7 @@
        return;
  
     vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
-@@ -129,7 +750,28 @@
+@@ -129,7 +755,28 @@
     struct vkr_device *dev = vkr_device_from_handle(args->device);
     struct object_array arr;
  
@@ -1553,12 +1560,16 @@
        return;
  
     vkr_pipeline_add_array(ctx, dev, &arr, args->pPipelines);
-@@ -139,6 +781,8 @@
+@@ -139,6 +786,12 @@
  vkr_dispatch_vkDestroyPipeline(struct vn_dispatch_context *dispatch,
                                 struct vn_command_vkDestroyPipeline *args)
  {
-+   if (args->pipeline)
-+      tell(dispatch->data, vkr_pipeline_from_handle(args->pipeline)->base.id, 2, 0);
++   struct vkr_device *dev = vkr_device_from_handle(args->device);
++   struct vkr_pipeline *obj = args->pipeline ? vkr_pipeline_from_handle(args->pipeline) : NULL;
++   if (obj)
++      tell(dispatch->data, obj->base.id, 2, 0);
++   if (obj && vkr_pipelines_later(dispatch->data, dev, &obj->base))
++      return;
     vkr_pipeline_destroy_and_remove(dispatch->data, args);
  }
  

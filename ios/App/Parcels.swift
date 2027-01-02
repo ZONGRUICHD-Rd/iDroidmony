@@ -9,11 +9,16 @@ final class Parcels: ObservableObject {
     /// For a few seconds over HarmonyOS' picture.
     @Published var note = ""; private var notes = 0
     static let folder: URL = { let u = Files.logs.deletingLastPathComponent().appendingPathComponent("HAP"); try? Files.fm.createDirectory(at: u, withIntermediateDirectories: true); return u }()
-    private let worker = DispatchQueue(label: "parcels", qos: .userInitiated); private var ready = ""
+    private let worker = DispatchQueue(label: "parcels", qos: .userInitiated); private var ready = "", active = 0
+    private func begin() { active += 1; busy = true }
+    private func end() { active = max(0, active - 1); busy = active > 0; if !busy { step = "" } }
 
-    private static var refused: [String: String] { get { UserDefaults.standard.dictionary(forKey: "refused") as? [String: String] ?? [:] } set { UserDefaults.standard.set(newValue, forKey: "refused") } }
+    private static let refusedLock = NSLock()
+    private static func refusedMap() -> [String: String] { refusedLock.lock(); defer { refusedLock.unlock() }; return UserDefaults.standard.dictionary(forKey: "refused") as? [String: String] ?? [:] }
+    private static func setRefused(_ k: String, _ v: String?) { refusedLock.lock(); defer { refusedLock.unlock() }; var d = UserDefaults.standard.dictionary(forKey: "refused") as? [String: String] ?? [:]; d[k] = v; UserDefaults.standard.set(d, forKey: "refused") }
+    private static func clearRefused() { refusedLock.lock(); defer { refusedLock.unlock() }; UserDefaults.standard.set([String: String](), forKey: "refused") }
     static func wanted(_ u: URL) -> Bool { ["hap", "hsp", "app"].contains(u.pathExtension.lowercased()) }
-    static func all() -> [Item] { let no = refused; return ((try? Files.fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey])) ?? []).filter { u in wanted(u) && ((try? u.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile ?? false) }.map { u in Item(name: u.lastPathComponent, bytes: Int64((try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0), no: no[u.lastPathComponent]) }.sorted { $0.name < $1.name } }
+    static func all() -> [Item] { let no = refusedMap(); return ((try? Files.fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey])) ?? []).filter { u in wanted(u) && ((try? u.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile ?? false) }.map { u in Item(name: u.lastPathComponent, bytes: Int64((try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0), no: no[u.lastPathComponent]) }.sorted { $0.name < $1.name } }
     /// What is in it counts, not only its name: browsers like to call a HAP ".zip". The name it gets here, or nil: no app.
     static func name(_ u: URL) -> String? { if wanted(u) { return u.lastPathComponent }; guard let z = try? Signer.Zip(u) else { return nil }; if (try? Signer.about(z)) != nil { return u.deletingPathExtension().lastPathComponent.replacingOccurrences(of: ".hap", with: "") + ".hap" }; return z.packages.isEmpty ? nil : u.deletingPathExtension().lastPathComponent + ".app" }
     /// Of a folder: the packages in it.
@@ -21,23 +26,23 @@ final class Parcels: ObservableObject {
     func look() { let l = Parcels.all(); if l != items { items = l } }
 
     /// Takes copies, and installs them if HarmonyOS runs.
-    func add(_ l: [URL], _ m: Machine) { trouble = ""; good = ""; busy = true; step = t("Copying", "正在复制"); part = 0
+    func add(_ l: [URL], _ m: Machine) { trouble = ""; good = ""; begin(); step = t("Copying", "正在复制"); part = 0
         worker.async { var bad: [String] = []
             for (i, u) in l.enumerated() { let on = u.startAccessingSecurityScopedResource(); defer { if on { u.stopAccessingSecurityScopedResource() } }; let p = Double(i) / Double(l.count); DispatchQueue.main.async { self.part = p }
                 let own = Parcels.inside(u); if own.isEmpty { bad.append(u.lastPathComponent + t(": there is no HAP, HSP or APP file in this folder.", "：这个文件夹里没有HAP、HSP或APP文件。")) }
                 for u in own { guard Files.fm.isReadableFile(atPath: u.path) else { bad.append(u.lastPathComponent + t(": iOS does not let the app read this file. Hold it in the Files app, tap Copy, then “Paste” here.", "：iOS不允许读取这个文件。请在“文件”App里长按它，选“拷贝”，再回到这里点“粘贴”。")); continue }
                     guard let n = Parcels.name(u) else { bad.append(u.lastPathComponent + t(": that is no HAP, HSP or APP file.", "：不是HAP、HSP或APP文件。")); continue }
                     let to = Parcels.folder.appendingPathComponent(n); if u.resolvingSymlinksInPath() == to.resolvingSymlinksInPath() { continue }
-                    do { let half = Parcels.folder.appendingPathComponent("." + UUID().uuidString); defer { Files.remove(half) }; try Files.fm.copyItem(at: u, to: half); Files.remove(to); try Files.fm.moveItem(at: half, to: to); Parcels.refused[n] = nil; if u.resolvingSymlinksInPath().path.hasPrefix(Files.fm.temporaryDirectory.resolvingSymlinksInPath().path + "/") { Files.remove(u) } /* iOS' own copy for us */ } catch { bad.append(u.lastPathComponent + ": " + error.localizedDescription) } } }
-            DispatchQueue.main.async { self.busy = false; self.trouble = bad.joined(separator: "\n"); self.look(); self.deliver(m) } } }
-    func remove(_ i: Item) { guard !busy else { return }; Files.remove(Parcels.folder.appendingPathComponent(i.name)); Parcels.refused[i.name] = nil; look() }
+                    do { let half = Parcels.folder.appendingPathComponent("." + UUID().uuidString); defer { Files.remove(half) }; try Files.fm.copyItem(at: u, to: half); Files.remove(to); try Files.fm.moveItem(at: half, to: to); Parcels.setRefused(n, nil); if u.resolvingSymlinksInPath().path.hasPrefix(Files.fm.temporaryDirectory.resolvingSymlinksInPath().path + "/") { Files.remove(u) } /* iOS' own copy for us */ } catch { bad.append(u.lastPathComponent + ": " + error.localizedDescription) } } }
+            DispatchQueue.main.async { self.end(); if !bad.isEmpty { self.trouble = bad.joined(separator: "\n") }; self.look(); self.deliver(m) } } }
+    func remove(_ i: Item) { guard !busy else { return }; Files.remove(Parcels.folder.appendingPathComponent(i.name)); Parcels.setRefused(i.name, nil); look() }
     /// Those that HarmonyOS has refused, once more; `anew`: signed on this phone first.
-    func again(_ m: Machine, anew: Bool) { Parcels.refused = [:]; look(); deliver(m, anew: anew) }
+    func again(_ m: Machine, anew: Bool) { guard !busy else { return }; Parcels.clearRefused(); look(); deliver(m, anew: anew) }
 
     /// The files of one app belong together: HarmonyOS wants them at once.
     static func sorted(_ l: [URL]) -> [(String, [URL])] { var d: [String: [URL]] = [:], order: [String] = []; for u in l { var k = "/" + u.lastPathComponent; if u.pathExtension.lowercased() != "app", let z = try? Signer.Zip(u), let a = try? Signer.about(z), !a.bundle.isEmpty { k = a.bundle }; if d[k] == nil { order.append(k) }; d[k, default: []].append(u) }; return order.map { ($0, d[$0]!) } }
-    func deliver(_ m: Machine, anew: Bool = false) { look(); guard m.state == .running, !busy, items.contains(where: { $0.no == nil }) else { return }; busy = true; good = ""; let names = items.filter { $0.no == nil }.map(\.name)
-        worker.async { var done: [String] = []; defer { DispatchQueue.main.async { self.busy = false; self.step = ""; self.look() } }
+    func deliver(_ m: Machine, anew: Bool = false) { look(); guard m.state == .running, !busy, items.contains(where: { $0.no == nil }) else { return }; begin(); good = ""; let names = items.filter { $0.no == nil }.map(\.name)
+        worker.async { var done: [String] = []; defer { DispatchQueue.main.async { self.end(); self.look() } }
             func say(_ s: String, _ p: Double) { DispatchQueue.main.async { self.step = s; self.part = p } }
             // The desktop's first picture comes before the last services are there
             say(t("Waiting for HarmonyOS", "正在等待HarmonyOS"), 0); guard Parcels.answers(m) else { DispatchQueue.main.async { self.trouble = t("HarmonyOS does not answer yet. The files stay here and are installed at the next chance.", "HarmonyOS还没有回应。文件会留在这里，下次有机会时自动安装。") }; return }
@@ -46,11 +51,11 @@ final class Parcels: ObservableObject {
                 do { var n = ""; do { n = try Install.run(m, l, anew: anew, say) } catch let e as Install.Refused where e.foreign { n = try Install.run(m, l, anew: true, say) } /* signed for somebody else's phone: with this phone's key it may go */; done += n.components(separatedBy: ", ")
                     let k = "installed-\(Settings.box)"; UserDefaults.standard.set(Array(Set((UserDefaults.standard.stringArray(forKey: k) ?? []) + n.components(separatedBy: ", "))).sorted(), forKey: k); for u in l { Files.remove(u) } }
                 catch let e as Install.Refused { why = e.text.isEmpty ? "?" : e.text } catch { why = error.localizedDescription }
-                if m.state != .running { return } // switched off in the middle: next time
-                if let why { for u in l { Parcels.refused[u.lastPathComponent] = why }; self.tell(t("Not installed: \(name.replacingOccurrences(of: "/", with: "")). Why: menu, Install apps", "未能安装\(name.replacingOccurrences(of: "/", with: ""))，原因见菜单“安装HAP应用”")) }
+                if !m.isRunning { return } // switched off in the middle: next time
+                if let why { for u in l { Parcels.setRefused(u.lastPathComponent, why) }; self.tell(t("Not installed: \(name.replacingOccurrences(of: "/", with: "")). Why: menu, Install apps", "未能安装\(name.replacingOccurrences(of: "/", with: ""))，原因见菜单“安装HAP应用”")) }
                 DispatchQueue.main.async { self.look() } }
             if !done.isEmpty { let n = done.joined(separator: ", "); DispatchQueue.main.async { self.good = n }; self.tell(t("Installed: \(n)", "已安装：\(n)")) } } }
-    private static func answers(_ m: Machine) -> Bool { for _ in 0..<40 { guard m.state == .running else { return false }; let s = DispatchSemaphore(value: 0); var r = ""; m.run("bm dump -a | head -n 4", inside: true) { r = $0; s.signal() }; if s.wait(timeout: .now() + 20) == .success, r.contains("com.") { return true }; Thread.sleep(forTimeInterval: 3) }; return false }
+    private static func answers(_ m: Machine) -> Bool { for _ in 0..<40 { guard m.isRunning else { return false }; let s = DispatchSemaphore(value: 0); var r = ""; m.run("bm dump -a | head -n 4", inside: true) { r = $0; s.signal() }; if s.wait(timeout: .now() + 20) == .success, r.contains("com.") { return true }; Thread.sleep(forTimeInterval: 3) }; return false }
     private func tell(_ s: String) { DispatchQueue.main.async { self.notes += 1; let k = self.notes; withAnimation { self.note = s }; DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if k == self.notes { withAnimation { self.note = "" } } } } }
 }
 

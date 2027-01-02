@@ -31,11 +31,12 @@ final class Reel {
     }
     private func bytes(_ p: Part) -> Data? { let s = d.subdata(in: p.at ..< p.at + p.packed); if p.how == 0 { return s }; guard p.how == 8 else { return nil }; var o = Data(capacity: p.size); try? Inflater().feed(s, last: true) { o.append($0) }; return o.count == p.size ? o : nil }
     private func picture(_ i: Int) -> CGImage? { guard let b = bytes(parts[i]), let s = CGImageSourceCreateWithData(b as CFData, nil) else { return nil }; return CGImageSourceCreateImageAtIndex(s, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) }
+    var done: Bool { lock.lock(); defer { lock.unlock() }; return !busy && ready.isEmpty && (next >= parts.count || failed >= 5) }
     /// The next picture, nil if it is not ready yet: the one before stays then.
     func take() -> CGImage? { lock.lock(); let p = ready.isEmpty ? nil : ready.removeFirst(); lock.unlock(); fill(); return p }
-    private func fill() { lock.lock(); let go = !busy && ready.count < 6 && failed < 5; if go { busy = true }; lock.unlock(); guard go else { return }
-        q.async { [weak self] in while let s = self { s.lock.lock(); let full = s.ready.count >= 8 || s.failed >= 5 || s.next >= s.parts.count; if full { s.busy = false }; s.lock.unlock(); if full { return }
-            var three = [CGImage?](repeating: nil, count: 3); let i = s.next, l = NSLock(); s.next = min(s.parts.count, i + 3); DispatchQueue.concurrentPerform(iterations: s.next - i) { k in let p = autoreleasepool { s.picture(i + k) }; l.lock(); three[k] = p; l.unlock() }; let good = three.compactMap { $0 }; s.lock.lock(); s.ready += good; s.failed = good.isEmpty ? s.failed + 1 : 0; s.lock.unlock() } } }
+    private func fill() { lock.lock(); let go = !busy && ready.count < 6 && failed < 5 && next < parts.count; if go { busy = true }; lock.unlock(); guard go else { return }
+        q.async { [weak self] in while let s = self { s.lock.lock(); let full = s.ready.count >= 8 || s.failed >= 5 || s.next >= s.parts.count; if full { s.busy = false; s.lock.unlock(); return }; let i = s.next, end = min(s.parts.count, i + 3); s.next = end; s.lock.unlock()
+            var three = [CGImage?](repeating: nil, count: end - i); let l = NSLock(); DispatchQueue.concurrentPerform(iterations: end - i) { k in let p = autoreleasepool { s.picture(i + k) }; l.lock(); three[k] = p; l.unlock() }; let good = three.compactMap { $0 }; s.lock.lock(); s.ready += good; s.failed = good.isEmpty ? s.failed + 1 : 0; s.lock.unlock() } } }
 }
 
 final class FilmView: UIView {
@@ -50,10 +51,10 @@ final class FilmView: UIView {
     required init(coder: NSCoder) { fatalError() }
     deinit { NotificationCenter.default.removeObserver(self) }
     @objc private func wake() { player?.play() }
-    override func didMoveToWindow() { super.didMoveToWindow(); if window == nil { link?.invalidate(); link = nil; player?.pause() } else { player?.play(); if reel != nil { run() } } }
+    override func didMoveToWindow() { super.didMoveToWindow(); if window == nil { link?.invalidate(); link = nil; player?.pause() } else { player?.play(); if let r = reel, !r.done { run() } } }
     override func layoutSubviews() { super.layoutSubviews(); CATransaction.begin(); CATransaction.setDisableActions(true); moving?.frame = bounds; let s = min(bounds.width, bounds.height); still.frame = CGRect(x: (bounds.width - s) / 2, y: (bounds.height - s) / 2, width: s, height: s) /* as HarmonyOS' player lays them */; CATransaction.commit() }
     private func run() { guard link == nil else { return }; let l = CADisplayLink(target: Weak(self), selector: #selector(Weak.step(_:))); l.preferredFramesPerSecond = 60; l.add(to: .main, forMode: .common); link = l; due = 0 }
-    fileprivate func step(_ l: CADisplayLink) { guard let r = reel, l.timestamp >= due - 0.004 else { return }; guard let p = r.take() else { return }; let each = 1 / Double(r.rate); due = due == 0 || l.timestamp - due > 0.1 ? l.timestamp + each : due + each; CATransaction.begin(); CATransaction.setDisableActions(true); still.contents = p; CATransaction.commit(); shown += 1 }
+    fileprivate func step(_ l: CADisplayLink) { guard let r = reel, l.timestamp >= due - 0.004 else { return }; guard let p = r.take() else { if r.done { link?.invalidate(); link = nil }; return }; let each = 1 / Double(r.rate); due = due == 0 || l.timestamp - due > 0.1 ? l.timestamp + each : due + each; CATransaction.begin(); CATransaction.setDisableActions(true); still.contents = p; CATransaction.commit(); shown += 1 }
     /// A display link holds on to its target.
     private final class Weak: NSObject { weak var v: FilmView?; init(_ v: FilmView) { self.v = v }; @objc func step(_ l: CADisplayLink) { if let v { v.step(l) } else { l.invalidate() } } }
 }

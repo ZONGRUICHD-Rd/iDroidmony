@@ -49,7 +49,8 @@ final class BoardView: UIView {
     init(_ m: Machine, _ hide: @escaping () -> Void) { board = Board { c, on in m.key(c, on) }; self.hide = hide; super.init(frame: .zero); isOpaque = false; backgroundColor = .clear; isMultipleTouchEnabled = true; contentMode = .redraw; isAccessibilityElement = true; accessibilityLabel = t("Keyboard", "键盘"); accessibilityTraits = .allowsDirectInteraction }
     required init(coder: NSCoder) { fatalError() }
     override func layoutSubviews() { super.layoutSubviews(); place() }
-    private func place() { let w = min(bounds.width - 24, 860), h = min(bounds.height * 0.58, w * 0.36); frame_ = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h - 16) * (1 - max(0, min(1, lift))) + 8, width: w, height: h); setNeedsDisplay() }
+    override func safeAreaInsetsDidChange() { super.safeAreaInsetsDidChange(); place() }
+    private func place() { let side = max(12, Turner.hole), top = max(8, safeAreaInsets.top), bottom = max(8, safeAreaInsets.bottom), w = min(max(120, bounds.width - 2 * side), 860), h = min(bounds.height * 0.58, w * 0.36), span = max(0, bounds.height - h - top - bottom); frame_ = CGRect(x: (bounds.width - w) / 2, y: top + span * (1 - max(0, min(1, lift))), width: w, height: h); setNeedsDisplay() }
     override func point(inside p: CGPoint, with e: UIEvent?) -> Bool { frame_.contains(p) }
     private var keys: CGRect { CGRect(x: frame_.minX + 6, y: frame_.minY + bar, width: frame_.width - 12, height: frame_.height - bar - 6) }
 
@@ -66,7 +67,7 @@ final class BoardView: UIView {
     }
     override func touchesBegan(_ ts: Set<UITouch>, with e: UIEvent?) { for t in ts { let p = t.location(in: self); if p.y < keys.minY { if p.x > frame_.maxX - 64 { leaving = t } else if mover == nil { mover = t; from = p.y; was = lift }; continue }
         let c = Board.at(rows, (p.x - keys.minX) / keys.width, (p.y - keys.minY) / keys.height); under[t] = c; tick.impactOccurred(); board.press(t, c); if c.code == Board.fn { rows = Board.rows(board.fn) } }; setNeedsDisplay() }
-    override func touchesMoved(_ ts: Set<UITouch>, with e: UIEvent?) { guard let m = mover, ts.contains(m) else { return }; lift = max(0, min(1, was + (from - m.location(in: self).y) / max(1, bounds.height - frame_.height - 16))); place() }
+    override func touchesMoved(_ ts: Set<UITouch>, with e: UIEvent?) { guard let m = mover, ts.contains(m) else { return }; let span = max(1, bounds.height - frame_.height - max(8, safeAreaInsets.top) - max(8, safeAreaInsets.bottom)); lift = max(0, min(1, was + (from - m.location(in: self).y) / span)); place() }
     override func touchesEnded(_ ts: Set<UITouch>, with e: UIEvent?) { for t in ts { if t == mover { mover = nil; UserDefaults.standard.set(Double(lift), forKey: "boardLift") }; if t == leaving { leaving = nil; if t.location(in: self).y < keys.minY { board.reset(); hide() } }; if under.removeValue(forKey: t) != nil { board.lift(t) } }; setNeedsDisplay() }
     override func touchesCancelled(_ ts: Set<UITouch>, with e: UIEvent?) { mover = nil; leaving = nil; under = [:]; board.reset(); setNeedsDisplay() }
     override func willMove(toWindow w: UIWindow?) { super.willMove(toWindow: w); if w == nil { under = [:]; board.reset() } }
@@ -76,6 +77,8 @@ struct BoardBox: UIViewRepresentable { let machine: Machine, hide: () -> Void; f
 /// Which way up the app stands. It is upright, but for a computer's HarmonyOS, which lies on its side.
 final class Turner: NSObject, UIApplicationDelegate {
     private static var lies = false
+    static var onBackground: (() -> Void)?
+    func applicationDidEnterBackground(_ a: UIApplication) { Turner.onBackground?() }
     func application(_ a: UIApplication, supportedInterfaceOrientationsFor w: UIWindow?) -> UIInterfaceOrientationMask { Turner.lies ? .landscape : UIDevice.current.userInterfaceIdiom == .pad ? [.portrait, .portraitUpsideDown] : .portrait }
     private static var windows: [UIWindow] { UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows) }
     static func lie() { lies = true; for w in windows { w.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations(); w.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { print("turning: \($0.localizedDescription)") } } }
