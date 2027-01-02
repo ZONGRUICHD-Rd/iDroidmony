@@ -62,17 +62,24 @@ def logs(home, out, lines):
     for c in rpc('logs.crashes', limit=200)['crashes']:
         c = c if isinstance(c, str) else c.get('path', '')
         if 'Droidmony' in c: print('== ended:', c); say(t='pull', path=c, local=os.path.abspath(f'{out}/{os.path.basename(c)}'))
-def fetch(out):
-    """HarmonyOS itself, as its user gets it: the app's own button. Only the virtual iPhone keeps it."""
+def switches(home, d):
+    """The app's own, all others are forgotten."""
+    p = f'{home}/Library/Preferences/{ID}.plist'; rpc('files.write', path=p, content=base64.b64encode(plistlib.dumps(d, fmt=plistlib.FMT_BINARY)).decode(), encoding='base64'); own(p); print('switches:', d)
+    for q in rpc('processes.list', filter='cfprefsd')['processes']: rpc('processes.kill', pid=q['pid'], force=True) # it remembers the last ones; the system starts it again
+    time.sleep(2)
+def fetch(out, pc=False):
+    """HarmonyOS itself, as its user gets it: the app's own button. Only the virtual iPhone keeps it. pc: that of a computer, for the HarmonyOS "box=1 kind-1=pc"."""
     os.makedirs(out, exist_ok=True); home = rpc('apps.data_dir', bundle_id=ID)['data_path']; firm = f'{home}/Library/Application Support/HarmonyOS'
-    if size(f'{firm}/system.img') > 1 << 30 and size(f'{firm}/firmware.txt') > 0: print('it is there already'); return
+    firm += '/pc-' if pc else '/'
+    if size(f'{firm}system.img') > 1 << 30 and size(f'{firm}firmware.txt') > 0: print('it is there already'); return
     rpc('apps.terminate', bundle_id=ID)
     for n in ('system.img', 'chip_prod.img', 'sys_prod.img', 'vendor.img', 'firmware.txt'):
-        if size(f'{firm}/{n}') >= 0: rpc('files.remove', path=f'{firm}/{n}')
+        if size(f'{firm}{n}') >= 0: rpc('files.remove', path=f'{firm}{n}')
+    if pc: switches(home, {'box': 1, 'boxes': [1], 'kind-1': 'pc'})
     launch(); shot(out, 'before'); assert tap('Download HarmonyOS', '下载HarmonyOS'); t = time.time()
     while time.time() - t < 5400:
-        time.sleep(30); n = size(f'{firm}/firmware.txt'); free = shutil.disk_usage(os.path.expanduser('~')).free >> 30; print(f'{time.time() - t:.0f} s: system {size(f"{firm}/system.img") >> 20} MB; the Mac has {free} GB free', flush=True)
-        if n > 0: shot(out, 'after'); print('fetched'); return
+        time.sleep(30); n = size(f'{firm}firmware.txt'); free = shutil.disk_usage(os.path.expanduser('~')).free >> 30; print(f'{time.time() - t:.0f} s: system {size(f"{firm}system.img") >> 20} MB; the Mac has {free} GB free', flush=True)
+        if n > 0: shot(out, 'after'); print('fetched:', {x: size(f'{firm}{x}.img') >> 20 for x in ('system', 'chip_prod', 'sys_prod', 'vendor', 'cust')}); return
         if free < 8: rpc('apps.terminate', bundle_id=ID); raise SystemExit("the Mac's disk is nearly full: given up")
         if not rpc('processes.list', filter='Droidmony').get('total'): shot(out, 'after'); logs(home, out, 40); raise SystemExit('the app has ended')
         if int(time.time() - t) % 300 < 31: shot(out, 'now')
@@ -108,7 +115,7 @@ def do(out, steps):
         else: raise SystemExit(f'unknown step: {w}')
     say(t='pull', path=f'{home}/Documents/Logs/machine.log', local=os.path.abspath(f'{out}/machine.log'))
 def main():
-    if sys.argv[1] == 'fetch': return fetch(sys.argv[2])
+    if sys.argv[1] == 'fetch': return fetch(sys.argv[2], sys.argv[3:] == ['pc'])
     if sys.argv[1] == 'do': return do(sys.argv[2], sys.argv[3])
     ipa, out = sys.argv[1:3]; d = {'memory': 2048, 'cores': 3}; minutes = 1
     for a in sys.argv[3:]: k, v = a.split('=', 1); d[k] = int(v) if v.lstrip('-').isdigit() else v == 'yes' if v in ('yes', 'no') else v
@@ -119,10 +126,7 @@ def main():
         with open('build/vphone/empty', 'wb') as f: f.truncate(4 << 20)
         for n in ('system', 'chip_prod', 'sys_prod', 'vendor'): push('build/vphone/empty', f'{firm}/{n}.img'); own(f'{firm}/{n}.img')
         rpc('files.write', path=f'{firm}/firmware.txt', content='test'); own(f'{firm}/firmware.txt')
-    p = f'{home}/Library/Preferences/{ID}.plist'; rpc('files.write', path=p, content=base64.b64encode(plistlib.dumps(d, fmt=plistlib.FMT_BINARY)).decode(), encoding='base64'); own(p); print('switches:', d)
-    for q in rpc('processes.list', filter='cfprefsd')['processes']: rpc('processes.kill', pid=q['pid'], force=True) # it remembers the last ones; the system starts it again
-    time.sleep(2)
-    pid = launch(); g = Debugger(); g.hold(pid); time.sleep(2); shot(out, 'home'); tap('Start', '启动'); g.serve(); t = time.time(); print('started', flush=True)
+    switches(home, d); pid = launch(); g = Debugger(); g.hold(pid); time.sleep(2); shot(out, 'home'); tap('Start', '启动'); g.serve(); t = time.time(); print('started', flush=True)
     while time.time() - t < minutes * 60:
         time.sleep(15); shot(out, '%04d' % (time.time() - t))
         if not rpc('processes.list', filter='Droidmony').get('total'): print(f'the app has ended after {time.time() - t:.0f} s'); break

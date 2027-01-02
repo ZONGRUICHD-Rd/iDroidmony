@@ -30,8 +30,9 @@ Since version 0.2.0 the app has an engine of its own for phones with JIT. On an 
 * **The phone's parts** go to HarmonyOS' drivers over a line of their own (`protocol/phone.h`): the drivers in `drivers/` speak to `ios/guest/phone.cc` as they do to Android's app, and that asks `ios/App/Phone.swift` (vibration, motion, light, microphone), `Lens.swift` (cameras) and `Decoder.swift` (films). Pictures do not go through the line; they lie in memory both sides see. Tested by `ios/test/phone.cc`, with a made-up phone (`ios/engine/linux/phone.h`), not on a phone.
 * **HAP installation:** `ios/App/Signer.swift` signs with a key made on the phone, which `ios/guest/prepare.cc` adds to the publishers HarmonyOS trusts at its start. HarmonyOS' own `bm` installs.
 * **Drivers:** those of this repository lie in the machine's first file system (`ios/guest/files.sh`) over those of release 0.2.2. If HarmonyOS does not reach its desktop with them, the older ones are used.
-* **Not there:** SIM, the desktop firmware, and what the [README](../README.md#what-is-missing) lists with its reasons.
-* Only the firmware of the Pura 70 Pro+ is known to the app. It takes about 8 GB; the app asks for 9.5 GB, with room for HarmonyOS' data.
+* **Not there:** SIM, and what the [README](../README.md#what-is-missing) lists with its reasons.
+* Two firmwares are known to the app (`Firmware.offers`): that of the Pura 70 Pro+ (about 8 GB; the app asks for 9.5 GB, with room for HarmonyOS' data), and that of the MateBook Pro for the HarmonyOS of computers (16 GB, of which `ios/App/Spare.swift` gives back the 4.7 GB of a language model). Each HarmonyOS is made for one of both kinds (`Kind`), and both firmwares can be there.
+* **The computer's HarmonyOS** lies on its side and never turns, in a picture beside the camera hole. `ios/guest/prepare.cc` tells it by `const.product.devicetype` and does what `tools/stage.sh ... pc` does on Android. `ios/App/Board.swift` is its keyboard, after `Board.kt`. The switch `lies` puts a phone's HarmonyOS on its side as well, for tests without that firmware.
 * **Icons that are missing or incomplete:** from v0.1.3-test6 on the graphics chip reads the pixels itself ([pixel.h](../ios/engine/pixel.h)). That should cure it; not confirmed on a phone yet.
 
 ## Installing

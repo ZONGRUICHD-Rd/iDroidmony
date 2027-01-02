@@ -17,7 +17,8 @@ create)
   "$C" vm create $N --iphone-version 27.3.1 --cpu 8 --memory 8192; echo "free: $(room) GB"; du -sh ~/.vphone/* 2> /dev/null || true ;;
 start) "$C" vm config $N --clear-forwards; "$C" vm config $N --forward tcp:18222:18222 # the debugger of vphone.py, for this Mac only
   "$C" vm launch $N --detach --timeout 400 ;;
-fetch) python3 ios/tools/vphone.py fetch build/vphone-out ;; # HarmonyOS into it, about 7 GB from HUAWEI's server
+fetch) # HarmonyOS into it from HUAWEI's server, about 7 GB, or with NAME=pc that of a computer, 12 GB. The app has to be there already
+  python3 ios/tools/vphone.py fetch build/vphone-out $([ "${NAME:-}" != pc ] || echo pc) ;;
 build) # this version, kept as "now" for app
   sh ios/tools/moved.sh
   for x in /Applications/Xcode.app /Applications/Xcode-beta.app; do [ ! -d "$x" ] || { export DEVELOPER_DIR="$x/Contents/Developer"; break; }; done; rm -f build/*.ipa; sh ios/mac.sh > build/mac.log 2>&1 || { tail -40 build/mac.log; exit 1; }; tail -3 build/mac.log; mkdir -p "$T/ipa"; mv build/*.ipa "$T/ipa/${NAME:-now}.ipa"; ls -la "$T/ipa" ;;
