@@ -77,8 +77,6 @@ struct BoardBox: UIViewRepresentable { let machine: Machine, hide: () -> Void; f
 /// Which way up the app stands. It is upright, but for a computer's HarmonyOS, which lies on its side.
 final class Turner: NSObject, UIApplicationDelegate {
     private static var lies = false
-    static var onBackground: (() -> Void)?
-    func applicationDidEnterBackground(_ a: UIApplication) { Turner.onBackground?() }
     func application(_ a: UIApplication, supportedInterfaceOrientationsFor w: UIWindow?) -> UIInterfaceOrientationMask { Turner.lies ? .landscape : UIDevice.current.userInterfaceIdiom == .pad ? [.portrait, .portraitUpsideDown] : .portrait }
     private static var windows: [UIWindow] { UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows) }
     static func lie() { lies = true; for w in windows { w.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations(); w.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { print("turning: \($0.localizedDescription)") } } }

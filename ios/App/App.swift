@@ -14,7 +14,7 @@ private let zhPhone = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
 
 struct Root: View {
     @EnvironmentObject var m: Machine
-    var body: some View { ZStack { if m.state == .off { Home() } else { Lying(on: m.lies) { Running() }.ignoresSafeArea() } }.onAppear { let machine = m; Turner.onBackground = { [weak machine] in machine?.rest(true) } }.onOpenURL { u in if u.isFileURL { Parcels.it.add([u], m) } }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in m.tellBattery() }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in m.tellBattery() } }
+    var body: some View { ZStack { if m.state == .off { Home() } else { Lying(on: m.lies) { Running() }.ignoresSafeArea() } }.onOpenURL { u in if u.isFileURL { Parcels.it.add([u], m) } }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in m.tellBattery() }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in m.tellBattery() } }
 }
 
 /// Getting the firmware onto the phone.
@@ -65,7 +65,7 @@ struct Running: View {
             if case .starting = m.state, !menu { VStack { HStack { Spacer(); Button { open(true) } label: { Image(systemName: "ellipsis").font(.title3.weight(.medium)).foregroundColor(.white).frame(width: 44, height: 44).glass(Circle(), live: true) }.buttonStyle(.plain).accessibilityLabel(t("Menu", "菜单")).padding(20).padding(.top, 36) }; Spacer() } }
             if menu { Panel(typing: $typing, gauge: $gauge, close: { open(false) }, show: { sheet = $0 }, logs: { logs = true }).transition(.opacity) }
         }.environment(\.colorScheme, .dark)
-        .statusBar(hidden: true).persistentHidden().onAppear { UIApplication.shared.isIdleTimerDisabled = true }.onChange(of: m.state) { s in if s == .running { parcels.deliver(m) } }.onChange(of: m.asleep) { if $0, !m.lies { typing = false } }.onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in if !m.lies, typing, !logs, sheet == nil { typing = false } }
+        .statusBar(hidden: true).persistentHidden().onAppear { UIApplication.shared.isIdleTimerDisabled = true }.onChange(of: m.state) { s in if s == .running { parcels.deliver(m) } }.onChange(of: m.asleep) { if $0, !m.lies { typing = false } }
         .sheet(isPresented: $logs) { LogsPage() }.sheet(item: $sheet) { p in switch p { case .install: InstallPage(); case .files: FilesPage(); case .shell: ShellPage() } }
     }
     private func open(_ on: Bool) { withAnimation(.easeOut(duration: 0.2)) { menu = on } }

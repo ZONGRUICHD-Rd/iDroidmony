@@ -70,6 +70,7 @@ final class Machine: ObservableObject {
     func currentPhone() -> Phone? { lock.lock(); defer { lock.unlock() }; return phone }
     private func currentCtl() -> Wire? { lock.lock(); defer { lock.unlock() }; return ctl }
     private func currentHold() -> (@convention(c) (Int32) -> Void)? { lock.lock(); defer { lock.unlock() }; return hold }
+    /// SwiftUI tells of the background a little later, maybe too late for the graphics chip.
     init() { bgObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in self?.rest(true) } }
     deinit { if let bgObserver { NotificationCenter.default.removeObserver(bgObserver) } }
     private(set) var note = ""
@@ -189,6 +190,6 @@ final class Machine: ObservableObject {
     func tellBattery() { let (l, s) = Machine.battery(); say("B \(l) \(s)") }
     /// Out of a start that gets nowhere: the machine writes what it still has, then the app ends.
     func close() { closing = true; Files.remove(Files.flag); guard currentCtl() != nil else { exit(0) }; set(.stopping); say("H"); DispatchQueue.main.asyncAfter(deadline: .now() + 5) { exit(0) } }
-    func off() { guard currentCtl() != nil else { Files.remove(Files.flag); set(.ended); return }; set(.stopping); say("OFF") }
+    func off() { guard currentCtl() != nil else { close(); return }; set(.stopping); say("OFF") }
     func pull() { Files.remove(Files.flag); guard currentCtl() != nil else { exit(0) }; set(.stopping); say("H"); DispatchQueue.main.asyncAfter(deadline: .now() + 15) { if case .failed = self.state { return }; if self.state != .ended { exit(0) } } } // if it does not even do that
 }

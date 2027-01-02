@@ -8,13 +8,11 @@
 #include <linux/clocksource.h>
 #include <linux/clockchips.h>
 #include <linux/module.h>
-#include <linux/mutex.h>
 #include <linux/sched_clock.h>
 #include <linux/smp.h>
 #include <clocksource/arm_arch_timer.h>
 #include "tick-internal.h"
 
-static DEFINE_MUTEX(lock);
 static unsigned int times = 1;
 static u64 read_counter(struct clocksource *c) { return arch_timer_read_counter(); }
 #define CLOCK(n) { .name = "slow" #n, .rating = 50, .read = read_counter, .mask = CLOCKSOURCE_MASK(56), .flags = CLOCK_SOURCE_IS_CONTINUOUS, .vdso_clock_mode = VDSO_CLOCKMODE_ARCHTIMER }
@@ -29,37 +27,21 @@ static int set(const char *s, const struct kernel_param *p)
 
 	if (r)
 		return r;
-	mutex_lock(&lock);
-	if (k == times) {
-		mutex_unlock(&lock);
-		return 0;
-	}
 	for (i = 0; i < ARRAY_SIZE(clocks); i++) {
 		if (clocks[i].k != k)
 			continue;
-		if (k > times) { /* timers that are early only look again, late ones would be missed */
+		if (k > times) /* timers that are early only look again, late ones would be missed */
 			r = timekeeping_notify(&clocks[i].c);
-			if (r) {
-				mutex_unlock(&lock);
-				return r;
-			}
-		}
 		on_each_cpu(timer, &k, 1);
-		if (k < times) {
+		if (k < times)
 			r = timekeeping_notify(&clocks[i].c);
-			if (r) {
-				on_each_cpu(timer, &times, 1);
-				mutex_unlock(&lock);
-				return r;
-			}
-		}
+		if (r)
+			return r;
 		sched_clock_register(read_sched, 56, (unsigned long)arch_timer_get_rate() * k); /* a slower one, too: kernel.sh */
 		times = k;
-		mutex_unlock(&lock);
 		pr_info("slow: %u\n", k);
 		return 0;
 	}
-	mutex_unlock(&lock);
 	return -EINVAL;
 }
 static const struct kernel_param_ops ops = { .set = set, .get = param_get_uint };

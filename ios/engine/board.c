@@ -35,15 +35,9 @@
 #endif
 static HvMachine m; static HvCpu cpus[HV_MAX_CPUS]; static int ncpus; static HvGic *gic; static HvPl031 *rtc; static DmBlk *blk[12]; static int nblk; static DmConsole *con; static DmGpu *gpu; static FILE *serial; static volatile int over;
 
-static pthread_mutex_t hold_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t hold_cv = PTHREAD_COND_INITIALIZER;
-static volatile int held, heat; void dm_hold(int on) { pthread_mutex_lock(&hold_mu); held = on; if (!on) pthread_cond_broadcast(&hold_cv); pthread_mutex_unlock(&hold_mu); if (on) hv_machine_kick_all(&m); } void dm_heat(int level) { heat = level; }
+static volatile int held, heat; void dm_hold(int on) { held = on; } void dm_heat(int level) { heat = level; }
 static void urgency(int cpu);
-static uint64_t tick(HvMachine *mm, HvCpu *c) {
-    if (__atomic_load_n(&held, __ATOMIC_ACQUIRE) && !over) { HvPerCpu *p = c->pc_state; hv_big_unlock(mm); __atomic_store_n(&p->tlb_live, 0, __ATOMIC_SEQ_CST); __atomic_store_n(&p->active, 0, __ATOMIC_SEQ_CST); hv_cpu_ack_wake(c);
-        pthread_mutex_lock(&hold_mu); while (held && !over) pthread_cond_wait(&hold_cv, &hold_mu); pthread_mutex_unlock(&hold_mu);
-        for (;;) { __atomic_store_n(&p->active, 1, __ATOMIC_SEQ_CST); if (!__atomic_load_n(&mm->stw_active, __ATOMIC_SEQ_CST)) break; __atomic_store_n(&p->active, 0, __ATOMIC_SEQ_CST); pthread_mutex_lock(&mm->stw_mu); while (mm->stw_active) pthread_cond_wait(&mm->stw_cv, &mm->stw_mu); pthread_mutex_unlock(&mm->stw_mu); }
-        if (__atomic_load_n(&mm->kicker_sleeps, __ATOMIC_SEQ_CST)) hv_kicker_wake(mm); __atomic_store_n(&p->tlb_live, 1, __ATOMIC_SEQ_CST); hv_cpu_process_requests(c); hv_big_lock(mm); }
-    static __thread int known; if (known != heat) known = heat, urgency((int)c->index); if (c->index) return hv_timer_update(gic, c); hv_dev_lock(mm); uint64_t t = hv_timer_update(gic, c); hv_pl031_tick(rtc); for (int i = 0; i < nblk; i++) dm_blk_poll(blk[i]); if (con) dm_console_poll(con); dm_net_poll(); hv_dev_unlock(mm); return t; }
+static uint64_t tick(HvMachine *mm, HvCpu *c) { while (held && !over) usleep(5000); static __thread int known; if (known != heat) known = heat, urgency((int)c->index); if (c->index) return hv_timer_update(gic, c); hv_dev_lock(mm); uint64_t t = hv_timer_update(gic, c); hv_pl031_tick(rtc); for (int i = 0; i < nblk; i++) dm_blk_poll(blk[i]); if (con) dm_console_poll(con); dm_net_poll(); hv_dev_unlock(mm); return t; }
 static void put(void *me, uint8_t c) { (void)me; if (serial) { fputc(c, serial); if (c == '\n') fflush(serial); } }
 static const char *load(const char *path, uint64_t at, uint64_t end, uint64_t *size) { FILE *f = path ? fopen(path, "rb") : NULL; if (!f) return "a file of the machine is missing"; struct stat s; fstat(fileno(f), &s); *size = (uint64_t)s.st_size; const char *e = NULL; if (at + *size > end || fread(m.main_ram->host + (at - DM_RAM), 1, *size, f) != *size) e = "a file of the machine cannot be read"; fclose(f); return e; }
 
@@ -117,11 +111,11 @@ static void *kicks(void *p) {
         if (busy) for (int k = 0; k < ncpus; k++) { if (!__atomic_load_n(&m.percpu[k].active, __ATOMIC_SEQ_CST)) continue; /* it sleeps, and for no longer than that */ uint64_t due = __atomic_load_n(&cpus[k].timer_due, __ATOMIC_RELAXED); if (!due) continue; if (now < due) { if (due < at) at = due; } else if (!__atomic_load_n(&cpus[k].exit_req, __ATOMIC_RELAXED)) __atomic_store_n(&cpus[k].exit_req, 1, __ATOMIC_SEQ_CST); }
         uint64_t left = (at - now) / 24; usleep(left < 250 ? 250 : (useconds_t)left); } return p; }
 int dm_run(void) {
-    pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 8u << 20); pthread_t t[HV_MAX_CPUS], k; for (int i = 1; i < ncpus; i++) pthread_create(&t[i], &a, other, &cpus[i]); pthread_create(&k, NULL, kicks, NULL); ready(0); int r = hv_run(&cpus[0]), how = cpus[0].halted; pthread_mutex_lock(&hold_mu); over = 1; pthread_cond_broadcast(&hold_cv); pthread_mutex_unlock(&hold_mu); hv_kicker_wake(&m);
+    pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 8u << 20); pthread_t t[HV_MAX_CPUS], k; for (int i = 1; i < ncpus; i++) pthread_create(&t[i], &a, other, &cpus[i]); pthread_create(&k, NULL, kicks, NULL); ready(0); int r = hv_run(&cpus[0]), how = cpus[0].halted; over = 1; hv_kicker_wake(&m);
     if (!how) fprintf(stderr, "the engine stopped: %d at %llx, level %u\n", r, (unsigned long long)cpus[0].pc, cpus[0].el); hv_machine_halt(&m, HV_HALT_SHUTDOWN); for (int i = 1; i < ncpus; i++) pthread_join(t[i], NULL); pthread_join(k, NULL); for (int i = 0; i < nblk; i++) dm_blk_sync(blk[i]); if (serial) fflush(serial); return !how ? 2 : how == 2;
 }
 void *dm_shared(uint32_t id, size_t *size) { return gpu ? dm_gpu_shared(gpu, id, size) : NULL; }
 void *dm_borrow(uint32_t id, size_t *size, int *hold) { return gpu ? dm_gpu_borrow(gpu, id, size, hold) : NULL; }
 void dm_give_back(int hold) { dm_mem_done(hold); }
 void dm_shown(uint64_t frame, int kept) { if (gpu) dm_gpu_shown(gpu, frame, kept); }
-void dm_stop(void) { hv_machine_halt(&m, HV_HALT_HOST); pthread_mutex_lock(&hold_mu); held = 0; pthread_cond_broadcast(&hold_cv); pthread_mutex_unlock(&hold_mu); }
+void dm_stop(void) { hv_machine_halt(&m, HV_HALT_HOST); held = 0; }

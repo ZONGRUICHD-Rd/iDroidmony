@@ -31,7 +31,7 @@ final class NetSource: Source {
         guard ["dbankcdn.com", "dbankcdn.cn", "hicloud.com", "huawei.com"].contains(where: { h == $0 || h.hasSuffix("." + $0) }) else { throw Trouble(t("Not one of HUAWEI's servers.", "这不是HUAWEI的服务器。")) }
         var c = u; c.scheme = "https"; guard let r = c.url else { throw Trouble(t("Not an address.", "这不是一个网址。")) }; return r
     }
-    init(_ url: URL) { self.url = url; let c = URLSessionConfiguration.ephemeral; c.httpMaximumConnectionsPerHost = NetSource.lines; c.timeoutIntervalForRequest = 25; c.urlCache = nil; c.waitsForConnectivity = false; c.timeoutIntervalForResource = 120; session = URLSession(configuration: c) }
+    init(_ url: URL) { self.url = url; let c = URLSessionConfiguration.ephemeral; c.httpMaximumConnectionsPerHost = NetSource.lines; c.timeoutIntervalForRequest = 25; c.urlCache = nil; c.waitsForConnectivity = false; c.timeoutIntervalForResource = 3600 /* of one part: a slow line may take minutes for it, and one that is dead is found after 25 s */; session = URLSession(configuration: c) }
     convenience init(_ a: String) throws { self.init(try NetSource.clean(a)) }
     deinit { session.invalidateAndCancel() }
     func open() throws { if size == 0 { _ = try read(0, 4, left: 25) } }
