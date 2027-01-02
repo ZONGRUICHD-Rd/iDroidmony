@@ -57,14 +57,24 @@ final class NetSource: Source {
     }
 }
 
-struct Offer: Identifiable { let id, name, version, models, address: String; let size: Int64 }
+/// What a HarmonyOS is made for. Each kind has a firmware of its own on the phone, and every HarmonyOS belongs to one of them (Boxes).
+enum Kind: String { case phone, pc
+    /// In front of the names of its files and of what is remembered about it.
+    var mark: String { self == .pc ? "pc-" : "" }
+    var name: String { self == .pc ? t("Computer", "电脑版") : t("Phone", "手机版") }; var sign: String { self == .pc ? "laptopcomputer" : "iphone" } }
+/// `room` while it is made, `left` what it takes afterwards (Spare), both with the beginnings of the data.
+struct Offer: Identifiable { let id, name, version, models, address: String; let size: Int64; let kind: Kind; let room, left: Int64 }
 
 /// Where update.bin lies in a package.
 struct Pack { let model, version: String; let at, packed, size: Int64 }
 
 enum Firmware {
-    static let offer = Offer(id: "pura70-7.0.0.107", name: "Pura 70 Pro+", version: "7.0.0.107 SP8", models: "HBN-AL00;HBN-AL10;HBN-AL80", address: "https://update.dbankcdn.com/download/data/pub_13/HWHOTA_hota_900_9/6e/v3/v8JuxUb2TBejup8P2vgrrQ/full/update_full_base.zip", size: 7_050_120_690)
-    static let room: Int64 = 9_500_000_000 // the images, and the beginnings of the data
+    static let offers = [
+        Offer(id: "pura70-7.0.0.107", name: "Pura 70 Pro+", version: "7.0.0.107 SP8", models: "HBN-AL00;HBN-AL10;HBN-AL80", address: "https://update.dbankcdn.com/download/data/pub_13/HWHOTA_hota_900_9/6e/v3/v8JuxUb2TBejup8P2vgrrQ/full/update_full_base.zip", size: 7_050_120_690, kind: .phone, room: 9_500_000_000, left: 9_500_000_000),
+        Offer(id: "matebook-7.0.0.105", name: "MateBook Pro", version: "7.0.0.105 SP10", models: "HAD-W24", address: "https://update.dbankcdn.com/download/data/pub_13/HWHOTA_hota_900_9/b3/v3/1T3Rl5lJSrmu4ysms3HOZw/full/update_full_base.zip", size: 11_960_779_168, kind: .pc, room: 17_500_000_000, left: 13_000_000_000)]
+    static func offer(_ k: Kind) -> Offer { offers.first { $0.kind == k }! }
+    /// What a package is for, if that is known. The machine looks again, into the firmware itself (ios/guest/prepare.cc).
+    static func kind(_ model: String) -> Kind? { let m = model.split(separator: ";"); return offers.first { o in o.models.split(separator: ";").contains { m.contains($0) } }?.kind }
     static let wanted = ["system", "chip_prod", "sys_prod", "vendor", "cust"], needed = ["system", "chip_prod", "sys_prod", "vendor"]
 
     /// Reads the table at the end of the zip.
@@ -98,13 +108,13 @@ enum Firmware {
     }
 
     /// Goes through the package once from front to back and writes the wanted images as DIR/NAME.img, each checked against the sum in the package. `progress` gets the bytes that are through.
-    static func unpack(_ s: Source, _ p: Pack, to dir: URL, progress: @escaping (Int64) -> Void) throws {
+    static func unpack(_ s: Source, _ p: Pack, _ kind: Kind, to dir: URL, progress: @escaping (Int64) -> Void) throws {
         let z = Inflater(); var head = Data(), plan: [Part]?, pos: Int64 = 0, used: Int64 = 0, sum = SHA256(), out: FileHandle?, got: Set<String> = []
         func give(_ b: Data) throws { // b lies at `pos`
             var b = b; while !b.isEmpty, let w = plan?.first { if pos + Int64(b.count) <= w.at { pos += Int64(b.count); return }; if pos < w.at { b = b.dropFirst(Int(w.at - pos)); pos = w.at }
                 let mine = wanted.contains(w.name), n = Int(min(Int64(b.count), w.at + w.size - pos)), c = b.prefix(n)
-                if mine { if out == nil { let u = dir.appendingPathComponent(w.name + ".part"); FileManager.default.createFile(atPath: u.path, contents: nil); out = try FileHandle(forWritingTo: u); try out!.truncate(atOffset: UInt64(w.size)); try out!.seek(toOffset: 0); sum = SHA256() }; sum.update(data: c); try out!.write(contentsOf: c) }
-                b = b.dropFirst(n); pos += Int64(n); if pos == w.at + w.size { if mine { try out!.close(); out = nil; guard Data(sum.finalize()) == w.sha else { throw Trouble(t("\(w.name) arrived damaged.", "\(w.name)已损坏。")) }; let a = dir.appendingPathComponent(w.name + ".part"), to = dir.appendingPathComponent(w.name + ".img"); try? FileManager.default.removeItem(at: to); try FileManager.default.moveItem(at: a, to: to); got.insert(w.name) }; plan!.removeFirst() } } }
+                if mine { if out == nil { let u = dir.appendingPathComponent(kind.mark + w.name + ".part"); FileManager.default.createFile(atPath: u.path, contents: nil); out = try FileHandle(forWritingTo: u); try out!.truncate(atOffset: UInt64(w.size)); try out!.seek(toOffset: 0); sum = SHA256() }; sum.update(data: c); try out!.write(contentsOf: c) }
+                b = b.dropFirst(n); pos += Int64(n); if pos == w.at + w.size { if mine { try out!.close(); out = nil; guard Data(sum.finalize()) == w.sha else { throw Trouble(t("\(w.name) arrived damaged.", "\(w.name)已损坏。")) }; let a = dir.appendingPathComponent(kind.mark + w.name + ".part"), to = dir.appendingPathComponent(kind.mark + w.name + ".img"); try? FileManager.default.removeItem(at: to); try FileManager.default.moveItem(at: a, to: to); got.insert(w.name) }; plan!.removeFirst() } } }
         defer { try? out?.close() }
         try s.parts(p.at, p.at + p.packed) { d in
             try z.feed(d) { b in

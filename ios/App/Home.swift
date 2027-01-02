@@ -3,8 +3,9 @@ import SwiftUI
 import UIKit
 
 struct Home: View {
-    @EnvironmentObject var m: Machine; @EnvironmentObject var s: Setup; @State private var pick = false; @State private var ask = false; @State private var address = ""; @State private var apps = false; @State private var crashed = Files.has(Files.flag) && Files.before != "rest"; @State private var jit = Engine.jit; @State private var missing = false; @State private var slowly = false; @State private var soon = false; @State private var tries = 0; @State private var guide = false; @State private var newer = ""; @ObservedObject private var parcels = Parcels.it; @AppStorage("box") private var box = 0; @AppStorage("noJit") private var noJit = false
+    @EnvironmentObject var m: Machine; @EnvironmentObject var s: Setup; @State private var pick = false; @State private var ask = false; @State private var address = ""; @State private var apps = false; @State private var crashed = Files.has(Files.flag) && Files.before != "rest"; @State private var jit = Engine.jit; @State private var missing = false; @State private var slowly = false; @State private var soon = false; @State private var tries = 0; @State private var guide = false; @State private var newer = ""; @ObservedObject private var parcels = Parcels.it; @State private var kind = Boxes.kind; @AppStorage("box") private var box = 0; @AppStorage("noJit") private var noJit = false
     enum Page: Hashable { case install, settings, memory, logs, about, boxes, roots }
+    private var offer: Offer { Firmware.offer(kind) }
     private var ready: Bool { jit && !noJit }
     /// The same for who looks at it: LiveContainer-Ultimate switches JIT on by itself after the tap.
     private var able: Bool { ready || !jit && !noJit && Inside.kind == .ultimate }
@@ -33,6 +34,7 @@ struct Home: View {
         .alert(t("Address of a full package", "完整固件包的网址"), isPresented: $ask) { TextField("https://update.dbankcdn.com/…", text: $address); Button(t("Download", "下载")) { let a = address; s.take { try NetSource(a) } }; Button(t("Cancel", "取消"), role: .cancel) {} }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in if soon, ready { soon = false; start() }; if jit != Engine.jit { jit.toggle() } } // the debugger comes when the app is already open; a second later it is at work, and what was asked for begins
         .onAppear { parcels.look(); News.look { newer = $0 }; if UserDefaults.standard.bool(forKey: "startNow"), s.installed { m.start(UIScreen.main.bounds.size, plain: true) } } // for ios/tools/start.sh
+        .onChange(of: box) { _ in kind = Boxes.kind; s.look() }.onChange(of: kind) { k in if k != Boxes.kind { Boxes.make(box, k); kind = Boxes.kind; s.look() } }
         .sheet(isPresented: $apps) { AppsPage() }.sheet(isPresented: $guide) { GuidePage() }
     }
 
@@ -46,8 +48,10 @@ struct Home: View {
     /// Nothing is here yet: what it is, and what it takes.
     private var welcome: some View { Section {
         Head(name: t("Welcome to iOSmony", "欢迎使用iOSmony"), words: t("HarmonyOS 7, in an app on your iPhone.", "在iPhone上的一个应用里运行HarmonyOS 7。")) {}
-        point("arrow.down.circle", t("Straight from HUAWEI", "直接从华为下载"), t("iOSmony contains nothing of HUAWEI's. The firmware of the \(Firmware.offer.name) (\(Firmware.offer.version)) comes from HUAWEI's own server.", "iOSmony不含HUAWEI的任何文件，\(Firmware.offer.name)的固件（\(Firmware.offer.version)）由华为服务器提供。"))
-        point("internaldrive", t("\(size(Firmware.room)) of room", "需要\(size(Firmware.room))空间"), t("\(size(Firmware.offer.size)) are downloaded, best over Wi-Fi.", "下载量为\(size(Firmware.offer.size))，建议使用Wi-Fi。"))
+        Picker(t("Kind", "版本"), selection: $kind) { ForEach([Kind.phone, .pc], id: \.self) { Text($0.name).tag($0) } }.pickerStyle(.segmented)
+        if kind == .pc { point("laptopcomputer", t("The desktop of a computer", "电脑桌面"), t("With windows, lying on its side, and a computer's keyboard on the screen. New, and needs more of the phone than the one for phones.", "横屏显示，应用在窗口里运行，屏幕上可以调出电脑键盘。这是新功能，比手机版更占性能。")) }
+        point("arrow.down.circle", t("Straight from HUAWEI", "直接从华为下载"), t("iOSmony contains nothing of HUAWEI's. The firmware of the \(offer.name) (\(offer.version)) comes from HUAWEI's own server.", "iOSmony不含HUAWEI的任何文件，\(offer.name)的固件（\(offer.version)）由华为服务器提供。"))
+        point("internaldrive", t("\(size(offer.room)) of room", "需要\(size(offer.room))空间"), t("\(size(offer.size)) are downloaded, best over Wi-Fi.", "下载量为\(size(offer.size))，建议使用Wi-Fi。") + (offer.left < offer.room ? t(" About \(size(offer.left)) stay taken.", "完成后占用约\(size(offer.left))。") : ""))
         point("iphone", t("Keep the app open", "下载时保持打开"), t("iOS stops the download in the background.", "切到后台时，iOS会中断下载。"))
         if Inside.kind == .ultimate { point("network", t("Needs LocalDevVPN", "需要LocalDevVPN"), t("Connect it before HarmonyOS starts. LiveContainer does the rest.", "启动HarmonyOS前先连接它，其余的由LiveContainer完成。")) }
         if Inside.kind == .alone { HStack(alignment: .top, spacing: 16) { Image(systemName: "star.circle").font(.title2).foregroundColor(blue).frame(width: 34).accessibilityHidden(true); VStack(alignment: .leading, spacing: 2) { Text(t("Best inside LiveContainer-Ultimate", "建议在LiveContainer-Ultimate里使用")).font(.subheadline.bold()); Text(t("It can switch JIT on by itself, which HarmonyOS needs. Change before the download: each place keeps its own files.", "它自带启用JIT的功能，而HarmonyOS离不开JIT。请在下载前换过去，两边的文件不互通。")).font(.subheadline).foregroundColor(.secondary); Link(t("Get it", "前往下载"), destination: Inside.home).font(.subheadline) } } }
@@ -76,7 +80,7 @@ struct Home: View {
     private var lower: some View { VStack(spacing: 10) {
         if s.busy { Button { s.stop() } label: { wide(t("Cancel", "取消")) }.glassy() }
         else if !s.installed {
-            Button { s.take { try NetSource(Firmware.offer.address) } } label: { wide(t("Download HarmonyOS", "下载HarmonyOS")) }.glassy(true)
+            Button { s.take { try NetSource(offer.address) } } label: { wide(t("Download HarmonyOS", "下载HarmonyOS")) }.glassy(true)
             Menu(t("Other ways", "其他方式")) { Button { pick = true } label: { Label(t("From a file…", "从文件导入…"), systemImage: "folder") }; Button { ask = true } label: { Label(t("From an address…", "从网址下载…"), systemImage: "link") } }.font(.subheadline)
         } else if ready { Button { start() } label: { wide(t("Start", "启动"), "play.fill") }.glassy(true) }
         else {

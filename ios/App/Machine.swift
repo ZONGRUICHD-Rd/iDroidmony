@@ -11,6 +11,8 @@ struct Settings {
     /// Whether the phone's graphics chip draws HarmonyOS: then more dots and pictures cost next to nothing.
     static var chip: Bool { graphics != 0 && !noJit && Engine.has(.jit) }
     static var width: Int { number("width", chip ? 720 : 480) }
+    /// How much lies on a computer's desktop: its height in HarmonyOS' own measure. The more, the smaller everything is.
+    static var desk: Int { min(1200, max(400, number("desk", 600))) }
     /// How many pictures in a second: 30, 60 or, where the panel has them, 120.
     static var fps: Int { let n = number("fps", 0); return n <= 0 ? (chip ? 60 : 30) : min(max(n, 30), d.bool(forKey: "cool") ? 60 : panel) }
     static let panel = max(60, UIScreen.main.maximumFramesPerSecond)
@@ -35,12 +37,12 @@ enum Files {
     static let fm = FileManager.default
     static let home: URL = { var u = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("HarmonyOS"); try? fm.createDirectory(at: u, withIntermediateDirectories: true); var v = URLResourceValues(); v.isExcludedFromBackup = true; try? u.setResourceValues(v); return u }()
     static let logs: URL = { let u = fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs"); try? fm.createDirectory(at: u, withIntermediateDirectories: true); return u }()
-    static func image(_ n: String) -> URL { home.appendingPathComponent(n + ".img") }
-    static var data: URL { data(Settings.box) }; static func data(_ box: Int) -> URL { image(box == 0 ? "data" : "data-\(box)") }; static var about: URL { home.appendingPathComponent("firmware.txt") }; static var flag: URL { home.appendingPathComponent("running") }
+    static func image(_ n: String, _ k: Kind = Boxes.kind) -> URL { home.appendingPathComponent(k.mark + n + ".img") }
+    static var data: URL { data(Settings.box) }; static func data(_ box: Int) -> URL { home.appendingPathComponent(box == 0 ? "data.img" : "data-\(box).img") }; static var about: URL { about(Boxes.kind) }; static func about(_ k: Kind) -> URL { home.appendingPathComponent(k.mark + "firmware.txt") }; static var flag: URL { home.appendingPathComponent("running") }
     /// What the run was doing last: "jit" (the debugger prepares the memory), "boot" (on the screen, HarmonyOS starts), "run" (on the screen, its desktop is there), "rest" (in the background, where the user closes apps). A run that ends by itself takes the note away.
     static func doing(_ s: String) { try? Data(s.utf8).write(to: flag) }; static func before(_ s: String) -> Bool { (try? String(contentsOf: flag, encoding: .utf8)) == s }; static let before = (try? String(contentsOf: flag, encoding: .utf8)) ?? ""
     static func has(_ u: URL) -> Bool { fm.fileExists(atPath: u.path) }
-    static var installed: Bool { has(about) && Firmware.needed.allSatisfy { has(image($0)) } }
+    static var installed: Bool { installed(Boxes.kind) }; static func installed(_ k: Kind) -> Bool { has(about(k)) && Firmware.needed.allSatisfy { has(image($0, k)) } }
     static var free: Int64 { (try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0 }
     /// Room that is really taken: the data's file is mostly holes.
     static func taken(_ u: URL) -> Int64 { Int64((try? u.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0) }
@@ -65,11 +67,14 @@ final class Machine: ObservableObject {
     private var coming: (name: String, kind: String, size: Int, all: Data)?
     private(set) var width = 720, height = 1560; let screen = Screen(); private var ctl: Wire?, sound: Sound?; private(set) var phone: Phone?; private var lend: Phone.Lend?, share: ((UInt32, UnsafeMutablePointer<Int>) -> UnsafeMutableRawPointer?)?, turned = -1, waiting: [String: (String) -> Void] = [:], n = 0; private let lock = NSLock()
     private(set) var note = ""
+    /// Which kind this run is of. A computer's lies on its side.
+    private(set) var kind = Kind.phone; var lies: Bool { kind == .pc }
 
     let boot = Boot(); private var plain = false, closing = false
     /// `plain`: also without JIT, which takes hours.
     func start(_ size: CGSize, plain: Bool = false) {
-        guard state == .off else { return }; self.plain = plain; let w = min(size.width, size.height), h = max(size.width, size.height); width = Settings.width / 8 * 8; height = Int(CGFloat(width) * min(max(h / w, 1.6), 2.3)) / 8 * 8
+        guard state == .off else { return }; self.plain = plain; kind = Boxes.kind; let w = min(size.width, size.height), h = max(size.width, size.height); width = Settings.width / 8 * 8; height = Int(CGFloat(width) * min(max(h / w, 1.6), 2.3)) / 8 * 8
+        if lies { height = width; width = Int(CGFloat(height) * min(max((h - 2 * Turner.hole) / w, 1.3), 2.3)) / 8 * 8; Turner.lie() } // beside the camera hole and the round corners: a computer has something in every corner
         state = .starting(t("Starting the virtual machine", "正在启动虚拟机")); UIDevice.current.isBatteryMonitoringEnabled = true; film = Films.here
         DispatchQueue.global(qos: .userInitiated).async { do { try self.launch() } catch { self.set(.failed(error.localizedDescription)) } }
     }
@@ -100,7 +105,7 @@ final class Machine: ObservableObject {
         try join(); try screen.connect(Wire("v"))
     }
     private lazy var began = (box: Settings.box, apps: Apps.chosen(Settings.box)) // which HarmonyOS this run is, and the choice of apps it began with
-    private func join() throws { let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); let p = Phone(try Wire("dev"), trust: Install.trust, apps: { [began] in began.apps ?? "" }, shared: share, lend: lend); p.light.say = { [weak self] v in self?.say("L \(v)") }; phone = p; asked(); tellTime(); Thread.detachNewThread { self.listen(c) }; if Settings.turns { DispatchQueue.main.async { UIDevice.current.beginGeneratingDeviceOrientationNotifications(); NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.turn() }; self.turn() } } }
+    private func join() throws { let c = try Wire("ctl"); ctl = c; sound = Sound(try Wire("snd")); let p = Phone(try Wire("dev"), trust: Install.trust, apps: { [began] in began.apps ?? "" }, shared: share, lend: lend); p.light.say = { [weak self] v in self?.say("L \(v)") }; phone = p; asked(); tellTime(); Thread.detachNewThread { self.listen(c) }; if Settings.turns, !lies { DispatchQueue.main.async { UIDevice.current.beginGeneratingDeviceOrientationNotifications(); NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.turn() }; self.turn() } } }
     /// Quarters as Android counts them. The app itself stays upright: HarmonyOS turns its own pages.
     private func turn() { let q: Int; switch UIDevice.current.orientation { case .portrait: q = 0; case .landscapeLeft: q = 1; case .landscapeRight: q = 3; case .portraitUpsideDown: guard UIDevice.current.userInterfaceIdiom == .pad else { return }; q = 2; default: return }; if q != turned { turned = q; say("V \(q)") } }
     /// The machine stands still while the app is in the background.
@@ -129,7 +134,7 @@ final class Machine: ObservableObject {
     func seen(_ on: Bool) { if running, state != .ended, Files.has(Files.flag) { Files.doing(on ? (up ? "run" : "boot") : "rest") } }
     private func words() -> String { // %XX for what a word of the kernel's command line cannot hold
         var ok = CharacterSet.alphanumerics; ok.insert(charactersIn: "-_./:+"); func e(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: ok.intersection(CharacterSet(charactersIn: Unicode.Scalar(33)...Unicode.Scalar(126)))) ?? "" }
-        let (l, s) = Machine.battery(); var m = ["w": "\(width)", "h": "\(height)", "hz": "\(Settings.fps)", "dpi": "\(width * 160 / 360)", "zone": TimeZone.current.identifier, "battery": "\(l)", "charging": "\(s)", "apps": began.apps == nil ? "few" : "some", "slow": "\(Settings.slow)", "anim": Settings.moves ? "" : "0", "glass": "\(Settings.glass)", "film": Films.word, "drivers": UserDefaults.standard.bool(forKey: "oldDrivers") ? "old" : ""]
+        let (l, s) = Machine.battery(); var m = ["w": "\(width)", "h": "\(height)", "hz": "\(Settings.fps)", "kind": kind.rawValue, "dpi": "\(lies ? height * 160 / Settings.desk : width * 160 / 360)", "zone": TimeZone.current.identifier, "battery": "\(l)", "charging": "\(s)", "apps": began.apps == nil ? "few" : "some", "slow": "\(Settings.slow)", "anim": Settings.moves ? "" : "0", "glass": "\(Settings.glass)", "film": Films.word, "drivers": UserDefaults.standard.bool(forKey: "oldDrivers") ? "old" : ""]
         for (k, v) in ["device.name": "name", "device.model": "model", "device.serial": "serial"] { m[k] = Settings.text(v) }
         return "console=ttyAMA0 loglevel=6 panic=-1 " + m.filter { !$0.value.isEmpty }.map { "drmy.\($0.key)=\(e($0.value))" }.sorted().joined(separator: " ") }
     /// Android's numbers for the battery's state: 1 charging, 2 discharging, 4 full.

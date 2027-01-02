@@ -7,13 +7,13 @@ import UIKit
 
 /// The film on the phone, under the name the machine gives it. One that iOS cannot play is not asked for again.
 enum Films {
-    private static var d: UserDefaults { .standard }
-    static func file(_ kind: String) -> URL { Files.home.appendingPathComponent("film." + kind) }
-    static var here: URL? { guard d.bool(forKey: "filmGood"), let k = d.string(forKey: "filmKind"), Files.has(file(k)) else { return nil }; return file(k) }
+    private static var d: UserDefaults { .standard }; private static var mark: String { Boxes.kind.mark } // each firmware has its own
+    static func file(_ kind: String) -> URL { Files.home.appendingPathComponent(mark + "film." + kind) }
+    static var here: URL? { guard d.bool(forKey: mark + "filmGood"), let k = d.string(forKey: mark + "filmKind"), Files.has(file(k)) else { return nil }; return file(k) }
     /// For the machine: which one it need not send.
-    static var word: String { guard let n = d.string(forKey: "filmName") else { return "" }; return !d.bool(forKey: "filmGood") ? "no-" + n : here == nil ? "" : n }
-    static func keep(_ name: String, _ kind: String, _ b: Data) -> URL? { for k in ["mp4", "zip"] { Files.remove(file(k)) }; guard (try? b.write(to: file(kind), options: .atomic)) != nil else { return nil }; d.set(name, forKey: "filmName"); d.set(kind, forKey: "filmKind"); d.set(true, forKey: "filmGood"); return file(kind) }
-    static func bad(_ why: String) { print("the boot film: \(why)"); d.set(false, forKey: "filmGood"); for k in ["mp4", "zip"] { Files.remove(file(k)) } }
+    static var word: String { guard let n = d.string(forKey: mark + "filmName") else { return "" }; return !d.bool(forKey: mark + "filmGood") ? "no-" + n : here == nil ? "" : n }
+    static func keep(_ name: String, _ kind: String, _ b: Data) -> URL? { for k in ["mp4", "zip"] { Files.remove(file(k)) }; guard (try? b.write(to: file(kind), options: .atomic)) != nil else { return nil }; d.set(name, forKey: mark + "filmName"); d.set(kind, forKey: mark + "filmKind"); d.set(true, forKey: mark + "filmGood"); return file(kind) }
+    static func bad(_ why: String) { print("the boot film: \(why)"); d.set(false, forKey: mark + "filmGood"); for k in ["mp4", "zip"] { Files.remove(file(k)) } }
 }
 
 /// The pictures of a ZIP, unpacked a little ahead.

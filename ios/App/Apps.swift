@@ -28,7 +28,7 @@ enum Apps {
     private static let moved: Void = { let all = d.bool(forKey: "allApps"), trim = d.bool(forKey: "trim"); for b in Boxes.all where (all || trim) && d.string(forKey: "apps-\(b)") == nil { d.set((all ? Choice(all: true) : Choice()).text(known), forKey: "apps-\(b)"); if Files.has(Files.data(b)) { d.set("all\n", forKey: "apps-there-\(b)") } }; d.removeObject(forKey: "allApps"); d.removeObject(forKey: "trim") }()
 
     /// What the firmware has, as the machine has told ("NAME:1" usual, "NAME:2" not); empty before the first start.
-    static var offer: [String: Bool] { get { d.dictionary(forKey: "offer") as? [String: Bool] ?? [:] } set { if newValue.isEmpty { d.removeObject(forKey: "offer") } else { d.set(newValue, forKey: "offer") } } }
+    static var offer: [String: Bool] { get { d.dictionary(forKey: Boxes.kind.mark + "offer") as? [String: Bool] ?? [:] } set { let k = Boxes.kind.mark + "offer"; if newValue.isEmpty { d.removeObject(forKey: k) } else { d.set(newValue, forKey: k) } } }
     static func offered(_ s: String) { var o: [String: Bool] = [:]; for w in s.split(separator: " ") { let p = w.split(separator: ":"); if p.count == 2, p[0].count < 100 { o[String(p[0])] = p[1] == "1" } }; if !o.isEmpty, o != offer { offer = o } }
     /// The shelves with what this firmware has; what nobody has given a name yet stands on the last one.
     static var shelves: [Shelf] { let o = offer; if o.isEmpty { return catalog }; let have = Set(catalog.flatMap { $0.apps.map(\.id) }), rest = o.keys.filter { !have.contains($0) }.sorted { $0.lowercased() < $1.lowercased() }

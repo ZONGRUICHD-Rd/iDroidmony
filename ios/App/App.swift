@@ -8,35 +8,39 @@ func t(_ en: String, _ zh: String) -> String { zhPhone ? zh : en }
 private let zhPhone = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
 
 @main struct DroidmonyApp: App {
-    @StateObject private var m = Machine(); @StateObject private var s = Setup(); @Environment(\.scenePhase) private var phase
+    @UIApplicationDelegateAdaptor(Turner.self) private var turner; @StateObject private var m = Machine(); @StateObject private var s = Setup(); @Environment(\.scenePhase) private var phase
     var body: some Scene { WindowGroup { Root().environmentObject(m).environmentObject(s).tint(blue) }.onChange(of: phase) { p in m.seen(p == .active); if p == .active { m.rest(false); m.tellTime(); m.tellBattery(); Parcels.it.deliver(m) } else if p == .background { m.rest(true) } } }
 }
 
 struct Root: View {
     @EnvironmentObject var m: Machine
-    var body: some View { ZStack { if m.state == .off { Home() } else { Running().ignoresSafeArea() } }.onOpenURL { u in if u.isFileURL { Parcels.it.add([u], m) } }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in m.tellBattery() }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in m.tellBattery() } }
+    var body: some View { ZStack { if m.state == .off { Home() } else { Lying(on: m.lies) { Running() }.ignoresSafeArea() } }.onOpenURL { u in if u.isFileURL { Parcels.it.add([u], m) } }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in m.tellBattery() }.onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in m.tellBattery() } }
 }
 
 /// Getting the firmware onto the phone.
 final class Setup: ObservableObject {
     @Published var installed = Files.installed;     @Published var busy = false;     @Published var done: Double = 0;     @Published var speed = "";     @Published var trouble: String?;     @Published var about = (try? String(contentsOf: Files.about, encoding: .utf8)) ?? ""
     private var source: Source?
+    /// Another HarmonyOS was chosen, which may be of the other kind.
+    func look() { guard !busy else { return }; installed = Files.installed; about = (try? String(contentsOf: Files.about, encoding: .utf8)) ?? ""; trouble = nil }
     func take(_ make: @escaping () throws -> Source) {
-        guard !busy else { return }; busy = true; trouble = nil; done = 0; speed = ""; UIApplication.shared.isIdleTimerDisabled = true
+        guard !busy else { return }; let kind = Boxes.kind, room = Firmware.offer(kind).room; busy = true; trouble = nil; done = 0; speed = ""; UIApplication.shared.isIdleTimerDisabled = true
         DispatchQueue.global(qos: .userInitiated).async {
             var bad: String?, info = ""
             do {
-                if Files.free > 0, Files.free < Firmware.room { throw Trouble(t("Not enough room: \(size(Firmware.room)) are needed, \(size(Files.free)) are free.", "空间不足：需要\(size(Firmware.room))，可用\(size(Files.free))。")) }
-                let s = try make(); DispatchQueue.main.async { self.source = s }; let p = try Firmware.look(s); Files.remove(Files.about); var last = Date(), was: Int64 = 0
-                try Firmware.unpack(s, p, to: Files.home) { n in let now = Date(), dt = now.timeIntervalSince(last); if dt > 0.5 { let v = Double(n - was) / dt; last = now; was = n; let left = v > 0 ? Int(Double(p.packed - n) / v / 60) + 1 : 0; DispatchQueue.main.async { self.done = Double(n) / Double(p.packed); self.speed = "\(size(Int64(v)))/s · " + t("about \(left) min left", "约剩\(left)分钟") } } }
-                info = "\(p.model.split(separator: ";").first ?? "") \(p.version)"; try info.write(to: Files.about, atomically: true, encoding: .utf8)
+                if Files.free > 0, Files.free < room { throw Trouble(t("Not enough room: \(size(room)) are needed, \(size(Files.free)) are free.", "空间不足：需要\(size(room))，可用\(size(Files.free))。")) }
+                let s = try make(); DispatchQueue.main.async { self.source = s }; let p = try Firmware.look(s); if let k = Firmware.kind(p.model), k != kind { throw Trouble(k == .pc ? t("This is the firmware of a computer. Choose “Computer” first.", "这是电脑版的固件，请先选择“电脑版”。") : t("This is the firmware of a phone. Choose “Phone” first.", "这是手机版的固件，请先选择“手机版”。")) }; Files.remove(Files.about(kind)); var last = Date(), was: Int64 = 0
+                try Firmware.unpack(s, p, kind, to: Files.home) { n in let now = Date(), dt = now.timeIntervalSince(last); if dt > 0.5 { let v = Double(n - was) / dt; last = now; was = n; let left = v > 0 ? Int(Double(p.packed - n) / v / 60) + 1 : 0; DispatchQueue.main.async { self.done = Double(n) / Double(p.packed); self.speed = "\(size(Int64(v)))/s · " + t("about \(left) min left", "约剩\(left)分钟") } } }
+                if kind == .pc { Spare.trim(Files.image("sys_prod", kind)) }
+                info = "\(p.model.split(separator: ";").first ?? "") \(p.version)"; try info.write(to: Files.about(kind), atomically: true, encoding: .utf8)
             } catch is CancellationError { bad = "" } catch { bad = error.localizedDescription }
-            if bad != nil { for n in Firmware.wanted { Files.remove(Files.home.appendingPathComponent(n + ".part")) } }
-            DispatchQueue.main.async { self.busy = false; self.source = nil; self.installed = Files.installed; if let bad { self.trouble = bad.isEmpty ? nil : bad } else { self.about = info }; UIApplication.shared.isIdleTimerDisabled = false } }
+            if bad != nil { for n in Firmware.wanted { Files.remove(Files.home.appendingPathComponent(kind.mark + n + ".part")) } }
+            DispatchQueue.main.async { self.busy = false; self.source = nil; self.look(); if let bad, !bad.isEmpty { self.trouble = bad }; UIApplication.shared.isIdleTimerDisabled = false } }
     }
     func stop() { source?.cancel() }
     func erase() { Files.remove(Files.data); Apps.forget(Settings.box, choice: false); UserDefaults.standard.removeObject(forKey: "installed-\(Settings.box)") }
-    func remove() { for n in Firmware.wanted { Files.remove(Files.image(n)) }; Files.remove(Files.about); for b in Boxes.all.reversed() { Boxes.remove(b) }; Apps.offer = [:]; installed = false; about = "" }
+    /// The firmware of the kind that is chosen, and every HarmonyOS made with it.
+    func remove() { let k = Boxes.kind; for n in Firmware.wanted { Files.remove(Files.image(n, k)) }; Files.remove(Files.about(k)); Apps.offer = [:]; for b in Boxes.all.reversed() where Boxes.kind(b) == k { Boxes.remove(b) }; look() }
 }
 func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
@@ -44,7 +48,8 @@ struct Running: View {
     @EnvironmentObject var m: Machine; @State private var menu = false; @State private var typing = false; @State private var logs = false; @State private var hint = true; @State private var sheet: Tool?; @AppStorage("gauge") private var gauge = false; @ObservedObject private var parcels = Parcels.it
     enum Tool: Identifiable { case install, files, shell; var id: Self { self } }
     var body: some View {
-        ZStack { Color.black; ScreenBox(machine: m, typing: $typing) { open(true) }
+        ZStack { Color.black; ScreenBox(machine: m, typing: m.lies ? .constant(false) : $typing) { open(true) }
+            if typing, m.lies, m.state == .running, !m.asleep { BoardBox(machine: m) { typing = false } }
             if m.asleep, m.state == .running { VStack(spacing: 8) { Image(systemName: "moon.fill").font(.largeTitle); Text(t("HarmonyOS' screen is off. Tap to wake it.", "HarmonyOS已熄屏，轻点唤醒。")) }.foregroundColor(.gray).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black).onTapGesture { m.press(116) } }
             if case .starting = m.state, let f = m.film { FilmBox(file: f) { Films.bad($0); m.film = nil }.id(f).transition(.opacity) }
             switch m.state {
@@ -63,7 +68,7 @@ struct Running: View {
     }
     private func open(_ on: Bool) { withAnimation(.easeOut(duration: 0.2)) { menu = on } }
     /// A few words at the upper edge, over the picture.
-    private func note(_ s: String, _ sign: String) -> some View { VStack { Label(s, systemImage: sign).font(.footnote).foregroundColor(.white).padding(.horizontal, 16).padding(.vertical, 11).glass(Capsule()).padding(.top, 70).padding(.horizontal, 24); Spacer() }.allowsHitTesting(false).transition(.opacity) }
+    private func note(_ s: String, _ sign: String) -> some View { VStack { Label(s, systemImage: sign).font(.footnote).foregroundColor(.white).padding(.horizontal, 16).padding(.vertical, 11).glass(Capsule()).padding(.top, m.lies ? 14 : 70).padding(.horizontal, 24); Spacer() }.allowsHitTesting(false).transition(.opacity) }
 }
 
 /// What three fingers open: round buttons of glass over HarmonyOS' picture, as in iOS' Control Centre.
@@ -74,7 +79,7 @@ struct Panel: View {
         ZStack(alignment: .bottom) {
             Color.black.opacity(0.4).ignoresSafeArea().contentShape(Rectangle()).onTapGesture(perform: close).accessibilityLabel(t("Close the menu", "关闭菜单")).accessibilityAddTraits(.isButton)
             GlassGroup(gap: 8) { VStack(spacing: 22) {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 20) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: m.lies ? 6 : 4), spacing: 20) {
                     key("arrow.uturn.backward", t("Back", "返回")) { m.press(158); close() }
                     key("speaker.minus.fill", t("Volume down", "音量减")) { m.press(114) }
                     key("speaker.plus.fill", t("Volume up", "音量加")) { m.press(115) }
@@ -87,7 +92,7 @@ struct Panel: View {
                     key("power", t("Switch off", "关机"), colour: .red) { off = true }
                 }
                 Button(action: close) { Image(systemName: "xmark").font(.title3.weight(.semibold)).foregroundColor(.white).frame(width: 52, height: 52).glass(Circle(), live: true) }.buttonStyle(.plain).accessibilityLabel(t("Close the menu", "关闭菜单"))
-            } }.frame(maxWidth: 420).padding(.horizontal, 20).padding(.bottom, 44)
+            } }.frame(maxWidth: m.lies ? 620 : 420).padding(.horizontal, 20).padding(.bottom, m.lies ? 22 : 44)
         }.accessibilityAddTraits(.isModal)
         .confirmationDialog(t("Switch HarmonyOS off?", "要关闭HarmonyOS吗？"), isPresented: $off, titleVisibility: .visible) { Button(t("Switch off", "关机"), role: .destructive) { close(); m.off() }; Button(t("Pull the plug", "强制断电"), role: .destructive) { close(); m.pull() }; Button(t("Cancel", "取消"), role: .cancel) {} } message: { Text(t("Pull the plug only when it no longer answers: what has not been saved is lost.", "只有在没有反应时才用“强制断电”，未保存的内容会丢失。")) }
     }
